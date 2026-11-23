@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QKeySequence>
 #include <QMenu>
 #include <QMenuBar>
 #include <QNetworkAccessManager>
@@ -835,6 +836,9 @@ void BoxSync::attachToMenuBar(QMenuBar* pMenuBar) {
     QAction* pShow = m_pMenu->addAction(tr("Show sync progress"));
     connect(pShow, &QAction::triggered, this, &BoxSync::showDialog);
     QAction* pSync = m_pMenu->addAction(tr("Sync with box now"));
+    // CP143: the only way to sync (no automatic startup sync).
+    pSync->setShortcut(QKeySequence(tr("Ctrl+B")));
+    pSync->setShortcutContext(Qt::ApplicationShortcut);
     connect(pSync, &QAction::triggered, this, &BoxSync::start);
     pMenuBar->addMenu(m_pMenu);
     updateUi();

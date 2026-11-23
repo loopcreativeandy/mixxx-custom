@@ -394,15 +394,14 @@ void MixxxMainWindow::initialize() {
         m_pSetTracklistWatcher->setTrack(group, PlayerInfo::instance().getTrackInfo(group));
     }
 
-    // andy-custom CP134 (IDEA-21): pull tags + new songs from the box at
-    // startup. Inactive unless <settings>/boxsync.json exists.
+    // andy-custom CP134 (IDEA-21): pull tags + new songs from the box.
+    // CP143: manual only (Box -> Sync with box now, Ctrl+B) - no automatic
+    // sync at startup any more. BoxSync::startAutomatic() is kept unused so
+    // it can be switched back on. Inactive unless <settings>/boxsync.json exists.
     m_pBoxSync = std::make_unique<BoxSync>(
             m_pCoreServices->getTrackCollectionManager().get(),
             m_pCoreServices->getSettings(),
             this);
-    if (m_pBoxSync->isConfigured()) {
-        QTimer::singleShot(1500, m_pBoxSync.get(), &BoxSync::startAutomatic);
-    }
 
     // Connect signals to the menubar. Should be done before emit skinLoaded.
     connectMenuBar();
