@@ -1,5 +1,6 @@
 #include "library/boxsync/boxsync.h"
 
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
 #include <QDirIterator>
@@ -18,11 +19,14 @@
 #include <QNetworkRequest>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QTimer>
 #include <QUrlQuery>
 #include <QVBoxLayout>
 #include <limits>
 
+#include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "moc_boxsync.cpp"
 #include "track/track.h"
@@ -39,6 +43,34 @@ constexpr int kPageSize = 2000;
 constexpr int kApplyBatch = 40;           // songs per event-loop tick (keeps the UI alive)
 constexpr int kAutoCloseMs = 4000;        // dialog closes itself when nothing needs attention
 const QString kPartSuffix = QStringLiteral(".boxsync-part");
+const QString kNewSuffix = QStringLiteral(".boxsync-new"); // CP145: verified, waiting for an unlock
+const QString kDbSnapshotName = QStringLiteral("mixxxdb-boxsync-snapshot.sqlite");
+constexpr qint64 kMaxSideFileBytes = 256LL << 20;
+// CP145: the only side files Mixxx accepts, whatever the box lists.
+const QStringList kSideFileNames = {QStringLiteral("similarity.sqlite"),
+        QStringLiteral("search_tags.txt")};
+
+QByteArray sha256Hex(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return QByteArray();
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file)) {
+        return QByteArray();
+    }
+    return hash.result().toHex();
+}
+
+/// Windows can't rename over an existing file: remove, then rename. Returns
+/// false (target untouched or already removed-and-restorable never happens:
+/// the remove is the only step that can fail while the file is locked).
+bool replaceFile(const QString& source, const QString& target) {
+    if (QFile::exists(target) && !QFile::remove(target)) {
+        return false; // locked (open in Mixxx / another program)
+    }
+    return QFile::rename(source, target);
+}
 // B6b: only these go up to the box (same list as tagdb.AUDIO_EXT on the box).
 const QStringList kUploadExtensions = {QStringLiteral("mp3"),
         QStringLiteral("flac"),
@@ -100,6 +132,14 @@ BoxSync::BoxSync(TrackCollectionManager* pTrackCollectionManager,
           m_uploadExisting(0),
           m_failedUploads(0),
           m_declinedUploads(0) {
+    if (isConfigured()) {
+        // CP145: side files parked by the last sync (file was locked then).
+        QTimer::singleShot(0, this, [this] {
+            if (loadConfig()) {
+                applyPendingSideFiles();
+            }
+        });
+    }
 }
 
 BoxSync::~BoxSync() {
@@ -203,7 +243,8 @@ void BoxSync::start() {
     if (m_state == State::Connecting || m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
             m_state == State::AwaitingConsent || m_state == State::CheckingUploads ||
-            m_state == State::AwaitingUploadConsent || m_state == State::Uploading) {
+            m_state == State::AwaitingUploadConsent || m_state == State::Uploading ||
+            m_state == State::SideFiles || m_state == State::BackingUp) {
         showDialog();
         return;
     }
@@ -228,6 +269,14 @@ void BoxSync::start() {
     m_uploadExisting = 0;
     m_failedUploads = 0;
     m_declinedUploads = 0;
+    m_extrasDone = false;
+    m_sideFiles.clear();
+    m_sideFileIndex = 0;
+    m_sideFilesUpdated.clear();
+    m_sideFilesParked.clear();
+    m_failedSideFiles = 0;
+    m_backupResult.clear();
+    m_backupFailed = false;
     m_minFailedRev = std::numeric_limits<qint64>::max();
     m_urlIndex = 0;
     m_sawUnauthorized = false;
@@ -639,7 +688,236 @@ void BoxSync::uploadNext() {
     });
 }
 
+// ---------- CP145 side files ----------
+
+QString BoxSync::sideFileLocalPath(const QString& name, const QString& target) const {
+    if (target == QStringLiteral("settings")) {
+        return QDir(m_pConfig->getSettingsPath()).filePath(name);
+    }
+    if (name == QStringLiteral("similarity.sqlite")) {
+        // Same lookup as SimilarityIndex::findIndexFile(): configured path, else
+        // the library directory that already holds one, else library_root.
+        const QString configured = m_pConfig->getValue(
+                ConfigKey(QStringLiteral("[Similarity]"), QStringLiteral("index_path")));
+        if (!configured.isEmpty()) {
+            return configured;
+        }
+        const QList<mixxx::FileInfo> dirs = m_pTrackCollectionManager->internalCollection()
+                                                    ->getDirectoryDAO()
+                                                    .loadAllDirectories();
+        for (const auto& dirInfo : dirs) {
+            const QString candidate = QDir(dirInfo.location()).filePath(name);
+            if (QFileInfo::exists(candidate)) {
+                return candidate;
+            }
+        }
+    }
+    return QDir(m_libraryRoot).filePath(name);
+}
+
+void BoxSync::applyPendingSideFiles() {
+    for (const QString& name : kSideFileNames) {
+        const QString target = sideFileLocalPath(name,
+                name == QStringLiteral("search_tags.txt") ? QStringLiteral("settings")
+                                                          : QStringLiteral("libraryroot"));
+        const QString parked = target + kNewSuffix;
+        if (!QFile::exists(parked)) {
+            continue;
+        }
+        if (replaceFile(parked, target)) {
+            kLogger.info() << "side file swapped in at start:" << target;
+        } else {
+            kLogger.warning() << "side file still locked, stays parked:" << parked;
+        }
+    }
+}
+
+void BoxSync::startSideFiles() {
+    setState(State::SideFiles, tr("Checking similarity data and tag list…"));
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/sidefiles")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            // older box server (404) or a hiccup: not worth failing the sync for
+            kLogger.warning() << "side file list failed:" << status << pReply->errorString();
+            if (status != 404) {
+                ++m_failedSideFiles;
+            }
+            backupDatabase();
+            return;
+        }
+        const QJsonArray files = QJsonDocument::fromJson(pReply->readAll())
+                                         .object()
+                                         .value(QStringLiteral("files"))
+                                         .toArray();
+        m_sideFiles.clear();
+        for (const auto& value : files) {
+            const QJsonObject f = value.toObject();
+            const QString name = f.value(QStringLiteral("name")).toString();
+            const QByteArray sha = f.value(QStringLiteral("sha256")).toString().toLatin1().toLower();
+            const qint64 size = static_cast<qint64>(f.value(QStringLiteral("size")).toDouble(-1));
+            if (!kSideFileNames.contains(name) || sha.size() != 64 || size < 0 ||
+                    size > kMaxSideFileBytes) {
+                continue; // whitelist + sanity: nothing the box says picks a path
+            }
+            const QString target = name == QStringLiteral("search_tags.txt")
+                    ? QStringLiteral("settings")
+                    : QStringLiteral("libraryroot");
+            const QString localPath = sideFileLocalPath(name, target);
+            const QString parked = localPath + kNewSuffix;
+            if (sha256Hex(localPath) == sha ||
+                    (QFile::exists(parked) && sha256Hex(parked) == sha)) {
+                continue; // up to date (or already waiting for the restart)
+            }
+            m_sideFiles.append(SideFile{name, localPath, sha, size});
+        }
+        m_sideFileIndex = 0;
+        downloadSideFileNext();
+    });
+}
+
+void BoxSync::downloadSideFileNext() {
+    if (m_sideFileIndex >= m_sideFiles.size()) {
+        backupDatabase();
+        return;
+    }
+    const SideFile sf = m_sideFiles.at(m_sideFileIndex);
+    setState(State::SideFiles, tr("Updating %1…").arg(sf.name));
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/sidefile/") + sf.name));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, sf] {
+        pReply->deleteLater();
+        ++m_sideFileIndex;
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray data = pReply->readAll();
+        const QByteArray gotSha = QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex();
+        if (pReply->error() != QNetworkReply::NoError || status != 200 || gotSha != sf.sha256) {
+            kLogger.warning() << "side file download failed:" << sf.name << status
+                              << pReply->errorString() << "(sha ok:" << (gotSha == sf.sha256) << ")";
+            ++m_failedSideFiles;
+            downloadSideFileNext();
+            return;
+        }
+        QDir().mkpath(QFileInfo(sf.localPath).absolutePath());
+        const QString part = sf.localPath + kPartSuffix;
+        QFile file(part);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+                file.write(data) != data.size() || !file.flush()) {
+            kLogger.warning() << "cannot write" << part;
+            file.remove();
+            ++m_failedSideFiles;
+            downloadSideFileNext();
+            return;
+        }
+        file.close();
+        if (replaceFile(part, sf.localPath)) {
+            kLogger.info() << "side file updated:" << sf.localPath;
+            m_sideFilesUpdated << sf.name;
+        } else {
+            // Locked (e.g. similarity index being read): park it, swap at the next start.
+            QFile::remove(sf.localPath + kNewSuffix);
+            if (QFile::rename(part, sf.localPath + kNewSuffix)) {
+                kLogger.info() << "side file locked, parked until restart:" << sf.localPath;
+                m_sideFilesParked << sf.name;
+            } else {
+                QFile::remove(part);
+                ++m_failedSideFiles;
+            }
+        }
+        downloadSideFileNext();
+    });
+}
+
+// ---------- CP145 Mixxx DB backup (IDEA-23) ----------
+
+void BoxSync::backupDatabase() {
+    setState(State::BackingUp, tr("Backing up the Mixxx database to the box…"));
+    const QString snapshot = QDir(m_pConfig->getSettingsPath()).filePath(kDbSnapshotName);
+    QFile::remove(snapshot);
+    {
+        // VACUUM INTO = a consistent copy of the open database (SQLite >= 3.27),
+        // made on Mixxx's own connection; a plain file copy could be torn.
+        QSqlDatabase database = m_pTrackCollectionManager->internalCollection()->database();
+        QSqlQuery query(database);
+        QString quoted = snapshot;
+        quoted.replace(QChar('\''), QStringLiteral("''"));
+        if (!query.exec(QStringLiteral("VACUUM INTO '%1'").arg(quoted))) {
+            kLogger.warning() << "VACUUM INTO failed:" << query.lastError().text();
+            QFile::remove(snapshot);
+            m_backupFailed = true;
+            m_backupResult = tr("database backup failed (snapshot: %1)").arg(query.lastError().text());
+            m_extrasDone = true;
+            finish();
+            return;
+        }
+    }
+    const QByteArray sha = sha256Hex(snapshot);
+    auto* pFile = new QFile(snapshot, this);
+    if (sha.isEmpty() || !pFile->open(QIODevice::ReadOnly)) {
+        delete pFile;
+        QFile::remove(snapshot);
+        m_backupFailed = true;
+        m_backupResult = tr("database backup failed (cannot read the snapshot)");
+        m_extrasDone = true;
+        finish();
+        return;
+    }
+    const qint64 size = pFile->size();
+    QUrl url(m_baseUrl + QStringLiteral("/api/mixxxdb"));
+    url.setQuery(QStringLiteral("size=") + QString::number(size) + QStringLiteral("&sha256=") +
+            QString::fromLatin1(sha));
+    QNetworkRequest request(url);
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+    request.setHeader(QNetworkRequest::ContentLengthHeader, size);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->put(request, pFile);
+    connect(pReply, &QNetworkReply::uploadProgress, this, [this](qint64 sent, qint64 total) {
+        if (m_pDetailLabel && total > 0) {
+            m_pDetailLabel->setText(tr("%1 of %2 MB")
+                            .arg(sent / 1048576.0, 0, 'f', 1)
+                            .arg(total / 1048576.0, 0, 'f', 1));
+        }
+    });
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, pFile, snapshot] {
+        pReply->deleteLater();
+        pFile->close();
+        pFile->deleteLater();
+        QFile::remove(snapshot);
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
+        const QString result = obj.value(QStringLiteral("status")).toString();
+        if (status == 200 && result == QStringLiteral("stored")) {
+            m_backupResult = tr("Mixxx database backed up to the box");
+        } else if (status == 200 && result == QStringLiteral("unchanged")) {
+            m_backupResult = tr("Mixxx database unchanged since the last backup");
+        } else if (status == 404) {
+            m_backupResult.clear(); // older box server without the archive: say nothing
+        } else {
+            m_backupFailed = true;
+            m_backupResult = tr("database backup failed (%1)")
+                                     .arg(obj.value(QStringLiteral("error")).toString(
+                                             pReply->errorString()));
+            kLogger.warning() << "DB backup upload failed:" << status << m_backupResult;
+        }
+        m_extrasDone = true;
+        finish();
+    });
+}
+
 void BoxSync::finish() {
+    if (!m_extrasDone) {
+        // CP145: side files + DB backup run once, after tags/downloads/uploads.
+        m_extrasDone = true; // (set first: an error path inside calls finish() again)
+        startSideFiles();
+        return;
+    }
     // Failed downloads: resume just before the oldest affected song next time,
     // so it gets re-sent (re-applying tags is a no-op).
     const qint64 newRev = (m_failedDownloads > 0 || m_declinedDownloads > 0)
@@ -675,12 +953,27 @@ void BoxSync::finish() {
     if (m_declinedUploads > 0) {
         parts << tr("%n new file(s) not uploaded, offered again next sync", "", m_declinedUploads);
     }
+    if (!m_sideFilesUpdated.isEmpty()) {
+        parts << tr("updated %1 (active after a Mixxx restart)")
+                         .arg(m_sideFilesUpdated.join(QStringLiteral(" + ")));
+    }
+    if (!m_sideFilesParked.isEmpty()) {
+        parts << tr("downloaded %1, swapped in at the next Mixxx start")
+                         .arg(m_sideFilesParked.join(QStringLiteral(" + ")));
+    }
+    if (m_failedSideFiles > 0) {
+        parts << tr("%n side file(s) failed, retried next sync", "", m_failedSideFiles);
+    }
+    if (!m_backupResult.isEmpty()) {
+        parts << m_backupResult;
+    }
     kLogger.info() << "sync done:" << parts.join(QStringLiteral(", "));
     setState(State::Done, tr("Synced with the box.") + QChar('\n') + parts.join(QStringLiteral(", ")));
     const bool nothingChanged = m_updatedTracks == 0 && m_downloaded == 0 &&
             m_failedDownloads == 0 && m_skippedExisting == 0 && m_declinedDownloads == 0 &&
             m_uploaded == 0 && m_uploadDuplicates == 0 && m_uploadExisting == 0 &&
-            m_failedUploads == 0 && m_declinedUploads == 0;
+            m_failedUploads == 0 && m_declinedUploads == 0 && m_sideFilesUpdated.isEmpty() &&
+            m_sideFilesParked.isEmpty() && m_failedSideFiles == 0 && !m_backupFailed;
     const bool quiet = m_quiet;
     m_quiet = false;
     if (nothingChanged && quiet) {
@@ -757,7 +1050,8 @@ void BoxSync::showDialog() {
 void BoxSync::updateUi() {
     const bool busy = m_state == State::Connecting || m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
-            m_state == State::CheckingUploads || m_state == State::Uploading;
+            m_state == State::CheckingUploads || m_state == State::Uploading ||
+            m_state == State::SideFiles || m_state == State::BackingUp;
     const bool awaiting = m_state == State::AwaitingConsent ||
             m_state == State::AwaitingUploadConsent;
     int percent = -1;
@@ -801,6 +1095,12 @@ void BoxSync::updateUi() {
             break;
         case State::CheckingUploads:
             title = tr("Box: checking for new files…");
+            break;
+        case State::SideFiles:
+            title = tr("Box: updating side files…");
+            break;
+        case State::BackingUp:
+            title = tr("Box: backing up the database…");
             break;
         case State::Applying:
         case State::Downloading:

@@ -42,6 +42,14 @@ class TrackCollectionManager;
 ///    ("N new files on this computer, X GB — Upload / Not now"), uploads them
 ///    (PUT /api/upload). The box never overwrites and drops files whose audio it
 ///    already has elsewhere in myLibrary.
+///  - CP145 (IDEA-25): pulls the side files the box lists (GET /api/sidefiles) when
+///    their sha256 differs: similarity.sqlite (next to the music, where the
+///    similarity index looks) and search_tags.txt (settings dir). Verified, then
+///    swapped in; a file Windows keeps locked is parked as *.boxsync-new and
+///    swapped at the next start. Both take effect after a Mixxx restart.
+///  - CP145 (IDEA-23): uploads a consistent snapshot of mixxxdb.sqlite
+///    (VACUUM INTO) to the box archive (PUT /api/mixxxdb; the box keeps it only
+///    if it changed). Andy 2026-11-24: ONLY as part of a sync he starts himself.
 /// A dialog shows progress ("Run in background" hides it); the "Box" menu
 /// shows the state and offers "Sync with box now" (= retry).
 /// Sync state: <settings>/boxsync_state.json ({"last_rev": N}).
@@ -76,6 +84,8 @@ class BoxSync : public QObject {
         CheckingUploads,       // scanning library_root + asking the box what it lacks
         AwaitingUploadConsent, // waiting for "Upload"
         Uploading,
+        SideFiles,  // CP145: checking/downloading similarity.sqlite + search_tags.txt
+        BackingUp,  // CP145: Mixxx DB snapshot → box archive
         Done,
         Unreachable,
         Failed,
@@ -90,6 +100,12 @@ class BoxSync : public QObject {
     struct Upload {
         QString relpath;
         QString localPath;
+        qint64 size;
+    };
+    struct SideFile {
+        QString name;
+        QString localPath;
+        QByteArray sha256; // hex, lower case
         qint64 size;
     };
 
@@ -107,6 +123,13 @@ class BoxSync : public QObject {
     void uploadNext();
     void onSecondaryButton(); // "Run in background" / "Close" / "Not now"
     void finish();
+    // CP145: run once per sync between the uploads and the summary.
+    void startSideFiles();
+    void downloadSideFileNext();
+    void backupDatabase();
+    QString sideFileLocalPath(const QString& name, const QString& target) const;
+    /// Swaps in side files parked as *.boxsync-new by an earlier sync (locked then).
+    void applyPendingSideFiles();
     void setState(State state, const QString& message);
     void updateUi();
     void ensureDialog();
@@ -152,6 +175,14 @@ class BoxSync : public QObject {
     int m_uploadExisting;
     int m_failedUploads;
     int m_declinedUploads;
+    bool m_extrasDone = false;
+    QList<SideFile> m_sideFiles;
+    int m_sideFileIndex = 0;
+    QStringList m_sideFilesUpdated;
+    QStringList m_sideFilesParked; // replaced at the next start
+    int m_failedSideFiles = 0;
+    QString m_backupResult; // summary line for the DB backup (empty = not tried)
+    bool m_backupFailed = false;
 
     // ui
     QPointer<QDialog> m_pDialog;
