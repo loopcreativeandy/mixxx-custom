@@ -4,6 +4,7 @@
 #include <QtDebug>
 
 #include "library/searchquery.h"
+#include "track/antiloop.h"
 #include "library/searchqueryparser.h"
 #include "library/trackset/crate/crate.h"
 #include "test/librarytest.h"
@@ -1491,6 +1492,40 @@ TEST_F(SearchQueryParserTest, CueRuleMatch) {
             kOrange);
     EXPECT_FALSE(proper->match(pNoGreen));
     EXPECT_FALSE(longLoop->match(pNoGreen));
+}
+
+// andy-custom CP144 (IDEA-24): cues:antiloop = a saved loop on a pad whose
+// label carries the CP142 anti-loop marker.
+TEST_F(SearchQueryParserTest, CueRuleAntiLoop) {
+    CueRuleFilterNode::Rule rule;
+    EXPECT_TRUE(CueRuleFilterNode::parseRule("antiloop", &rule));
+    EXPECT_EQ(CueRuleFilterNode::Rule::AntiLoop, rule);
+    EXPECT_TRUE(CueRuleFilterNode::parseRule("anti-loop", &rule));
+    EXPECT_EQ(CueRuleFilterNode::Rule::AntiLoop, rule);
+    auto anti = m_parser.parseQuery("cues:antiloop", QString());
+    const QString sql = anti->toSql();
+    EXPECT_TRUE(sql.contains(QStringLiteral("type=4"))) << qPrintable(sql);
+    EXPECT_TRUE(sql.contains(andyantiloop::kMarker)) << qPrintable(sql);
+
+    TrackPointer pPlain = newCueRuleTrack("plain.mp3");
+    CuePointer pLoop = pPlain->createAndAddCue(mixxx::CueType::Loop,
+            0,
+            mixxx::audio::FramePos(0),
+            mixxx::audio::FramePos(32 * kFramesPerBeat),
+            kGreen);
+    EXPECT_FALSE(anti->match(pPlain));
+    // a hotcue (not a loop) with the marker does not count
+    CuePointer pHot = pPlain->createAndAddCue(mixxx::CueType::HotCue,
+            1,
+            mixxx::audio::FramePos(64 * kFramesPerBeat),
+            mixxx::audio::kInvalidFramePos,
+            kYellow);
+    pHot->setLabel(andyantiloop::markedLabel(QStringLiteral("x")));
+    EXPECT_FALSE(anti->match(pPlain));
+    andyantiloop::setAntiLoop(pLoop.get(), true);
+    EXPECT_TRUE(anti->match(pPlain));
+    andyantiloop::setAntiLoop(pLoop.get(), false);
+    EXPECT_FALSE(anti->match(pPlain));
 }
 
 // andy-custom CP138 (IDEA-20): energy range search

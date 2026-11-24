@@ -71,21 +71,38 @@ SmartPlaylistFeature::~SmartPlaylistFeature() = default;
 // andy-custom CP131 (IDEA-15/16/18): the cue-based smart playlists are added
 // once. A flag in mixxx.cfg remembers that, so a playlist Andy deletes or
 // renames later does not come back; existing names are never overwritten.
+// CP144 (IDEA-24): the flag is a seed *version* - each seed belongs to the
+// version that introduced it, so a new seed reaches installs that already ran
+// the older ones (CP131 = 1, CP144 "Cues: anti-loops" = 2).
 void SmartPlaylistFeature::seedCuePlaylistsOnce(UserSettingsPointer pConfig) {
     const ConfigKey seededKey(QStringLiteral("[Library]"),
             QStringLiteral("AndyCueSmartPlaylistsSeeded"));
-    if (!pConfig || pConfig->getValue(seededKey, 0) >= 1) {
+    constexpr int kSeedVersion = 2;
+    const int seededVersion = pConfig ? pConfig->getValue(seededKey, 0) : kSeedVersion;
+    if (seededVersion >= kSeedVersion) {
         return;
     }
-    const QList<SmartPlaylistDefinition> seeds = {
-            {QStringLiteral("Cues: long loops"), QStringLiteral("cues:longloop")},
-            {QStringLiteral("Cues: untagged"), QStringLiteral("cues:none")},
-            {QStringLiteral("Cues: tagged"), QStringLiteral("cues:any")},
-            {QStringLiteral("Cues: properly tagged"), QStringLiteral("cues:proper")},
-            {QStringLiteral("Cues: to tag (S/A)"),
-                    QStringLiteral("comment:SSSSS -cues:proper | "
-                                   "comment:AAAAA -cues:proper")},
+    struct VersionedSeed {
+        int version;
+        SmartPlaylistDefinition definition;
     };
+    const QList<VersionedSeed> allSeeds = {
+            {1, {QStringLiteral("Cues: long loops"), QStringLiteral("cues:longloop")}},
+            {1, {QStringLiteral("Cues: untagged"), QStringLiteral("cues:none")}},
+            {1, {QStringLiteral("Cues: tagged"), QStringLiteral("cues:any")}},
+            {1, {QStringLiteral("Cues: properly tagged"), QStringLiteral("cues:proper")}},
+            {1,
+                    {QStringLiteral("Cues: to tag (S/A)"),
+                            QStringLiteral("comment:SSSSS -cues:proper | "
+                                           "comment:AAAAA -cues:proper")}},
+            {2, {QStringLiteral("Cues: anti-loops"), QStringLiteral("cues:antiloop")}},
+    };
+    QList<SmartPlaylistDefinition> seeds;
+    for (const VersionedSeed& seed : allSeeds) {
+        if (seed.version > seededVersion) {
+            seeds.append(seed.definition);
+        }
+    }
     bool changed = false;
     for (const SmartPlaylistDefinition& seed : seeds) {
         const bool exists = std::any_of(m_playlists.cbegin(),
@@ -109,7 +126,7 @@ void SmartPlaylistFeature::seedCuePlaylistsOnce(UserSettingsPointer pConfig) {
             return;
         }
     }
-    pConfig->setValue(seededKey, 1);
+    pConfig->setValue(seededKey, kSeedVersion);
 }
 
 void SmartPlaylistFeature::initActions() {

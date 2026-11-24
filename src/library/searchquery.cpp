@@ -8,6 +8,7 @@
 #include "library/trackset/crate/crateschema.h"
 #include "library/trackset/crate/cratestorage.h" // for CrateTrackSelectResult
 #include "track/keyutils.h"
+#include "track/antiloop.h"
 #include "track/cue.h"
 #include "track/track.h"
 #include "util/db/dbconnection.h"
@@ -984,6 +985,9 @@ bool CueRuleFilterNode::parseRule(const QString& argument, Rule* pRule) {
         *pRule = Rule::Proper;
     } else if (arg == QLatin1String("longloop") || arg == QLatin1String("long")) {
         *pRule = Rule::LongLoop;
+    } else if (arg == QLatin1String("antiloop") || arg == QLatin1String("anti-loop") ||
+            arg == QLatin1String("antiloops") || arg == QLatin1String("skip")) {
+        *pRule = Rule::AntiLoop;
     } else {
         return false;
     }
@@ -996,6 +1000,7 @@ bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
     int yellowHotcues = 0;
     bool greenLoop = false;
     bool longLoop = false;
+    bool antiLoop = false;
     const double bpm = pTrack->getBpm();
     const double sampleRate = pTrack->getSampleRate().value();
     for (const CuePointer& pCue : cues) {
@@ -1012,6 +1017,9 @@ bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
             ++yellowHotcues;
         }
         if (type == mixxx::CueType::Loop) {
+            if (andyantiloop::labelHasMarker(pCue->getLabel())) {
+                antiLoop = true;
+            }
             if (color == kGreenLoopColor) {
                 greenLoop = true;
             }
@@ -1030,6 +1038,8 @@ bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
         return greenLoop && yellowHotcues >= kMinYellowHotcues;
     case Rule::LongLoop:
         return longLoop;
+    case Rule::AntiLoop:
+        return antiLoop;
     }
     return false;
 }
@@ -1061,6 +1071,12 @@ QString CueRuleFilterNode::toSql() const {
                 "AND cue_lib.samplerate>0 "
                 "AND cues.length/2.0/cue_lib.samplerate*cue_lib.bpm/60.0>%1)")
                 .arg(QString::number(kLongLoopBeats));
+    case Rule::AntiLoop:
+        // substr() instead of LIKE: no wildcard/escape questions, exact marker.
+        return QStringLiteral(
+                "id IN (SELECT track_id FROM cues WHERE hotcue>=0 AND type=4 "
+                "AND substr(label,1,%1)='%2')")
+                .arg(QString::number(andyantiloop::kMarker.size()), andyantiloop::kMarker);
     }
     return QStringLiteral("0");
 }
