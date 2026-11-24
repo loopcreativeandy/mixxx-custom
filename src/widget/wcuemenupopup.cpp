@@ -23,6 +23,7 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
           m_pPlayPos(ControlFlag::AllowMissingOrInvalid),
           m_pTrackSample(ControlFlag::AllowMissingOrInvalid),
           m_pQuantizeEnabled(ControlFlag::AllowMissingOrInvalid) {
+    m_pAndyConfig = pConfig; // andy-custom CP146
     QWidget::hide();
     setWindowFlags(Qt::Popup);
     setAttribute(Qt::WA_StyledBackground);
@@ -80,11 +81,15 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
 
     // andy-custom CP142: anti-loop toggle (only for saved loops)
     m_pAntiLoopCue = std::make_unique<QPushButton>(andyantiloop::kMarker, this);
+    // CP146: small fixed button in the top row; before, the unstyled button
+    // sat in the right column and stretched the delete + loop buttons.
+    m_pAntiLoopCue->setFixedSize(30, 22);
     m_pAntiLoopCue->setToolTip(
             tr("Anti-loop: skip this section") + "\n\n" +
-            tr("Turns this saved loop into an anti-loop (red). Press its hotcue "
-               "to arm it; while armed, playback jumps from its start to its "
-               "end. Press again to disarm. Off after loading the track."));
+            tr("Turns this saved loop into an anti-loop. Press its hotcue pad "
+               "to arm it (red with stripes): playback jumps from its start "
+               "to its end. Press again to disarm (faint red, does nothing). "
+               "Always off after loading the track."));
     m_pAntiLoopCue->setObjectName("CueAntiLoopButton");
     m_pAntiLoopCue->setCheckable(true);
     connect(m_pAntiLoopCue.get(),
@@ -96,6 +101,7 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     pLabelLayout->addWidget(m_pCueNumber.get());
     pLabelLayout->addStretch(1);
     pLabelLayout->addWidget(m_pCuePosition.get());
+    pLabelLayout->addWidget(m_pAntiLoopCue.get()); // andy-custom CP146
 
     QVBoxLayout* pLeftLayout = new QVBoxLayout();
     pLeftLayout->addLayout(pLabelLayout);
@@ -105,7 +111,6 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     QVBoxLayout* pRightLayout = new QVBoxLayout();
     pRightLayout->addWidget(m_pDeleteCue.get());
     pRightLayout->addStretch(1);
-    pRightLayout->addWidget(m_pAntiLoopCue.get());
     pRightLayout->addWidget(m_pSavedLoopCue.get());
 
     QHBoxLayout* pMainLayout = new QHBoxLayout();
@@ -176,7 +181,8 @@ void WCueMenuPopup::slotUpdate() {
         m_pEditLabel->setText(andyantiloop::plainLabel(m_pCue->getLabel()));
         m_pColorPicker->setSelectedColor(m_pCue->getColor());
         m_pSavedLoopCue->setChecked(m_pCue->getType() == mixxx::CueType::Loop);
-        m_pAntiLoopCue->setEnabled(m_pCue->getType() == mixxx::CueType::Loop);
+        // CP146: only saved loops can be anti-loops; hidden otherwise.
+        m_pAntiLoopCue->setVisible(m_pCue->getType() == mixxx::CueType::Loop);
         m_pAntiLoopCue->setChecked(andyantiloop::isAntiLoop(*m_pCue));
     } else {
         m_pTrack.reset();
@@ -207,8 +213,29 @@ void WCueMenuPopup::slotAntiLoopToggled() {
         slotUpdate();
         return;
     }
-    andyantiloop::setAntiLoop(m_pCue.get(), !andyantiloop::isAntiLoop(*m_pCue));
+    const bool enable = !andyantiloop::isAntiLoop(*m_pCue);
+    andyantiloop::setAntiLoop(m_pCue.get(), enable);
+    // CP146: un-marking gives the loop its normal loop color back, so a
+    // former anti-loop doesn't stay red and look like one.
+    if (!enable && m_pCue->getColor() == andyantiloop::kColor) {
+        m_pCue->setColor(defaultLoopColor());
+    }
     slotUpdate();
+}
+
+mixxx::RgbColor WCueMenuPopup::defaultLoopColor() const {
+    const ColorPalette palette = m_colorPaletteSettings.getHotcueColorPalette();
+    if (m_pAndyConfig && m_pCue &&
+            m_pAndyConfig->getValue(ConfigKey("[Controls]", "auto_loop_colors"), false)) {
+        return palette.colorForHotcueIndex(m_pCue->getHotCue());
+    }
+    const int index = m_pAndyConfig
+            ? m_pAndyConfig->getValue(ConfigKey("[Controls]", "LoopDefaultColorIndex"), -1)
+            : -1;
+    if (index < 0 || index >= palette.size()) {
+        return palette.defaultColor();
+    }
+    return palette.at(index);
 }
 
 void WCueMenuPopup::slotChangeCueColor(mixxx::RgbColor::optional_t color) {

@@ -85,6 +85,14 @@ void WHotcueButton::setup(const QDomNode& node, const SkinContext& context) {
     m_pCoColor->connectValueChanged(this, &WHotcueButton::slotColorChanged);
     slotColorChanged(m_pCoColor->get());
 
+    // andy-custom CP146: anti-loop look (faint when off, striped when armed)
+    m_pCoAntiLoop = make_parented<ControlProxy>(
+            createConfigKey(QStringLiteral("antiloop")),
+            this,
+            ControlFlag::NoAssertIfMissing);
+    m_pCoAntiLoop->connectValueChanged(this, &WHotcueButton::slotAntiLoopChanged);
+    slotAntiLoopChanged(m_pCoAntiLoop->get());
+
     m_pCoType = make_parented<ControlProxy>(
             createConfigKey(QStringLiteral("type")),
             this,
@@ -257,17 +265,49 @@ void WHotcueButton::slotColorChanged(double color) {
     VERIFY_OR_DEBUG_ASSERT(color >= 0 && color <= 0xFFFFFF) {
         return;
     }
-    QColor cueColor = QColor::fromRgb(static_cast<QRgb>(color));
-    m_bCueColorDimmed = Color::isDimColorCustom(cueColor, m_cueColorDimThreshold);
+    m_cueColor = QColor::fromRgb(static_cast<QRgb>(color));
+    updateStyleSheet();
+}
+
+void WHotcueButton::slotAntiLoopChanged(double state) {
+    m_antiLoopState = static_cast<int>(state);
+    updateStyleSheet();
+}
+
+void WHotcueButton::updateStyleSheet() {
+    QColor cueColor = m_cueColor;
+    // andy-custom CP146 (Andy 2026-11-24): an anti-loop that is OFF does
+    // nothing, so it shows only a faint tint of its color; ARMED = its color
+    // with diagonal stripes, so it never looks like an ordinary loop of the
+    // same color.
+    QString background;
+    if (m_antiLoopState == 1) {
+        const QColor base(0x1c, 0x1c, 0x1c);
+        constexpr double kTint = 0.3;
+        cueColor = QColor::fromRgbF(
+                static_cast<float>(base.redF() * (1 - kTint) + m_cueColor.redF() * kTint),
+                static_cast<float>(base.greenF() * (1 - kTint) + m_cueColor.greenF() * kTint),
+                static_cast<float>(base.blueF() * (1 - kTint) + m_cueColor.blueF() * kTint));
+        background = cueColor.name();
+    } else if (m_antiLoopState == 2) {
+        background = QStringLiteral(
+                "qlineargradient(spread:repeat, x1:0, y1:0, x2:0.09, y2:0.18, "
+                "stop:0 %1, stop:0.55 %1, stop:0.56 %2, stop:1 %2)")
+                             .arg(m_cueColor.name(), m_cueColor.darker(260).name());
+    } else {
+        background = cueColor.name();
+    }
+    m_bCueColorDimmed = m_antiLoopState != 0 ||
+            Color::isDimColorCustom(cueColor, m_cueColorDimThreshold);
 
     QString style =
             QStringLiteral(
                     "WWidget[displayValue=\"1\"], "
                     "WWidget[displayValue=\"2\"] { background-color: ") +
-            cueColor.name() +
+            background +
             QStringLiteral("; }");
 
-    if (m_hoverCueColor) {
+    if (m_hoverCueColor && m_antiLoopState != 2) {
         style +=
                 QStringLiteral(
                         "WWidget[displayValue=\"1\"]:hover, "

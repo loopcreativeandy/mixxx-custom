@@ -39,6 +39,8 @@ class WHotcueButton : public WPushButton {
   private slots:
     void slotColorChanged(double color);
     void slotTypeChanged(double type);
+    /// andy-custom CP146: hotcue_X_antiloop (0 none, 1 off, 2 armed)
+    void slotAntiLoopChanged(double state);
 
   private:
     ConfigKey createConfigKey(const QString& name);
@@ -54,6 +56,9 @@ class WHotcueButton : public WPushButton {
     bool m_hoverCueColor;
     parented_ptr<ControlProxy> m_pCoColor;
     parented_ptr<ControlProxy> m_pCoType;
+    parented_ptr<ControlProxy> m_pCoAntiLoop; // andy-custom CP146
+    QColor m_cueColor;                        // andy-custom CP146
+    int m_antiLoopState = 0;                  // andy-custom CP146
     /// Callers should not use m_pCueMenuPopup directly because it is lazy-loaded.
     /// Use getCueMenuPopup() instead to ensure the menu is populated.
     parented_ptr<WCueMenuPopup> m_pCueMenuPopup;

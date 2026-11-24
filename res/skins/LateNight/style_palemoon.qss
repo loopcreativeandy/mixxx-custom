@@ -3379,3 +3379,20 @@ WKey#KeyTextSmall[highlight="1"] {
   border: 2px solid #F8D200;
   border-radius: 3px;
 }
+
+/* andy-custom CP146: anti-loop toggle in the cue popup (top row) */
+WCueMenuPopup #CueAntiLoopButton {
+  padding: 0px;
+  margin: 0px;
+  min-width: 0px;
+  border: 1px solid #555;
+  border-radius: 2px;
+  background-color: #2b2b2b;
+}
+WCueMenuPopup #CueAntiLoopButton:hover {
+  background-color: #3b3b3b;
+}
+WCueMenuPopup #CueAntiLoopButton:checked {
+  border-color: #ff4d4a;
+  background-color: #c50a08;
+}

@@ -97,6 +97,10 @@ class HotcueControl : public QObject {
     void setStatus(HotcueControl::Status status);
     HotcueControl::Status getStatus() const;
 
+    /// andy-custom CP146: hotcue_X_antiloop (0 = no anti-loop, 1 = anti-loop
+    /// off, 2 = anti-loop armed) so skins can draw the faint / striped look.
+    void setAntiLoopState(int state);
+
     void setColor(mixxx::RgbColor::optional_t newColor);
     mixxx::RgbColor::optional_t getColor() const;
 
@@ -168,6 +172,7 @@ class HotcueControl : public QObject {
     std::unique_ptr<ControlObject> m_hotcuePosition;
     std::unique_ptr<ControlObject> m_hotcueEndPosition;
     std::unique_ptr<ControlObject> m_pHotcueStatus;
+    std::unique_ptr<ControlObject> m_pHotcueAntiLoop; // andy-custom CP146
     std::unique_ptr<ControlObject> m_hotcueType;
     std::unique_ptr<ControlObject> m_hotcueColor;
     // Hotcue button controls

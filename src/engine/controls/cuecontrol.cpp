@@ -2572,6 +2572,10 @@ HotcueControl::HotcueControl(const QString& group, int hotcueIndex)
     // Add an alias for the legacy hotcue_X_enabled CO
     m_pHotcueStatus->addAlias(keyForControl(QStringLiteral("enabled")));
 
+    // andy-custom CP146: anti-loop look for skins (0 none, 1 off, 2 armed)
+    m_pHotcueAntiLoop = std::make_unique<ControlObject>(keyForControl(QStringLiteral("antiloop")));
+    m_pHotcueAntiLoop->setReadOnly();
+
     m_hotcueType = std::make_unique<ControlObject>(keyForControl(QStringLiteral("type")));
     m_hotcueType->setReadOnly();
 
@@ -2844,6 +2848,10 @@ void HotcueControl::setStatus(HotcueControl::Status status) {
     m_pHotcueStatus->forceSet(static_cast<double>(status));
 }
 
+void HotcueControl::setAntiLoopState(int state) {
+    m_pHotcueAntiLoop->forceSet(static_cast<double>(state));
+}
+
 HotcueControl::Status HotcueControl::getStatus() const {
     // Cast to int before casting to the int-based enum class because MSVC will
     // throw a hissy fit otherwise.
@@ -2882,9 +2890,11 @@ void CueControl::updateAntiLoops() {
     for (HotcueControl* pControl : std::as_const(m_hotcueControls)) {
         CuePointer pCue = pControl->getCue();
         if (!pCue || !andyantiloop::isAntiLoop(*pCue)) {
+            pControl->setAntiLoopState(0); // andy-custom CP146
             continue;
         }
         const bool armed = m_armedAntiLoops.contains(pCue.get());
+        pControl->setAntiLoopState(armed ? 2 : 1); // andy-custom CP146
         const Cue::StartAndEndPositions pos = pCue->getStartAndEndPosition();
         if (armed && pos.startPosition.isValid() && pos.endPosition.isValid() &&
                 pos.startPosition < pos.endPosition &&

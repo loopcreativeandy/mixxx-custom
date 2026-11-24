@@ -1073,10 +1073,12 @@ QString CueRuleFilterNode::toSql() const {
                 .arg(QString::number(kLongLoopBeats));
     case Rule::AntiLoop:
         // substr() instead of LIKE: no wildcard/escape questions, exact marker.
+        // SQLite substr() counts code points: both markers are 1 character
+        // (CP146: 🚫, legacy CP142: ⏭).
         return QStringLiteral(
                 "id IN (SELECT track_id FROM cues WHERE hotcue>=0 AND type=4 "
-                "AND substr(label,1,%1)='%2')")
-                .arg(QString::number(andyantiloop::kMarker.size()), andyantiloop::kMarker);
+                "AND substr(label,1,1) IN ('%1','%2'))")
+                .arg(andyantiloop::kMarker, andyantiloop::kLegacyMarker);
     }
     return QStringLiteral("0");
 }

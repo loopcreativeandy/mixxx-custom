@@ -1506,6 +1506,7 @@ TEST_F(SearchQueryParserTest, CueRuleAntiLoop) {
     const QString sql = anti->toSql();
     EXPECT_TRUE(sql.contains(QStringLiteral("type=4"))) << qPrintable(sql);
     EXPECT_TRUE(sql.contains(andyantiloop::kMarker)) << qPrintable(sql);
+    EXPECT_TRUE(sql.contains(andyantiloop::kLegacyMarker)) << qPrintable(sql); // CP146
 
     TrackPointer pPlain = newCueRuleTrack("plain.mp3");
     CuePointer pLoop = pPlain->createAndAddCue(mixxx::CueType::Loop,

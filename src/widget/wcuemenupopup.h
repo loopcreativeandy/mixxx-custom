@@ -94,6 +94,9 @@ class WCueMenuPopup : public QWidget {
     std::unique_ptr<QPushButton> m_pDeleteCue;
     std::unique_ptr<CueTypePushButton> m_pSavedLoopCue;
     std::unique_ptr<QPushButton> m_pAntiLoopCue; // andy-custom CP142
+    UserSettingsPointer m_pAndyConfig; // andy-custom CP146: loop color on un-mark
+    /// andy-custom CP146: the color a new saved loop in this slot would get.
+    mixxx::RgbColor defaultLoopColor() const;
 
   protected:
     void closeEvent(QCloseEvent* event) override;

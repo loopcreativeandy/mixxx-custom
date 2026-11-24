@@ -1530,7 +1530,7 @@ TEST_F(HotcueControlTest, SavedLoopUseLoopInOutWhileActive) {
     EXPECT_FRAMEPOS_EQ_CONTROL(loopEndPosition, m_pHotcue1EndPosition);
 }
 
-// andy-custom CP142: anti-loop = saved loop with the ⏭ label marker; pressing
+// andy-custom CP142/146: anti-loop = saved loop with the 🚫 label marker; pressing
 // its hotcue arms/disarms it, armed => playback skips start -> end.
 TEST_F(HotcueControlTest, AntiLoopSkipsWhenArmed) {
     TrackPointer pTrack = loadTestTrackWithBpm(120.0);
@@ -1543,6 +1543,8 @@ TEST_F(HotcueControlTest, AntiLoopSkipsWhenArmed) {
     EXPECT_TRUE(andyantiloop::isAntiLoop(*pCue));
     EXPECT_EQ(andyantiloop::kColor, pCue->getColor());
     EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
+    ControlProxy antiLoopState(m_sGroup1, QStringLiteral("hotcue_1_antiloop"));
+    EXPECT_DOUBLE_EQ(1.0, antiLoopState.get()); // CP146: off = faint look
 
     // Not armed: plays through the section.
     setCurrentFramePosition(mixxx::audio::FramePos(19000));
@@ -1558,6 +1560,7 @@ TEST_F(HotcueControlTest, AntiLoopSkipsWhenArmed) {
     m_pHotcue1Activate->set(0);
     EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active),
             m_pHotcue1Status->get());
+    EXPECT_DOUBLE_EQ(2.0, antiLoopState.get()); // CP146: armed = stripes
     EXPECT_DOUBLE_EQ(0.0, m_pLoopEnabled->get());
     setCurrentFramePosition(mixxx::audio::FramePos(19000));
     for (int i = 0; i < 10; ++i) {
@@ -1596,6 +1599,7 @@ TEST_F(HotcueControlTest, AntiLoopSkipsWhenArmed) {
     ProcessBuffer();
     EXPECT_FALSE(andyantiloop::isAntiLoop(*pCue));
     EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
+    EXPECT_DOUBLE_EQ(0.0, antiLoopState.get()); // CP146: normal loop again
     setCurrentFramePosition(mixxx::audio::FramePos(19000));
     for (int i = 0; i < 10; ++i) {
         ProcessBuffer();
@@ -1608,4 +1612,12 @@ TEST(AntiLoopLabelTest, MarkerRoundTrip) {
     EXPECT_TRUE(andyantiloop::labelHasMarker(andyantiloop::markedLabel(QString())));
     EXPECT_EQ(QString(), andyantiloop::plainLabel(andyantiloop::markedLabel(QString())));
     EXPECT_FALSE(andyantiloop::labelHasMarker(QStringLiteral("Intro")));
+    // CP146: new marker is the no-entry sign; CP142 labels (skip sign) still
+    // count and get the new marker on the next edit.
+    EXPECT_TRUE(andyantiloop::markedLabel("x").startsWith(QString::fromUtf8("\xF0\x9F\x9A\xAB")));
+    const QString legacy = QString::fromUtf8("\xE2\x8F\xAD Middle");
+    EXPECT_TRUE(andyantiloop::labelHasMarker(legacy));
+    EXPECT_EQ(QStringLiteral("Middle"), andyantiloop::plainLabel(legacy));
+    EXPECT_EQ(andyantiloop::markedLabel("Middle"),
+            andyantiloop::markedLabel(andyantiloop::plainLabel(legacy)));
 }
