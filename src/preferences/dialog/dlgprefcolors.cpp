@@ -4,12 +4,14 @@
 #include <QPainter>
 #include <QTableView>
 
+#include "control/controlpushbutton.h"
 #include "dialog/dlgreplacecuecolor.h"
 #include "library/basetracktablemodel.h"
 #include "library/library.h"
 #include "library/trackcollection.h"
 #include "moc_dlgprefcolors.cpp"
 #include "preferences/colorpaletteeditor.h"
+#include "preferences/cuecolorprofile.h"
 #include "util/color/predefinedcolorpalettes.h"
 #include "util/math.h"
 
@@ -23,6 +25,7 @@ const ConfigKey kAutoLoopColorsConfigKey("[Controls]", "auto_loop_colors");
 const ConfigKey kHotcueDefaultColorIndexConfigKey("[Controls]", "HotcueDefaultColorIndex");
 const ConfigKey kLoopDefaultColorIndexConfigKey("[Controls]", "LoopDefaultColorIndex");
 const ConfigKey kKeyColorsEnabledConfigKey("[Config]", "key_colors_enabled");
+
 
 } // anonymous namespace
 
@@ -84,6 +87,21 @@ DlgPrefColors::DlgPrefColors(
             &DlgPrefColors::slotKeyColorsEnabled);
 
     setScrollSafeGuardForAllInputWidgets(this);
+
+    // andy-custom CP147: Tagging / Live cue color switch. Toggle mode like
+    // [Controls],zouk_mode (CP121: a plain CO falls back to press/release in
+    // WPushButton and the IsEqual 1 button would undo itself on release).
+    // Mixxx remembers the last mode (Andy 2026-11-24).
+    m_bCueColorLive = andycuecolor::isLive(m_pConfig);
+    m_pControlCueColorLive = std::make_unique<ControlPushButton>(
+            ConfigKey(QStringLiteral("[Controls]"), QStringLiteral("cue_color_live")));
+    m_pControlCueColorLive->setButtonMode(mixxx::control::ButtonMode::Toggle);
+    m_pControlCueColorLive->set(m_bCueColorLive ? 1.0 : 0.0);
+    connect(m_pControlCueColorLive.get(),
+            &ControlObject::valueChanged,
+            this,
+            &DlgPrefColors::slotCueColorLiveChanged);
+    qInfo() << "CP147 cue color profile at start:" << (m_bCueColorLive ? "Live" : "Tagging");
 
     slotUpdate();
 }
@@ -275,6 +293,24 @@ void DlgPrefColors::slotApply() {
     }
 
     m_pConfig->setValue(kKeyColorsEnabledConfigKey, checkboxKeyColorsEnabled->checkState());
+}
+
+void DlgPrefColors::slotCueColorLiveChanged(double value) {
+    const bool live = value > 0.0;
+    qInfo() << "CP147 cue color profile switch:" << (live ? "Live" : "Tagging")
+            << "(was" << (m_bCueColorLive ? "Live)" : "Tagging)");
+    if (live == m_bCueColorLive) {
+        return;
+    }
+    andycuecolor::switchProfile(m_pConfig,
+            m_bCueColorLive,
+            live,
+            m_colorPaletteSettings.getHotcueColorPalette().size());
+    m_bCueColorLive = live;
+    m_pConfig->save();
+    // Preferences > Colors must show the new profile, otherwise its next
+    // Apply would write the old profile's colors back.
+    slotUpdate();
 }
 
 void DlgPrefColors::slotReplaceCueColorClicked() {

@@ -1,0 +1,63 @@
+#include "preferences/cuecolorprofile.h"
+
+#include <algorithm>
+
+namespace {
+
+const QString kControlsGroup = QStringLiteral("[Controls]");
+const QString kGroupTagging = QStringLiteral("[CueColorProfile_Tagging]");
+const QString kGroupLive = QStringLiteral("[CueColorProfile_Live]");
+const QString kAutoHotcue = QStringLiteral("auto_hotcue_colors");
+const QString kAutoLoop = QStringLiteral("auto_loop_colors");
+const QString kHotcueIndex = QStringLiteral("HotcueDefaultColorIndex");
+const QString kLoopIndex = QStringLiteral("LoopDefaultColorIndex");
+
+void copyKeys(const UserSettingsPointer& pConfig, const QString& from, const QString& to) {
+    pConfig->setValue(ConfigKey(to, kAutoHotcue),
+            pConfig->getValue(ConfigKey(from, kAutoHotcue), false));
+    pConfig->setValue(ConfigKey(to, kHotcueIndex),
+            pConfig->getValue(ConfigKey(from, kHotcueIndex), -1));
+    pConfig->setValue(ConfigKey(to, kAutoLoop),
+            pConfig->getValue(ConfigKey(from, kAutoLoop), false));
+    pConfig->setValue(ConfigKey(to, kLoopIndex),
+            pConfig->getValue(ConfigKey(from, kLoopIndex), -1));
+}
+
+} // anonymous namespace
+
+namespace andycuecolor {
+
+const ConfigKey kLiveConfigKey(QStringLiteral("[Controls]"), QStringLiteral("CueColorProfileLive"));
+
+bool isLive(const UserSettingsPointer& pConfig) {
+    return pConfig->getValue(kLiveConfigKey, false);
+}
+
+void switchProfile(const UserSettingsPointer& pConfig,
+        bool fromLive,
+        bool toLive,
+        int hotcuePaletteSize) {
+    if (fromLive == toLive) {
+        return;
+    }
+    copyKeys(pConfig, kControlsGroup, fromLive ? kGroupLive : kGroupTagging);
+    const QString& incoming = toLive ? kGroupLive : kGroupTagging;
+    if (pConfig->exists(ConfigKey(incoming, kHotcueIndex))) {
+        copyKeys(pConfig, incoming, kControlsGroup);
+    } else if (toLive) {
+        // First time Live: Mixxx stock, what Preferences > Colors shows on a
+        // fresh install. Explicit indices, never -1: CueControl maps -1 to the
+        // LAST palette color for loops too, while Preferences shows white.
+        pConfig->setValue(ConfigKey(kControlsGroup, kAutoHotcue), false);
+        pConfig->setValue(ConfigKey(kControlsGroup, kHotcueIndex),
+                std::max(hotcuePaletteSize - 1, 0));
+        pConfig->setValue(ConfigKey(kControlsGroup, kAutoLoop), false);
+        pConfig->setValue(ConfigKey(kControlsGroup, kLoopIndex),
+                std::max(hotcuePaletteSize - 2, 0));
+    }
+    // else: Tagging never stashed (only possible if a config started in
+    // Live) -> keep the active colors.
+    pConfig->setValue(kLiveConfigKey, toLive);
+}
+
+} // namespace andycuecolor

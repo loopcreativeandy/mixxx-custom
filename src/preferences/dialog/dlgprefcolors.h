@@ -7,6 +7,7 @@
 #include "preferences/dialog/ui_dlgprefcolorsdlg.h"
 #include "preferences/usersettings.h"
 
+class ControlPushButton;
 class DlgReplaceCueColor;
 class Library;
 
@@ -40,6 +41,8 @@ class DlgPrefColors : public DlgPreferencePage, public Ui::DlgPrefColorsDlg {
     void slotReplaceCueColorClicked();
     void slotEditTrackPaletteClicked();
     void slotEditHotcuePaletteClicked();
+    // andy-custom CP147: [Controls],cue_color_live switched (skin / controller)
+    void slotCueColorLiveChanged(double value);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
     void slotKeyColorsEnabled(Qt::CheckState state);
 #else
@@ -60,6 +63,8 @@ class DlgPrefColors : public DlgPreferencePage, public Ui::DlgPrefColorsDlg {
 
     const UserSettingsPointer m_pConfig;
     ColorPaletteSettings m_colorPaletteSettings;
+    std::unique_ptr<ControlPushButton> m_pControlCueColorLive;
+    bool m_bCueColorLive;
     bool m_bKeyColorsEnabled;
     // Pointer to color replace dialog
     DlgReplaceCueColor* m_pReplaceCueColorDlg;
