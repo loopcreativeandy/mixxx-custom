@@ -35,6 +35,8 @@
 #include "library/similarity/similarityindex.h"
 #include "library/stemoriginal.h"
 #include "library/trackset/similar/similarfeature.h"
+#include "library/lyrics/lyricsindex.h"
+#include "library/trackset/lyrics/lyricsfeature.h"
 #include "library/traktor/traktorfeature.h"
 #include "mixer/playermanager.h"
 #include "moc_library.cpp"
@@ -161,6 +163,12 @@ Library::Library(
     m_pSimilarityIndex->setTrackCollectionManager(m_pTrackCollectionManager);
     m_pSimilarFeature = new SimilarFeature(this, m_pConfig, m_pSimilarityIndex.get());
     addFeature(m_pSimilarFeature);
+
+    // andy-custom CP148: lyrics search, read from lyrics.sqlite next to the music.
+    m_pLyricsIndex = std::make_unique<LyricsIndex>(m_pConfig);
+    m_pLyricsIndex->setTrackCollectionManager(m_pTrackCollectionManager);
+    m_pLyricsFeature = new LyricsFeature(this, m_pConfig, m_pLyricsIndex.get());
+    addFeature(m_pLyricsFeature);
 
     m_pBrowseFeature = new BrowseFeature(
             this, m_pConfig, pRecordingManager);
@@ -378,6 +386,11 @@ void Library::bindSearchboxWidget(WSearchLineEdit* pSearchboxWidget) {
             &WSearchLineEdit::searchInTracksRequested,
             this,
             &Library::slotSwitchToTracks);
+    // andy-custom CP148: ♪ button / Ctrl+G.
+    connect(pSearchboxWidget,
+            &WSearchLineEdit::lyricsSearchRequested,
+            m_pLyricsFeature,
+            &LyricsFeature::slotPromptForQuery);
 }
 
 void Library::slotSwitchToTracks() {

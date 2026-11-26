@@ -1,5 +1,7 @@
 #include "library/boxsync/boxsync.h"
 
+#include "library/sidecar/sidecarpathmatcher.h"
+
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
@@ -47,8 +49,21 @@ const QString kNewSuffix = QStringLiteral(".boxsync-new"); // CP145: verified, w
 const QString kDbSnapshotName = QStringLiteral("mixxxdb-boxsync-snapshot.sqlite");
 constexpr qint64 kMaxSideFileBytes = 256LL << 20;
 // CP145: the only side files Mixxx accepts, whatever the box lists.
+// CP148: + lyrics.sqlite (lyrics view).
 const QStringList kSideFileNames = {QStringLiteral("similarity.sqlite"),
+        QStringLiteral("lyrics.sqlite"),
         QStringLiteral("search_tags.txt")};
+/// [group] key under which a side file's path can be configured (same keys the
+/// SimilarityIndex / LyricsIndex read), for the files that live next to the music.
+std::pair<QString, QString> sideFileConfigKey(const QString& name) {
+    if (name == QStringLiteral("similarity.sqlite")) {
+        return {QStringLiteral("[Similarity]"), QStringLiteral("index_path")};
+    }
+    if (name == QStringLiteral("lyrics.sqlite")) {
+        return {QStringLiteral("[Lyrics]"), QStringLiteral("index_path")};
+    }
+    return {};
+}
 
 QByteArray sha256Hex(const QString& path) {
     QFile file(path);
@@ -694,22 +709,15 @@ QString BoxSync::sideFileLocalPath(const QString& name, const QString& target) c
     if (target == QStringLiteral("settings")) {
         return QDir(m_pConfig->getSettingsPath()).filePath(name);
     }
-    if (name == QStringLiteral("similarity.sqlite")) {
-        // Same lookup as SimilarityIndex::findIndexFile(): configured path, else
-        // the library directory that already holds one, else library_root.
-        const QString configured = m_pConfig->getValue(
-                ConfigKey(QStringLiteral("[Similarity]"), QStringLiteral("index_path")));
-        if (!configured.isEmpty()) {
-            return configured;
-        }
-        const QList<mixxx::FileInfo> dirs = m_pTrackCollectionManager->internalCollection()
-                                                    ->getDirectoryDAO()
-                                                    .loadAllDirectories();
-        for (const auto& dirInfo : dirs) {
-            const QString candidate = QDir(dirInfo.location()).filePath(name);
-            if (QFileInfo::exists(candidate)) {
-                return candidate;
-            }
+    const auto [group, key] = sideFileConfigKey(name);
+    if (!group.isEmpty()) {
+        // Same lookup as the index that reads the file: configured path, else the
+        // library directory that already holds one, else library_root.
+        const QString found = SidecarPathMatcher::findFile(
+                m_pConfig, m_pTrackCollectionManager, name, group, key);
+        if (!found.isEmpty() && (QFileInfo::exists(found) ||
+                                        !m_pConfig->getValue(ConfigKey(group, key)).isEmpty())) {
+            return found;
         }
     }
     return QDir(m_libraryRoot).filePath(name);
@@ -733,7 +741,7 @@ void BoxSync::applyPendingSideFiles() {
 }
 
 void BoxSync::startSideFiles() {
-    setState(State::SideFiles, tr("Checking similarity data and tag list…"));
+    setState(State::SideFiles, tr("Checking similarity data, lyrics and tag list…"));
     QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/sidefiles")));
     request.setRawHeader("Authorization", "Bearer " + m_token);
     request.setTransferTimeout(kStallTimeoutMs);

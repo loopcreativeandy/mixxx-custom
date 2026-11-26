@@ -56,27 +56,6 @@ const QString kDefaultExcludedDirs = QStringLiteral("sets");
 /// forever would go stale as tracks are added. One second is imperceptible either way.
 constexpr qint64 kMappingMaxAgeMs = 1000;
 
-/// Longest trailing path segment sequence tried when matching, as a safety net in case
-/// the index ever holds a very deep relative path.
-constexpr int kMaxPathDepth = 8;
-
-/// Two files are considered the same length within this tolerance. Decoders disagree
-/// slightly on MP3 duration, so an exact comparison would be useless.
-constexpr double kDurationToleranceSeconds = 2.0;
-
-QString normalizePath(const QString& path) {
-    // Replace separators explicitly rather than with QDir::fromNativeSeparators(), which
-    // is a no-op on anything but Windows: the index is built on one platform and read on
-    // another, so both spellings have to work everywhere.
-    QString normalized = path;
-    normalized.replace(QChar('\\'), QChar('/'));
-    return normalized.toLower();
-}
-
-QStringList pathSegments(const QString& normalizedPath) {
-    return normalizedPath.split(QChar('/'), Qt::SkipEmptyParts);
-}
-
 } // anonymous namespace
 
 SimilarityIndex::SimilarityIndex(UserSettingsPointer pConfig)
@@ -86,7 +65,6 @@ SimilarityIndex::SimilarityIndex(UserSettingsPointer pConfig)
           m_loaded(false),
           m_useTestLibrary(false),
           m_dimension(0),
-          m_maxPathDepth(1),
           m_mappingValid(false),
           m_libraryTrackCount(0) {
 }
@@ -133,41 +111,17 @@ void SimilarityIndex::invalidate() {
 // ---------------------------------------------------------------------- loading
 
 QString SimilarityIndex::findIndexFile() const {
-    if (m_pConfig) {
-        const QString configured =
-                m_pConfig->getValue(ConfigKey(kConfigGroup, kConfigIndexPath));
-        if (!configured.isEmpty()) {
-            return configured;
-        }
-    }
-    // Otherwise: next to the music, in whichever library directory holds it.
-    VERIFY_OR_DEBUG_ASSERT(m_pTrackCollectionManager) {
-        return QString();
-    }
-    const QList<mixxx::FileInfo> dirs = m_pTrackCollectionManager->internalCollection()
-                                                ->getDirectoryDAO()
-                                                .loadAllDirectories();
-    for (const auto& dirInfo : dirs) {
-        const QString candidate = QDir(dirInfo.location()).filePath(kIndexFileName);
-        if (QFileInfo::exists(candidate)) {
-            return candidate;
-        }
-    }
-    if (dirs.isEmpty()) {
-        return QString();
-    }
-    // Nothing found: name the first directory so the message can say where to put it.
-    return QDir(dirs.first().location()).filePath(kIndexFileName);
+    return SidecarPathMatcher::findFile(m_pConfig,
+            m_pTrackCollectionManager,
+            kIndexFileName,
+            QString::fromLatin1(kConfigGroup),
+            QString::fromLatin1(kConfigIndexPath));
 }
 
 bool SimilarityIndex::loadVectors(const QString& filePath) {
     m_vectors.clear();
-    m_relPaths.clear();
-    m_indexDurations.clear();
-    m_rowByRelPath.clear();
-    m_rowsByBasename.clear();
+    m_paths.clear();
     m_dimension = 0;
-    m_maxPathDepth = 1;
     m_filePath = filePath;
     m_error.clear();
     m_builtAt.clear();
@@ -227,26 +181,17 @@ bool SimilarityIndex::loadVectors(const QString& filePath) {
                             ++skipped;
                             continue;
                         }
-                        const QString relPath = normalizePath(query.value(0).toString());
-                        const int row = m_relPaths.size();
                         const float* pFloats =
                                 reinterpret_cast<const float*>(blob.constData());
                         m_vectors.insert(m_vectors.end(), pFloats, pFloats + m_dimension);
-                        m_relPaths.append(relPath);
-                        m_indexDurations.push_back(
+                        m_paths.addEntry(query.value(0).toString(),
                                 query.value(1).isNull() ? 0.0 : query.value(1).toDouble());
-                        m_rowByRelPath.insert(relPath, row);
-                        const QStringList segments = pathSegments(relPath);
-                        if (!segments.isEmpty()) {
-                            m_rowsByBasename.insert(segments.last(), row);
-                            m_maxPathDepth = std::max(m_maxPathDepth, static_cast<int>(segments.size()));
-                        }
                     }
                     if (skipped > 0) {
                         kLogger.warning()
                                 << "Skipped" << skipped << "vectors of unexpected size";
                     }
-                    ok = !m_relPaths.isEmpty();
+                    ok = m_paths.entryCount() > 0;
                     if (!ok) {
                         m_error = QObject::tr("The similarity index is empty.");
                     }
@@ -255,7 +200,6 @@ bool SimilarityIndex::loadVectors(const QString& filePath) {
         }
     }
     QSqlDatabase::removeDatabase(connectionName);
-    m_maxPathDepth = std::min(m_maxPathDepth, kMaxPathDepth);
     return ok;
 }
 
@@ -267,7 +211,7 @@ bool SimilarityIndex::ensureLoaded() {
     m_loaded = loadVectors(findIndexFile());
     m_mappingValid = false;
     if (m_loaded) {
-        kLogger.info() << "Loaded" << m_relPaths.size() << "vectors of size" << m_dimension;
+        kLogger.info() << "Loaded" << m_paths.entryCount() << "vectors of size" << m_dimension;
     }
     return m_loaded;
 }
@@ -287,86 +231,12 @@ void SimilarityIndex::setLibraryTracksForTesting(const QList<LibraryTrack>& trac
 
 // --------------------------------------------------------------------- matching
 
-QList<SimilarityIndex::LibraryTrack> SimilarityIndex::readLibraryTracks() const {
-    QList<LibraryTrack> tracks;
-    VERIFY_OR_DEBUG_ASSERT(m_pTrackCollectionManager) {
-        return tracks;
-    }
-    QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
-    query.setForwardOnly(true);
-    query.prepare(QStringLiteral(
-            "SELECT library.id, track_locations.location, library.duration "
-            "FROM library INNER JOIN track_locations "
-            "ON library.location = track_locations.id "
-            "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0"));
-    if (!query.exec()) {
-        LOG_FAILED_QUERY(query);
-        return tracks;
-    }
-    while (query.next()) {
-        LibraryTrack track;
-        track.trackId = TrackId(query.value(0));
-        track.location = query.value(1).toString();
-        track.durationSeconds = query.value(2).toDouble();
-        if (track.trackId.isValid() && !track.location.isEmpty()) {
-            tracks.append(track);
-        }
-    }
-    return tracks;
-}
-
-int SimilarityIndex::rowForLocation(const QString& location) const {
-    const QStringList segments = pathSegments(normalizePath(location));
-    // Longest suffix first: the more path segments agree, the less room there is for a
-    // same-named file somewhere else in the library to win.
-    const int maxDepth = std::min(m_maxPathDepth, static_cast<int>(segments.size()));
-    for (int depth = maxDepth; depth >= 1; --depth) {
-        const QString candidate =
-                segments.mid(segments.size() - depth).join(QChar('/'));
-        const auto it = m_rowByRelPath.constFind(candidate);
-        if (it != m_rowByRelPath.constEnd()) {
-            return it.value();
-        }
-    }
-    return -1;
-}
-
-int SimilarityIndex::rowForBasename(const QString& location, double durationSeconds) const {
-    const QStringList segments = pathSegments(normalizePath(location));
-    if (segments.isEmpty()) {
-        return -1;
-    }
-    const QList<int> rows = m_rowsByBasename.values(segments.last());
-    if (rows.size() == 1) {
-        return rows.first();
-    }
-    if (rows.isEmpty() || durationSeconds <= 0.0) {
-        return -1;
-    }
-    // Several files share this name. Duration is the only thing left to tell them
-    // apart, and it has to be unambiguous or the match is a guess.
-    int match = -1;
-    for (int row : rows) {
-        const double indexDuration = m_indexDurations[static_cast<size_t>(row)];
-        if (indexDuration <= 0.0) {
-            continue;
-        }
-        if (std::abs(indexDuration - durationSeconds) <= kDurationToleranceSeconds) {
-            if (match >= 0) {
-                return -1;
-            }
-            match = row;
-        }
-    }
-    return match;
-}
-
 void SimilarityIndex::matchLibrary(const QList<LibraryTrack>& tracks) {
     m_rowByTrackId.clear();
     m_durationByTrackId.clear();
     m_excludedByTrackId.clear();
     m_trackIdsByRow.clear();
-    m_trackIdsByRow.resize(m_relPaths.size());
+    m_trackIdsByRow.resize(m_paths.entryCount());
     m_libraryTrackCount = tracks.size();
 
     QStringList excludedDirs;
@@ -382,10 +252,10 @@ void SimilarityIndex::matchLibrary(const QList<LibraryTrack>& tracks) {
         }
     }
 
-    QList<const LibraryTrack*> unmatched;
     for (const LibraryTrack& track : tracks) {
         m_durationByTrackId.insert(track.trackId, track.durationSeconds);
-        const QStringList segments = pathSegments(normalizePath(track.location));
+        const QStringList segments = SidecarPathMatcher::pathSegments(
+                SidecarPathMatcher::normalizePath(track.location));
         bool excluded = false;
         // The last segment is the file name, so stop before it.
         for (int i = 0; i + 1 < segments.size(); ++i) {
@@ -395,22 +265,10 @@ void SimilarityIndex::matchLibrary(const QList<LibraryTrack>& tracks) {
             }
         }
         m_excludedByTrackId.insert(track.trackId, excluded);
-
-        const int row = rowForLocation(track.location);
-        if (row >= 0) {
-            m_rowByTrackId.insert(track.trackId, row);
-            m_trackIdsByRow[row].append(track.trackId);
-        } else {
-            unmatched.append(&track);
-        }
     }
-    // The file-name fallback runs second so a full path match always wins.
-    for (const LibraryTrack* pTrack : unmatched) {
-        const int row = rowForBasename(pTrack->location, pTrack->durationSeconds);
-        if (row >= 0) {
-            m_rowByTrackId.insert(pTrack->trackId, row);
-            m_trackIdsByRow[row].append(pTrack->trackId);
-        }
+    for (const auto& [trackId, row] : m_paths.match(tracks)) {
+        m_rowByTrackId.insert(trackId, row);
+        m_trackIdsByRow[row].append(trackId);
     }
 
     m_mappingValid = true;
@@ -422,7 +280,9 @@ void SimilarityIndex::ensureLibraryMapping() {
             m_mappingAge.elapsed() < kMappingMaxAgeMs) {
         return;
     }
-    matchLibrary(m_useTestLibrary ? m_testLibraryTracks : readLibraryTracks());
+    matchLibrary(m_useTestLibrary
+                    ? m_testLibraryTracks
+                    : SidecarPathMatcher::readLibraryTracks(m_pTrackCollectionManager));
 }
 
 // ---------------------------------------------------------------------- queries
@@ -499,7 +359,7 @@ QList<SimilarityIndex::Neighbour> SimilarityIndex::nearest(TrackId seedTrackId, 
         return results;
     }
 
-    const int rowCount = m_relPaths.size();
+    const int rowCount = m_paths.entryCount();
     const float* pSeed = &m_vectors[static_cast<size_t>(seedRow) * m_dimension];
     QList<Neighbour> candidates;
     candidates.reserve(rowCount);
@@ -546,7 +406,7 @@ SimilarityIndex::Status SimilarityIndex::status() {
     status.error = m_error;
     status.builtAt = m_builtAt;
     status.sourceRoot = m_sourceRoot;
-    status.vectorCount = m_relPaths.size();
+    status.vectorCount = m_paths.entryCount();
     if (!status.loaded) {
         return status;
     }

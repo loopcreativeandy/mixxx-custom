@@ -74,6 +74,9 @@ class ColumnCache : public QObject {
         COLUMN_LIBRARYTABLE_SIMILARITY,
         // 1 = most similar (andy-custom, Similar view only).
         COLUMN_LIBRARYTABLE_SIMILARITY_RANK,
+        // Lyrics view only (andy-custom CP148): match score 0-100 and the matched line(s).
+        COLUMN_LIBRARYTABLE_LYRICS_MATCH,
+        COLUMN_LIBRARYTABLE_LYRICS_LINE,
 
         // NUM_COLUMNS should always be the last item.
         NUM_COLUMNS

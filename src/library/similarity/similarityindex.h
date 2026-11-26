@@ -8,6 +8,7 @@
 #include <functional>
 #include <vector>
 
+#include "library/sidecar/sidecarpathmatcher.h"
 #include "preferences/usersettings.h"
 #include "track/trackid.h"
 
@@ -29,11 +30,7 @@ class TrackCollectionManager;
 class SimilarityIndex {
   public:
     /// One library track as far as this class is concerned.
-    struct LibraryTrack {
-        TrackId trackId;
-        QString location;
-        double durationSeconds = 0.0;
-    };
+    using LibraryTrack = SidecarPathMatcher::LibraryTrack;
 
     struct Neighbour {
         TrackId trackId;
@@ -116,16 +113,7 @@ class SimilarityIndex {
 
     bool loadVectors(const QString& filePath);
     QString findIndexFile() const;
-    QList<LibraryTrack> readLibraryTracks() const;
     void matchLibrary(const QList<LibraryTrack>& tracks);
-
-    /// Row holding the vector for `location`, or -1. Matches on the longest
-    /// trailing path segment sequence, so the index does not care what the library
-    /// is called or where it is mounted.
-    int rowForLocation(const QString& location) const;
-    /// Row for a file whose path did not match, by file name alone. Ambiguity is
-    /// broken on duration; -1 when it stays ambiguous.
-    int rowForBasename(const QString& location, double durationSeconds) const;
 
     bool isEligibleResult(TrackId trackId) const;
 
@@ -141,13 +129,11 @@ class SimilarityIndex {
     QString m_sourceRoot;
 
     int m_dimension;
-    int m_maxPathDepth;
     /// Row-major, m_dimension floats per row.
     std::vector<float> m_vectors;
-    QList<QString> m_relPaths;
-    std::vector<double> m_indexDurations;
-    QHash<QString, int> m_rowByRelPath;
-    QMultiHash<QString, int> m_rowsByBasename;
+    /// Index row <-> relative path; matches library locations to rows (CP148: shared
+    /// with the lyrics index).
+    SidecarPathMatcher m_paths;
 
     QElapsedTimer m_mappingAge;
     bool m_mappingValid;

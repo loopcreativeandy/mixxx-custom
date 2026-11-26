@@ -34,6 +34,8 @@ class RecordingManager;
 class SidebarModel;
 class SmartPlaylistFeature;
 class SimilarFeature;
+class LyricsFeature;
+class LyricsIndex;
 class SimilarityIndex;
 class TrackCollectionManager;
 class WSearchLineEdit;
@@ -238,6 +240,8 @@ class Library: public QObject {
     SmartPlaylistFeature* m_pSmartPlaylistFeature;
     SimilarFeature* m_pSimilarFeature;
     std::unique_ptr<SimilarityIndex> m_pSimilarityIndex;
+    LyricsFeature* m_pLyricsFeature; // andy-custom CP148
+    std::unique_ptr<LyricsIndex> m_pLyricsIndex;
     AnalysisFeature* m_pAnalysisFeature;
     BrowseFeature* m_pBrowseFeature;
     QFont m_trackTableFont;

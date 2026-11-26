@@ -1452,8 +1452,13 @@ add_library(
   src/library/crowdrating/crowdratingsession.cpp
   src/library/trackedits/trackeditlog.cpp
   src/library/similarity/similarityindex.cpp
+  src/library/sidecar/sidecarpathmatcher.cpp
+  src/library/lyrics/lyricsindex.cpp
   src/library/trackset/similar/similarfeature.cpp
   src/library/trackset/similar/similartablemodel.cpp
+  src/library/trackset/resultsettablemodel.cpp
+  src/library/trackset/lyrics/lyricsfeature.cpp
+  src/library/trackset/lyrics/lyricstablemodel.cpp
   src/library/trackset/smartplaylist/keyreference.cpp
   src/preferences/cuecolorprofile.cpp
   src/library/trackset/smartplaylist/smartplaylistfeature.cpp
@@ -2809,6 +2814,7 @@ if(BUILD_TESTING)
     src/test/playcountertest.cpp
     src/test/playermanagertest.cpp
     src/test/similarityindextest.cpp
+    src/test/lyricsindextest.cpp
     src/test/similartablemodeltest.cpp
     src/test/stemsearchmodetest.cpp
     src/test/stemswaptest.cpp

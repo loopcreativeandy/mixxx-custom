@@ -640,6 +640,15 @@ QVariant BaseTrackTableModel::roleValue(
             // distinct ranks onto the same number.
             return QString::number(score, 'f', 3);
         }
+        case ColumnCache::COLUMN_LIBRARYTABLE_LYRICS_MATCH: {
+            if (rawValue.isNull()) {
+                return QVariant();
+            }
+            bool ok = false;
+            const double score = rawValue.toDouble(&ok);
+            // Whole points: the tiers are 10+ points apart, decimals would be noise.
+            return ok ? QVariant(QString::number(score, 'f', 0)) : QVariant();
+        }
         case ColumnCache::COLUMN_LIBRARYTABLE_DURATION: {
             if (rawValue.isNull()) {
                 return QVariant();
@@ -908,6 +917,7 @@ QVariant BaseTrackTableModel::roleValue(
         case ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION:
         case ColumnCache::COLUMN_LIBRARYTABLE_SIMILARITY:
         case ColumnCache::COLUMN_LIBRARYTABLE_SIMILARITY_RANK:
+        case ColumnCache::COLUMN_LIBRARYTABLE_LYRICS_MATCH:
         case ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN: {
             // We need to cast to int due to a bug similar to
             // https://bugreports.qt.io/browse/QTBUG-67582

@@ -97,6 +97,9 @@ class TrackModel {
         // andy-custom: only mapped by SimilarTableModel, -1 everywhere else.
         Similarity = 33,
         SimilarityRank = 34,
+        // andy-custom CP148: only mapped by LyricsTableModel.
+        LyricsMatch = 35,
+        LyricsLine = 36,
 
         // IdMax terminates the list of columns, it must be always after the last item
         IdMax,

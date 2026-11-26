@@ -59,6 +59,9 @@ const QString LIBRARYTABLE_CRATE = QStringLiteral("crate");
 // prefix so it lines up with the ColumnCache enum, like the playlist columns below.
 const QString LIBRARYTABLE_SIMILARITY = QStringLiteral("similarity");
 const QString LIBRARYTABLE_SIMILARITY_RANK = QStringLiteral("similarity_rank");
+// andy-custom CP148: only in the "Lyrics" view (temporary table, never in mixxxdb).
+const QString LIBRARYTABLE_LYRICS_MATCH = QStringLiteral("lyrics_match");
+const QString LIBRARYTABLE_LYRICS_LINE = QStringLiteral("lyrics_line");
 
 const QString TRACKLOCATIONSTABLE_ID = QStringLiteral("id");
 const QString TRACKLOCATIONSTABLE_LOCATION = QStringLiteral("location");

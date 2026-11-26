@@ -53,6 +53,8 @@ class WSearchLineEdit : public QComboBox, public WBaseWidget {
     FocusWidget setLibraryFocus(FocusWidget newFocusWidget);
     /// Ctrl+Shift+F: ask the library to switch to the Tracks view
     void searchInTracksRequested();
+    /// andy-custom CP148: the ♪ button or Ctrl+G - open the lyrics search field.
+    void lyricsSearchRequested();
 
   public slots:
     void slotSetFont(const QFont& font);
@@ -123,6 +125,8 @@ class WSearchLineEdit : public QComboBox, public WBaseWidget {
     // Text the user typed before the selected tag suggestion was appended
     QString m_tagCompletionPrefix;
     parented_ptr<QToolButton> const m_clearButton;
+    /// andy-custom CP148: always visible, left of the clear button.
+    parented_ptr<QToolButton> const m_lyricsButton;
 
     QTimer m_debouncingTimer;
     QTimer m_saveTimer;

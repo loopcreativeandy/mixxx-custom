@@ -188,7 +188,13 @@ constexpr ColumnProperties kColumnPropertiesByEnum[] = {
                 kDefaultColumnWidth * 3 / 2},
         DI(ColumnCache::COLUMN_LIBRARYTABLE_SIMILARITY_RANK){&LIBRARYTABLE_SIMILARITY_RANK,
                 QT_TRANSLATE_NOOP("BaseSqlTableModel", "Rank"),
-                kDefaultColumnWidth * 30 / 50}};
+                kDefaultColumnWidth * 30 / 50},
+        DI(ColumnCache::COLUMN_LIBRARYTABLE_LYRICS_MATCH){&LIBRARYTABLE_LYRICS_MATCH,
+                QT_TRANSLATE_NOOP("BaseSqlTableModel", "Match"),
+                kDefaultColumnWidth * 35 / 50},
+        DI(ColumnCache::COLUMN_LIBRARYTABLE_LYRICS_LINE){&LIBRARYTABLE_LYRICS_LINE,
+                QT_TRANSLATE_NOOP("BaseSqlTableModel", "Lyrics line"),
+                kDefaultColumnWidth * 6}};
 static_assert(std::size(kColumnPropertiesByEnum) == ColumnCache::NUM_COLUMNS);
 
 #if defined(__clang__)

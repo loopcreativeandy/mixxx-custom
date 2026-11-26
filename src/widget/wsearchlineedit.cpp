@@ -92,6 +92,7 @@ WSearchLineEdit::WSearchLineEdit(QWidget* pParent, UserSettingsPointer pConfig)
           m_pConfig(pConfig),
           m_completer(make_parented<QCompleter>(this)),
           m_clearButton(make_parented<QToolButton>(this)),
+          m_lyricsButton(make_parented<QToolButton>(this)),
           m_queryEmitted(false) {
     qRegisterMetaType<FocusWidget>("FocusWidget");
     setAcceptDrops(false);
@@ -125,6 +126,29 @@ WSearchLineEdit::WSearchLineEdit(QWidget* pParent, UserSettingsPointer pConfig)
             &QAbstractButton::clicked,
             this,
             &WSearchLineEdit::slotClearSearch);
+
+    // andy-custom CP148: lyrics search lives in its own view (Lyrics in the sidebar);
+    // this button / Ctrl+G only opens its text field. Code-side style, so every skin
+    // gets it without XML changes; #SearchLyricsButton can restyle it in QSS.
+    m_lyricsButton->setCursor(Qt::ArrowCursor);
+    m_lyricsButton->setObjectName(QStringLiteral("SearchLyricsButton"));
+    m_lyricsButton->setText(QStringLiteral("\u266A"));
+    m_lyricsButton->setAutoRaise(true);
+    m_lyricsButton->setFocusPolicy(Qt::NoFocus);
+    m_lyricsButton->setToolTip(tr("Search lyrics") + "\n" +
+            tr("Find songs by a line you remember - loose match, best first, "
+               "in the Lyrics view") +
+            "\n\n" + tr("Shortcut") + ": \n" + tr("Ctrl+G"));
+    connect(m_lyricsButton,
+            &QAbstractButton::clicked,
+            this,
+            &WSearchLineEdit::lyricsSearchRequested);
+    QShortcut* lyricsShortcut = new QShortcut(
+            QKeySequence(tr("Ctrl+G", "Search|Search lyrics")), this);
+    connect(lyricsShortcut,
+            &QShortcut::activated,
+            this,
+            &WSearchLineEdit::lyricsSearchRequested);
 
     QShortcut* setFocusShortcut = new QShortcut(QKeySequence(tr("Ctrl+F", "Search|Focus")), this);
     connect(setFocusShortcut,
@@ -246,7 +270,7 @@ void WSearchLineEdit::setup(const QDomNode& node, const SkinContext& context) {
             tr("Focus", "Give search bar input focus") + "\n" +
             tr("Ctrl+Shift+F") + "  " +
             tr("Search in Tracks", "Switch to the Tracks view and focus the search bar") +
-            "\n" +
+            "\n" + tr("Ctrl+G") + "  " + tr("Search lyrics") + "\n" +
             tr("Return") + " " +
             tr("Trigger search before search-as-you-type timeout or"
                "jump to tracks view afterwards") +
@@ -386,6 +410,7 @@ void WSearchLineEdit::resizeEvent(QResizeEvent* e) {
         QSize newSize = QSize(innerHeight, innerHeight);
         m_clearButton->resize(newSize);
         m_clearButton->setIconSize(newSize);
+        m_lyricsButton->resize(newSize);
         // Needed to update the Clear button and the down arrow
         // after skin change/reload.
         refreshState();
@@ -395,8 +420,13 @@ void WSearchLineEdit::resizeEvent(QResizeEvent* e) {
         m_clearButton->move(rect().right() -
                         static_cast<int>(1.7 * innerHeight) - kBorderWidth,
                 top);
+        m_lyricsButton->move(rect().right() -
+                        static_cast<int>(2.7 * innerHeight) - kBorderWidth,
+                top);
     } else {
         m_clearButton->move(static_cast<int>(0.7 * innerHeight) + kBorderWidth,
+                top);
+        m_lyricsButton->move(static_cast<int>(1.7 * innerHeight) + kBorderWidth,
                 top);
     }
 }
@@ -833,7 +863,9 @@ void WSearchLineEdit::updateClearAndDropdownButton(const QString& text) {
     // Ensure the text is not obscured by the clear button. Otherwise no text,
     // no clear button, so the placeholder should use the entire width.
     const int innerHeight = height() - 2 * kBorderWidth;
-    const int paddingPx = text.isEmpty() ? 0 : innerHeight;
+    // andy-custom CP148: room for the always-visible lyrics button and the clear
+    // button's slot next to it, whether or not the clear button is showing.
+    const int paddingPx = 2 * innerHeight;
     const QString clearPos(layoutDirection() == Qt::RightToLeft ? "left" : "right");
 
     // Hide the nonfunctional drop-down button (set width to 0) if the search is disabled.
