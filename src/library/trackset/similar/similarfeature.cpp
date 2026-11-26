@@ -21,7 +21,8 @@ SimilarFeature::SimilarFeature(Library* pLibrary,
         : BaseTrackSetFeature(pLibrary,
                   pConfig,
                   kRootViewName,
-                  QStringLiteral("playlist")),
+                  // andy-custom CP149: own icon (was the playlist one).
+                  QStringLiteral("similar")),
           m_pSimilarityIndex(pSimilarityIndex),
           m_similarTableModel(this, pLibrary->trackCollectionManager()),
           m_hasResults(false) {

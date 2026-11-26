@@ -23,7 +23,7 @@ const QString kSearchLink = QStringLiteral("lyrics:search");
 LyricsFeature::LyricsFeature(Library* pLibrary,
         UserSettingsPointer pConfig,
         LyricsIndex* pLyricsIndex)
-        : BaseTrackSetFeature(pLibrary, pConfig, kRootViewName, QStringLiteral("playlist")),
+        : BaseTrackSetFeature(pLibrary, pConfig, kRootViewName, QStringLiteral("lyrics")),
           m_pLyricsIndex(pLyricsIndex),
           m_lyricsTableModel(this, pLibrary->trackCollectionManager()),
           m_hasResults(false) {

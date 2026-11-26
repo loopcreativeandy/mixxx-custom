@@ -143,6 +143,10 @@ WSearchLineEdit::WSearchLineEdit(QWidget* pParent, UserSettingsPointer pConfig)
             &QAbstractButton::clicked,
             this,
             &WSearchLineEdit::lyricsSearchRequested);
+    // andy-custom CP149: setEditable(true) above creates the line edit AFTER this
+    // button, so the line edit sat on top of it and swallowed every click (Ctrl+G
+    // still worked). Keep the button above the line edit.
+    m_lyricsButton->raise();
     QShortcut* lyricsShortcut = new QShortcut(
             QKeySequence(tr("Ctrl+G", "Search|Search lyrics")), this);
     connect(lyricsShortcut,
@@ -429,6 +433,8 @@ void WSearchLineEdit::resizeEvent(QResizeEvent* e) {
         m_lyricsButton->move(static_cast<int>(1.7 * innerHeight) + kBorderWidth,
                 top);
     }
+    // andy-custom CP149: a skin reload can re-stack the children; stay clickable.
+    m_lyricsButton->raise();
 }
 
 QString WSearchLineEdit::getSearchText() const {

@@ -23,6 +23,8 @@
         <file>images/library/ic_library_itunes.svg</file>
         <file>images/library/ic_library_tracks.svg</file> <!-- from Gnome high contrast icons LGPL 2.1 -->
         <file>images/library/ic_library_playlist.svg</file>
+        <file>images/library/ic_library_lyrics.svg</file>
+        <file>images/library/ic_library_similar.svg</file>
         <file>images/library/ic_library_prepare.svg</file>
         <file>images/library/ic_library_preview_pause.svg</file>
         <file>images/library/ic_library_preview_play.svg</file>
