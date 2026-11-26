@@ -8,6 +8,7 @@
 #include <QUuid>
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_set>
 #include <utility>
