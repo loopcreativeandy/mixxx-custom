@@ -282,14 +282,14 @@ page (Enter = next hit).</p>
 
 <!-- ============================================================ -->
 <a name="controller"></a>
-<h2>APC Mini controller (myController.js, v40)</h2>
+<h2>APC Mini controller (myController.js, v41)</h2>
 <p>The mapping is installed separately (copy <code>myController.js</code> + the .midi.xml into the controllers folder, then disable/enable it in Preferences &rarr; Controllers). Short version:</p>
 <ul>
 <li><b>Grid:</b> per deck a transport row above its 8 hotcues (deck 1 on top). Transport: play &middot; cue &middot; rate &minus;/+ &middot; reloop &middot; beatloop &middot; &minus; &middot; +. Play pad: yellow = stopped, red = playing &amp; audible, green = playing but silent; on a live deck press play twice to stop.</li>
 <li><b>Hotcues:</b> empty = set, yellow = jump, green = loop cue. On an audible deck the first press arms (red), the second jumps. SHIFT + pad = delete (grid turns red).</li>
 <li><b>&plusmn; pad modes</b> (green scene buttons, right column): 1 beat jump &middot; 2 move loop &middot; 3 loop size &middot; 4 jump size &middot; 5 tempo &middot; 7 key &plusmn;1 semitone &middot; 8 key &plusmn;10 cents. The screen shows a yellow frame around the matching controls.</li>
 <li><b>Deck pair:</b> SHIFT + scene buttons 5&ndash;8 selects deck 1&ndash;4; the faders work on the pair 1+2 or 3+4.</li>
-<li><b>Faders, EQ mode:</b> 1&ndash;3 low/mid/high EQ crossfade between the pair &middot; 4 filter crossfade &middot; 5 deck A volume &middot; 6/7 deck A/B rate &middot; 8 deck B volume &middot; 9 headphone mix (SHIFT = waveform zoom).</li>
+<li><b>Faders, EQ mode:</b> 1&ndash;3 low/mid/high EQ crossfade between the pair &middot; 4 filter crossfade (high-pass; <b>hold SHIFT = low-pass</b> &ndash; when you let go of SHIFT the filter stays where it is until the fader picks it up again in its own direction or you tap the reset button above it; <span class="dim">v41</span>) &middot; 5 deck A volume &middot; 6/7 deck A/B rate &middot; 8 deck B volume &middot; 9 headphone mix (SHIFT = waveform zoom).</li>
 <li><b>Stem mode</b> (SHIFT + rightmost track button): faders 5&ndash;8 crossfade drums / bass / other / vocals between the pair; stem mix survives track loads.</li>
 <li><b>Track buttons:</b> tap = reset the fader below; <b>hold = subtract-only</b> (fader can only make things quieter &mdash; take both sides out). EQ mode right half: PFL A &middot; sync A &middot; sync B &middot; PFL B. Filter button blinks while a filter is off-centre.</li>
 <li><b>Row 8 cue pads</b> (deck 4 empty): pad 3 cue before EQ &middot; pad 4 cue without filter &middot; pads 5&ndash;8 stem cue (stem mode).</li>
