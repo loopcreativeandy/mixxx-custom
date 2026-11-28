@@ -555,7 +555,7 @@ void BoxSync::downloadNext() {
 }
 
 void BoxSync::startUploadCheck() {
-    // B6b (Andy 2026-11-18): only files inside library_root (myLibrary) go up.
+    // B6b (Andy 2026-11-18): only files inside library_root go up.
     setState(State::CheckingUploads, tr("Looking for new files on this computer…"));
     QJsonArray files;
     QHash<QString, qint64> sizes;

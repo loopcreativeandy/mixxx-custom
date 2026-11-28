@@ -13,14 +13,14 @@ namespace {
 
 QList<Entry> sampleEntries() {
     return {
-            Entry{QStringLiteral("D:/Music/Zouk/Glue.mp3"),
-                    QStringLiteral("Bicep"),
-                    QStringLiteral("Glue"),
+            Entry{QStringLiteral("D:/Music/Zouk/Paperweight.mp3"),
+                    QStringLiteral("Nora Vell"),
+                    QStringLiteral("Paperweight"),
                     0,
                     95000},
-            Entry{QStringLiteral("D:/Music/Zouk/Deixa – Ao Vivo.flac"),
-                    QStringLiteral("Lagum, Ana Gabriela"),
-                    QStringLiteral("Deixa (Ao Vivo) ü"),
+            Entry{QStringLiteral("D:/Music/Zouk/Farol – Ao Vivo.flac"),
+                    QStringLiteral("Tico Lunar, Mira Solenne"),
+                    QStringLiteral("Farol (Ao Vivo) ü"),
                     81000,
                     200000},
     };
@@ -59,8 +59,8 @@ TEST_F(SetTracklistTest, ForeignJsonIsNotASet) {
 }
 
 TEST_F(SetTracklistTest, SidecarSitsNextToTheRecording) {
-    EXPECT_EQ(QStringLiteral("/rec/2026-10-29_17h00m00s_Zouk_X__Glue.tracks.json"),
-            sidecarPath(QStringLiteral("/rec/2026-10-29_17h00m00s_Zouk_X__Glue.mp3")));
+    EXPECT_EQ(QStringLiteral("/rec/2001-02-03_21h15m30s_Zouk_X__Paperweight.tracks.json"),
+            sidecarPath(QStringLiteral("/rec/2001-02-03_21h15m30s_Zouk_X__Paperweight.mp3")));
 }
 
 TEST_F(SetTracklistTest, ReachedThirtySecondsInOrAtTheEnd) {

@@ -29,8 +29,8 @@ const QString kConfigMinScore = QStringLiteral("min_score");
 const QString kConfigMinResults = QStringLiteral("min_results");
 const QString kConfigMaxResults = QStringLiteral("max_results");
 
-// Tuned on Andy's 2,561 songs (2026-11-26, tmp/cp148/proto.py, same formula):
-// "as long as I'm cool" → July Child "C O O L" 87.6, next 76.7; 10 songs ≥ 70.
+// Tuned on a real DJ library with a prototype of the same formula: a misheard
+// line scored its song 87.6 and the next one 76.7; about ten songs reached 70.
 constexpr double kDefaultMinScore = 70.0;
 constexpr int kDefaultMinResults = 15;
 constexpr int kDefaultMaxResults = 300;

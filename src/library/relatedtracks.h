@@ -63,8 +63,8 @@ QString normalizeTitle(const QString& title);
 
 /// The individual performers in an artist field, normalized like
 /// normalizeTitle() and split on the usual separators ("&", ",", "x", "vs",
-/// "feat.", "presents", …). "Jorge & Mateus feat. Anitta" yields
-/// {"jorge", "mateus", "anitta"}.
+/// "feat.", "presents", …). "Bento & Ilse feat. Okumu" yields
+/// {"bento", "ilse", "okumu"}.
 QSet<QString> artistTokens(const QString& artist);
 
 /// True if two normalized titles are close enough to be the same song. Exact

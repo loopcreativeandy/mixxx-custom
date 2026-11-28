@@ -125,7 +125,7 @@ class PortMidiController : public MidiController {
     }
 
     // CP125 output watchdog. When Windows starts rejecting every message to
-    // the device (seen live 2026-10-25: "PortMidi: Host error" from
+    // the device (seen live: "PortMidi: Host error" from
     // midiOutShortMsg while input kept working), the output is declared
     // offline: no more writes, the dead stream is closed on a detached thread
     // (midiOutClose on it can block for minutes), and poll() keeps reopening

@@ -11,7 +11,7 @@ namespace {
 const QString kUnknownControllerName = QStringLiteral("Unknown PortMidiController");
 
 // CP125: consecutive failed writes before the output counts as dead. One
-// failure can be a glitch; on 2026-10-25 every write failed from the first one.
+// failure can be a glitch; in the live case every write failed from the first one.
 constexpr int kOutputOfflineAfterFailures = 3;
 const mixxx::Duration kOutputReconnectInterval = mixxx::Duration::fromMillis(2000);
 
@@ -315,7 +315,7 @@ void PortMidiController::setOutputOffline() {
     m_nextOutputReconnect = mixxx::Time::elapsed() + kOutputReconnectInterval;
     if (m_pOutputDevice && m_pOutputDevice->isOpen()) {
         // Never close it here: midiOutClose() on the dead handle blocked for
-        // 7 minutes on 2026-10-25, and this thread also reads the input.
+        // 7 minutes once, and this thread also reads the input.
         closeOutputDetached(m_pOutputDevice.release());
     }
     if (!m_pOutputDevice) {

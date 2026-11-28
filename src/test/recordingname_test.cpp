@@ -5,49 +5,52 @@
 using namespace recordingname;
 
 TEST(RecordingNameTest, CamelCasesPlainTitles) {
-    EXPECT_EQ(QStringLiteral("BlindingLights"), camelCaseTitle(QStringLiteral("Blinding Lights")));
-    EXPECT_EQ(QStringLiteral("TalkToMeNice"), camelCaseTitle(QStringLiteral("talk to me nice")));
+    EXPECT_EQ(QStringLiteral("VelvetHarbour"), camelCaseTitle(QStringLiteral("Velvet Harbour")));
+    EXPECT_EQ(QStringLiteral("CountTheQuietHours"), camelCaseTitle(QStringLiteral("count the quiet hours")));
     // The rest of a word is kept as it is.
-    EXPECT_EQ(QStringLiteral("JUMANJI"), camelCaseTitle(QStringLiteral("JUMANJI")));
-    EXPECT_EQ(QStringLiteral("2AM"), camelCaseTitle(QStringLiteral("2AM")));
+    EXPECT_EQ(QStringLiteral("ZANZIBO"), camelCaseTitle(QStringLiteral("ZANZIBO")));
+    EXPECT_EQ(QStringLiteral("7PM"), camelCaseTitle(QStringLiteral("7PM")));
 }
 
 TEST(RecordingNameTest, StripsAccentsAndPunctuation) {
-    EXPECT_EQ(QStringLiteral("DeixaEuFalarPraVoce"),
-            camelCaseTitle(QStringLiteral("Deixa Eu Falar Pra Você")));
-    EXPECT_EQ(QStringLiteral("FroekenReykjavik"),
-            camelCaseTitle(QStringLiteral("Froeken Reykjavík")));
-    EXPECT_EQ(QStringLiteral("DontCallMeUp"), camelCaseTitle(QStringLiteral("Don't Call Me Up")));
-    EXPECT_EQ(QStringLiteral("LocoContigo"), camelCaseTitle(QStringLiteral("Loco Contigo!")));
+    EXPECT_EQ(QStringLiteral("FarolAzulPraVoce"),
+            camelCaseTitle(QStringLiteral("Farol Azul Pra Você")));
+    EXPECT_EQ(QStringLiteral("MananaEnRio"),
+            camelCaseTitle(QStringLiteral("Mañana En Río")));
+    EXPECT_EQ(QStringLiteral("DontWakeTheNeighbours"),
+            camelCaseTitle(QStringLiteral("Don't Wake The Neighbours")));
+    EXPECT_EQ(QStringLiteral("LunarPicnic"), camelCaseTitle(QStringLiteral("Lunar Picnic!")));
 }
 
 TEST(RecordingNameTest, DropsFeaturingAndVersionParts) {
-    EXPECT_EQ(QStringLiteral("CheapThrills"),
-            camelCaseTitle(QStringLiteral("Cheap Thrills (feat. Sean Paul)")));
-    EXPECT_EQ(QStringLiteral("Bailando"),
-            camelCaseTitle(QStringLiteral("Bailando feat. Descemer Bueno")));
-    EXPECT_EQ(QStringLiteral("Glue"), camelCaseTitle(QStringLiteral("Glue [Zouk Remix]")));
-    EXPECT_EQ(QStringLiteral("Breathe"), camelCaseTitle(QStringLiteral("Breathe - Kizomba Remix")));
-    EXPECT_EQ(QStringLiteral("SummerRain"),
-            camelCaseTitle(QStringLiteral("Summer Rain - Radio Edit")));
+    EXPECT_EQ(QStringLiteral("GlassRivers"),
+            camelCaseTitle(QStringLiteral("Glass Rivers (feat. Nora Vell)")));
+    EXPECT_EQ(QStringLiteral("Marejada"),
+            camelCaseTitle(QStringLiteral("Marejada feat. Tico Lunar")));
+    EXPECT_EQ(QStringLiteral("Paperweight"),
+            camelCaseTitle(QStringLiteral("Paperweight [Zouk Remix]")));
+    EXPECT_EQ(QStringLiteral("Undertow"), camelCaseTitle(QStringLiteral("Undertow - Kizomba Remix")));
+    EXPECT_EQ(QStringLiteral("AutumnStatic"),
+            camelCaseTitle(QStringLiteral("Autumn Static - Radio Edit")));
     // "with" inside a title is a word, not a featuring marker.
-    EXPECT_EQ(QStringLiteral("DanceWithMe"), camelCaseTitle(QStringLiteral("Dance With Me")));
+    EXPECT_EQ(QStringLiteral("StayWithTheTide"), camelCaseTitle(QStringLiteral("Stay With The Tide")));
     // A plain dash part that is not a version stays.
-    EXPECT_EQ(QStringLiteral("RedSunLookUp"), camelCaseTitle(QStringLiteral("Red Sun - Look Up")));
+    EXPECT_EQ(QStringLiteral("BlueHourLookBack"),
+            camelCaseTitle(QStringLiteral("Blue Hour - Look Back")));
 }
 
 TEST(RecordingNameTest, BuildsAndysConvention) {
-    EXPECT_EQ(QStringLiteral("2025-10-24_01h08m47s_Zouk_X__Glue_Deixa_ArabicDream_Breathe"),
-            buildBaseName(QStringLiteral("2025-10-24_01h08m47s"),
+    EXPECT_EQ(QStringLiteral("2001-02-03_21h15m30s_Zouk_X__Paperweight_Farol_LunarPicnic_Undertow"),
+            buildBaseName(QStringLiteral("2001-02-03_21h15m30s"),
                     true,
-                    {QStringLiteral("Glue"),
-                            QStringLiteral("Deixa"),
-                            QStringLiteral("Arabic Dream"),
-                            QStringLiteral("Breathe (feat. X)")}));
-    EXPECT_EQ(QStringLiteral("2025-08-15_11h47m38s_Fusion_X__Volare_MrBoombastic"),
-            buildBaseName(QStringLiteral("2025-08-15_11h47m38s"),
+                    {QStringLiteral("Paperweight"),
+                            QStringLiteral("Farol"),
+                            QStringLiteral("Lunar Picnic"),
+                            QStringLiteral("Undertow (feat. X)")}));
+    EXPECT_EQ(QStringLiteral("2002-03-04_19h45m10s_Fusion_X__Saffron_MrMarmalade"),
+            buildBaseName(QStringLiteral("2002-03-04_19h45m10s"),
                     false,
-                    {QStringLiteral("Volare"), QStringLiteral("Mr. Boombastic")}));
+                    {QStringLiteral("Saffron"), QStringLiteral("Mr. Marmalade")}));
 }
 
 TEST(RecordingNameTest, SkipsEmptyTitlesAndCutsAtWholeTitles) {

@@ -18,7 +18,7 @@
 // (Andy, 2026-09-23). A track that had an old stored waveform without per-stem
 // band data kept that row; the freshly analyzed one was saved as a second row,
 // and on the next load upstream kept the first usable row and deleted the
-// rest - the new one. Found in his library: 35 stem tracks with two
+// rest - the new one. Found in a real library: stem tracks with two
 // Waveform-6.1 rows each.
 
 namespace {

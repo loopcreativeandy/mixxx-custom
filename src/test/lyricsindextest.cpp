@@ -166,13 +166,13 @@ TEST_F(LyricsIndexTest, FuzzyMatchLongerThanTheQueryNamesOnlyItsOwnLine) {
     // which must not drag the line before into the Line column (seen on screen, CP148).
     const auto song = LyricsIndex::makeSong(
             {QStringLiteral("paper boats on the river"),
-                    QStringLiteral("as long as you are cool tonight")},
+                    QStringLiteral("as long as you are near tonight")},
             false);
     QString line;
     const double score = LyricsIndex::scoreSong(
-            song, LyricsIndex::fold(QStringLiteral("as long as Im cool")), &line);
+            song, LyricsIndex::fold(QStringLiteral("as long as Im near")), &line);
     EXPECT_GT(score, LyricsIndex::kWordTierMax);
-    EXPECT_EQ(QStringLiteral("as long as you are cool tonight"), line);
+    EXPECT_EQ(QStringLiteral("as long as you are near tonight"), line);
 }
 
 TEST_F(LyricsIndexTest, WordsInAnyOrderFallBackBelowPhraseMatches) {
@@ -209,8 +209,8 @@ TEST_F(LyricsIndexTest, SearchMapsToLibraryRanksAndKeepsAtLeastMinResults) {
     LyricsIndex index(UserSettingsPointer{});
     ASSERT_TRUE(index.openForTesting(filePath()));
     index.setLibraryTracksForTesting({
-            libraryTrack(1, QStringLiteral("C:\\Music\\myLibrary\\a\\exact.mp3")),
-            libraryTrack(2, QStringLiteral("C:/Music/myLibrary/A/Close.mp3")),
+            libraryTrack(1, QStringLiteral("C:\\Music\\Library\\a\\exact.mp3")),
+            libraryTrack(2, QStringLiteral("C:/Music/Library/A/Close.mp3")),
             libraryTrack(3, QStringLiteral("/mnt/x/a/words.mp3")),
             libraryTrack(4, QStringLiteral("/mnt/x/a/none.mp3")),
     });

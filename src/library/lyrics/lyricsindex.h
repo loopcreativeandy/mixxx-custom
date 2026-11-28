@@ -22,15 +22,15 @@ class TrackCollectionManager;
 /// read-only and never becomes part of mixxxdb.sqlite (Andy runs official Mixxx on the
 /// same database, so no schema change).
 ///
-/// Matching is deliberately loose (Andy, 2026-11-26: "as long as I'm cool" must find
-/// "as long as you're cool"), and it widens by itself instead of returning nothing:
+/// Matching is deliberately loose (Andy, 2026-11-26: "as long as I'm near" must find
+/// "as long as you're near"), and it widens by itself instead of returning nothing:
 ///   1. exact phrase (after folding case, accents, punctuation, 'm/'re/'s… endings) → 100
 ///   2. fuzzy phrase: fewest character edits that turn the query into any stretch of the
 ///      song (may cross line breaks) → 100 * (1 - edits / query length), up to 99
 ///   3. word overlap: share of the query's words found within 3 consecutive lines,
 ///      order-free → up to kWordTierMax
 /// A song's score is the best of the three; the matched line(s) come with it.
-/// About 2,500 songs × 60 lines are scanned per query, no index (a few ms).
+/// Every song's lines are scanned per query, no index (a few ms for a DJ library).
 class LyricsIndex {
   public:
     using LibraryTrack = SidecarPathMatcher::LibraryTrack;

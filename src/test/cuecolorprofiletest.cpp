@@ -3,7 +3,7 @@
 #include "preferences/cuecolorprofile.h"
 #include "test/mixxxtest.h"
 
-// ANDY'S WISH (Hey Clawy voice 2026-11-24 21:32-21:40): two cue color modes,
+// ANDY'S WISH (voice note, 2026-11-24): two cue color modes,
 // switched like Zouk/Fusion. Tagging = his colors now (hotcue yellow, loop
 // green). Live = Mixxx stock (hotcue orange, loop white), so a quick hotcue
 // set mid-set is recognisable as temporary. Mixxx remembers the last mode.
@@ -53,7 +53,7 @@ TEST_F(CueColorProfileTest, BackToTaggingRestoresYellowAndGreen) {
 }
 
 TEST_F(CueColorProfileTest, PreferencesEditBelongsToActiveProfile) {
-    // Andy 21:47: "what happens if I change the default colors manually?"
+    // Andy, same day: "what happens if I change the default colors manually?"
     // -> the change is kept in the mode that was active, the other mode
     // keeps its own colors.
     setTaggingColors();

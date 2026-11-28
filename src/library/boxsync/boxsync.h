@@ -25,8 +25,11 @@ class TrackCollectionManager;
 ///
 /// Off unless <settings>/boxsync.json exists — box addresses + token live ONLY
 /// in that local file, never in code (public repo):
-///   {"urls": ["http://<lan>:<port>", "http://<tailscale>:<port>"],
-///    "token": "...", "library_root": "C:/Users/andy/Music/music/myLibrary"}
+///   {"urls": ["http://<tailscale>:<port>", "http://<lan>:<port>"],
+///    "token": "...", "library_root": "C:/Users/<you>/Music/Library"}
+/// Put the Tailscale address first: it is encrypted and authenticated, while
+/// the plain-HTTP LAN address would hand the token to whatever device has that
+/// address on a foreign network (audit 2026-11-27, F2).
 ///
 /// Startup: tries each URL once (in order), then pages /api/changes since the
 /// last synced revision and
@@ -41,7 +44,7 @@ class TrackCollectionManager;
 ///    asks the box which relpaths it lacks (POST /api/missing) and, after asking
 ///    ("N new files on this computer, X GB — Upload / Not now"), uploads them
 ///    (PUT /api/upload). The box never overwrites and drops files whose audio it
-///    already has elsewhere in myLibrary.
+///    already has elsewhere in the library.
 ///  - CP145 (IDEA-25): pulls the side files the box lists (GET /api/sidefiles) when
 ///    their sha256 differs: similarity.sqlite (next to the music, where the
 ///    similarity index looks) and search_tags.txt (settings dir). Verified, then

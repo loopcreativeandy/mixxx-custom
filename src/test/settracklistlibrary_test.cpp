@@ -36,13 +36,13 @@ class SetTracklistLibraryTest : public LibraryTest {
 TEST_F(SetTracklistLibraryTest, MarkingASetMarksItsSongsFlagOnly) {
     const TrackPointer pSong1 = addTrack(
             copyTestFile(QStringLiteral("cover-test-øé~ł€˚-jpg.mp3"), QStringLiteral("song1.mp3")),
-            QStringLiteral("Bicep"),
-            QStringLiteral("Glue"));
+            QStringLiteral("Nora Vell"),
+            QStringLiteral("Paperweight"));
     // Moved since the recording: found by artist + title.
     const TrackPointer pSong2 = addTrack(
             copyTestFile(QStringLiteral("cover-test-øé~ł€˚.flac"), QStringLiteral("song2.flac")),
-            QStringLiteral("Lagum"),
-            QStringLiteral("Deixa"));
+            QStringLiteral("Tico Lunar"),
+            QStringLiteral("Farol"));
     const TrackPointer pUnrelated = addTrack(
             copyTestFile(QStringLiteral("cover-test-øé~ł€˚.ogg"), QStringLiteral("other.ogg")),
             QStringLiteral("Someone"),
@@ -50,10 +50,14 @@ TEST_F(SetTracklistLibraryTest, MarkingASetMarksItsSongsFlagOnly) {
     const QString setLocation = copyTestFile(
             QStringLiteral("cover-test-øé~ł€˚-png.mp3"), QStringLiteral("set.mp3"));
     ASSERT_TRUE(write(setLocation,
-            {Entry{pSong1->getLocation(), QStringLiteral("Bicep"), QStringLiteral("Glue"), 0, 90000},
-                    Entry{QStringLiteral("/gone/Deixa.flac"),
-                            QStringLiteral("Lagum"),
-                            QStringLiteral("Deixa"),
+            {Entry{pSong1->getLocation(),
+                     QStringLiteral("Nora Vell"),
+                     QStringLiteral("Paperweight"),
+                     0,
+                     90000},
+                    Entry{QStringLiteral("/gone/Farol.flac"),
+                            QStringLiteral("Tico Lunar"),
+                            QStringLiteral("Farol"),
                             80000,
                             90000},
                     Entry{QStringLiteral("/gone/missing.mp3"),

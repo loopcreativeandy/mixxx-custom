@@ -38,7 +38,7 @@ const char* kConfigExcludedDirs = "excluded_directories";
 
 constexpr int kDefaultResultCount = 50;
 // Andy, 2026-09-23: the Similar view shows every track at or above this
-// similarity, however many that is. Measured on his index (3754 tracks):
+// similarity, however many that is. Measured on a real DJ library's index:
 // median 86 hits per seed, 6 % of seeds get none, the busiest 643.
 constexpr double kDefaultMinScore = 0.9;
 // ...but never fewer than this many, so the view is not empty for a track

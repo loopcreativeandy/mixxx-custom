@@ -44,7 +44,7 @@ TEST(StemSwapTest, SameRateAddsTheOffsetInFrames) {
             transferFramePosition(frame, k48k, k48k, kTypicalDelay));
 }
 
-/// Half his library is 48 kHz mp3 with 44.1 kHz stems. Upstream Clone Deck
+/// Many library tracks are 48 kHz mp3 with 44.1 kHz stems. Upstream Clone Deck
 /// copies raw frames, which would put the stem ~9 % too early - at one minute
 /// in, over five seconds off.
 TEST(StemSwapTest, DifferentRatesGoThroughSeconds) {

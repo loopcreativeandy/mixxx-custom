@@ -58,9 +58,9 @@ TEST_F(StemOriginalTest, detectsStemFiles) {
 TEST_F(StemOriginalTest, stripsStemSuffix) {
     EXPECT_EQ(QStringLiteral("Artist - Title"),
             mixxx::stemoriginal::stemBaseName(kStemLocation));
-    EXPECT_EQ(QStringLiteral("Trinix, Natalia Doco - Quedate Luna"),
+    EXPECT_EQ(QStringLiteral("Mira Solenne, Teo Varga - Luna Quieta"),
             mixxx::stemoriginal::stemBaseName(
-                    "/m/Trinix, Natalia Doco - Quedate Luna.stem.m4a"));
+                    "/m/Mira Solenne, Teo Varga - Luna Quieta.stem.m4a"));
     // Dots inside the name survive
     EXPECT_EQ(QStringLiteral("Mr. X - Feat. Y"),
             mixxx::stemoriginal::stemBaseName("/m/Mr. X - Feat. Y.stem.mp4"));
@@ -271,7 +271,7 @@ TEST_F(StemOriginalTest, theCopiedBpmAloneIsNotReanalyzedOnEveryLoad) {
 //
 // A stem file is decoded from its original and re-encoded, which puts a codec
 // delay of some tens of milliseconds in front of the audio (measured at 95 and
-// 99 ms across Andy's library). Every cue of the original is that much too
+// 99 ms across a real library). Every cue of the original is that much too
 // early for the stem file. The stem's own analyzed beat grid carries the same
 // delay, so the offset between the two grids is the correction.
 
@@ -551,10 +551,10 @@ TEST_F(StemOriginalTest, gridOffsetIsNeverMoreThanHalfABeat) {
 }
 
 TEST_F(StemOriginalTest, copiesDescriptiveMetadata) {
-    m_pOriginal->setTitle(QStringLiteral("Quedate Luna"));
-    m_pOriginal->setArtist(QStringLiteral("Trinix, Natalia Doco"));
+    m_pOriginal->setTitle(QStringLiteral("Luna Quieta"));
+    m_pOriginal->setArtist(QStringLiteral("Mira Solenne, Teo Varga"));
     m_pOriginal->setAlbum(QStringLiteral("Some Album"));
-    m_pOriginal->setAlbumArtist(QStringLiteral("Trinix"));
+    m_pOriginal->setAlbumArtist(QStringLiteral("Mira Solenne"));
     m_pOriginal->updateGenre(QStringLiteral("Zouk"));
     m_pOriginal->setComposer(QStringLiteral("Composer"));
     // Andy's DJ tag codes live in grouping and comment
@@ -574,10 +574,10 @@ TEST_F(StemOriginalTest, copiesDescriptiveMetadata) {
 
     mixxx::stemoriginal::importFromOriginal(*m_pStem, *m_pOriginal);
 
-    EXPECT_EQ(QStringLiteral("Quedate Luna"), m_pStem->getTitle());
-    EXPECT_EQ(QStringLiteral("Trinix, Natalia Doco"), m_pStem->getArtist());
+    EXPECT_EQ(QStringLiteral("Luna Quieta"), m_pStem->getTitle());
+    EXPECT_EQ(QStringLiteral("Mira Solenne, Teo Varga"), m_pStem->getArtist());
     EXPECT_EQ(QStringLiteral("Some Album"), m_pStem->getAlbum());
-    EXPECT_EQ(QStringLiteral("Trinix"), m_pStem->getAlbumArtist());
+    EXPECT_EQ(QStringLiteral("Mira Solenne"), m_pStem->getAlbumArtist());
     EXPECT_EQ(QStringLiteral("Zouk"), m_pStem->getGenre());
     EXPECT_EQ(QStringLiteral("Composer"), m_pStem->getComposer());
     EXPECT_EQ(QStringLiteral("32122"), m_pStem->getGrouping());
@@ -688,12 +688,12 @@ TEST_F(StemOriginalDbTest, fallsBackToArtistAndTitle) {
     // The original was renamed after the stems had been extracted
     const LibraryEntry original = addTrack(QStringLiteral("library"),
             QStringLiteral("01 - renamed.mp3"),
-            QStringLiteral("Ayra Starr"),
-            QStringLiteral("Commas"));
+            QStringLiteral("Kemi Ardent"),
+            QStringLiteral("Full Stops"));
     const LibraryEntry stem = addTrack(QStringLiteral("stems"),
-            QStringLiteral("Ayra Starr - Commas.stem.m4a"),
-            QStringLiteral("Ayra Starr"),
-            QStringLiteral("Commas"));
+            QStringLiteral("Kemi Ardent - Full Stops.stem.m4a"),
+            QStringLiteral("Kemi Ardent"),
+            QStringLiteral("Full Stops"));
 
     EXPECT_EQ(original.trackId, findOriginalOf(*stem.pTrack));
 }
@@ -723,12 +723,12 @@ TEST_F(StemOriginalDbTest, findsTheStemOfARegularTrack) {
 TEST_F(StemOriginalDbTest, findsTheStemByArtistAndTitle) {
     const LibraryEntry regular = addTrack(QStringLiteral("library"),
             QStringLiteral("01 - renamed.mp3"),
-            QStringLiteral("Ayra Starr"),
-            QStringLiteral("Commas"));
+            QStringLiteral("Kemi Ardent"),
+            QStringLiteral("Full Stops"));
     const LibraryEntry stem = addTrack(QStringLiteral("stems"),
-            QStringLiteral("Ayra Starr - Commas.stem.m4a"),
-            QStringLiteral("Ayra Starr"),
-            QStringLiteral("Commas"));
+            QStringLiteral("Kemi Ardent - Full Stops.stem.m4a"),
+            QStringLiteral("Kemi Ardent"),
+            QStringLiteral("Full Stops"));
 
     EXPECT_EQ(stem.trackId,
             mixxx::stemoriginal::findCounterpartTrackId(dbConnection(),
