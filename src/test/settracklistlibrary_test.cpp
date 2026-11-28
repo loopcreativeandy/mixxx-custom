@@ -80,6 +80,29 @@ TEST_F(SetTracklistLibraryTest, MarkingASetMarksItsSongsFlagOnly) {
     EXPECT_FALSE(pSong2->getPlayCounter().isPlayed());
 }
 
+TEST_F(SetTracklistLibraryTest, TagAloneFindsSongsByArtistAndTitle) {
+    // The recording was renamed by hand, so its sidecar no longer matches: the
+    // tags have no locations (audit F3), the songs are found by artist + title.
+    const TrackPointer pSong = addTrack(
+            copyTestFile(QStringLiteral("cover-test-øé~ł€˚-jpg.mp3"), QStringLiteral("song.mp3")),
+            QStringLiteral("Nora Vell"),
+            QStringLiteral("Paperweight"));
+    const QString setLocation = copyTestFile(
+            QStringLiteral("cover-test-øé~ł€˚-png.mp3"), QStringLiteral("set.mp3"));
+    ASSERT_TRUE(write(setLocation,
+            {Entry{pSong->getLocation(),
+                    QStringLiteral("Nora Vell"),
+                    QStringLiteral("Paperweight"),
+                    0,
+                    90000}}));
+    ASSERT_TRUE(QFile::remove(sidecarPath(setLocation)));
+    const TrackPointer pSet = getOrAddTrackByLocation(setLocation);
+    ASSERT_TRUE(pSet);
+
+    EXPECT_EQ(1, markSetsOf(trackCollectionManager(), config(), {pSet}, true));
+    EXPECT_TRUE(pSong->getPlayCounter().isPlayed());
+}
+
 TEST_F(SetTracklistLibraryTest, PlainTrackMarksNothingElse) {
     const TrackPointer pTrack = addTrack(
             copyTestFile(QStringLiteral("cover-test-øé~ł€˚-jpg.mp3"), QStringLiteral("plain.mp3")),

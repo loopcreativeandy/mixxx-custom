@@ -11,6 +11,14 @@ using namespace mixxx::settracklist;
 
 namespace {
 
+// What the recording's own tags keep (F3): everything but the locations.
+QList<Entry> withoutLocations(QList<Entry> entries) {
+    for (Entry& entry : entries) {
+        entry.location.clear();
+    }
+    return entries;
+}
+
 QList<Entry> sampleEntries() {
     return {
             Entry{QStringLiteral("D:/Music/Zouk/Paperweight.mp3"),
@@ -40,9 +48,17 @@ class SetTracklistTest : public MixxxTest {
     void expectTagRoundTrip(const QString& name) {
         const QString location = copyTestFile(name);
         ASSERT_TRUE(write(location, sampleEntries()));
-        // Without the sidecar the list must come from the tags.
-        ASSERT_TRUE(QFile::remove(sidecarPath(location)));
+        // With the sidecar next to it: the full list, locations included.
         EXPECT_EQ(sampleEntries(), read(location)) << name.toStdString();
+        // Without the sidecar the list comes from the tags - which never hold
+        // a local file path (audit F3).
+        ASSERT_TRUE(QFile::remove(sidecarPath(location)));
+        EXPECT_EQ(withoutLocations(sampleEntries()), read(location)) << name.toStdString();
+        QFile file(location);
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        const QByteArray bytes = file.readAll();
+        EXPECT_FALSE(bytes.contains("D:/Music")) << name.toStdString();
+        EXPECT_FALSE(bytes.contains("\"location\"")) << name.toStdString();
     }
 
     QTemporaryDir m_tempDir;
@@ -50,6 +66,13 @@ class SetTracklistTest : public MixxxTest {
 
 TEST_F(SetTracklistTest, JsonRoundTrip) {
     EXPECT_EQ(sampleEntries(), fromJson(toJson(sampleEntries())));
+}
+
+TEST_F(SetTracklistTest, TagJsonLeavesLocationsOut) {
+    const QByteArray json = toJson(sampleEntries(), false);
+    EXPECT_FALSE(json.contains("location"));
+    EXPECT_FALSE(json.contains("D:/Music"));
+    EXPECT_EQ(withoutLocations(sampleEntries()), fromJson(json));
 }
 
 TEST_F(SetTracklistTest, ForeignJsonIsNotASet) {

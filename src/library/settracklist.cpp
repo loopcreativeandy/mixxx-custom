@@ -102,16 +102,19 @@ TrackPointer findTrack(TrackCollectionManager* pTrackCollectionManager, const En
 
 } // namespace
 
-QByteArray toJson(const QList<Entry>& entries) {
+QByteArray toJson(const QList<Entry>& entries, bool withLocations) {
     QJsonArray tracks;
     for (const Entry& entry : entries) {
-        tracks.append(QJsonObject{
-                {QStringLiteral("location"), entry.location},
+        QJsonObject track{
                 {QStringLiteral("artist"), entry.artist},
                 {QStringLiteral("title"), entry.title},
                 {QStringLiteral("startMs"), entry.startMillis},
                 {QStringLiteral("playedMs"), entry.playedMillis},
-        });
+        };
+        if (withLocations) {
+            track.insert(QStringLiteral("location"), entry.location);
+        }
+        tracks.append(track);
     }
     const QJsonObject root{
             {kFormatKey, kFormatVersion},
@@ -151,15 +154,15 @@ bool write(const QString& audioLocation, const QList<Entry>& entries) {
     if (entries.isEmpty()) {
         return false;
     }
-    const QByteArray json = toJson(entries);
-    const bool tagWritten = writeTag(audioLocation, json);
+    // F3: no local paths inside the recording itself, only in the sidecar.
+    const bool tagWritten = writeTag(audioLocation, toJson(entries, false));
     if (!tagWritten) {
         kLogger.info() << "Tracklist not stored in the tags of" << audioLocation;
     }
     QSaveFile sidecar(sidecarPath(audioLocation));
     bool sidecarWritten = false;
     if (sidecar.open(QIODevice::WriteOnly)) {
-        sidecar.write(QJsonDocument::fromJson(json).toJson(QJsonDocument::Indented));
+        sidecar.write(QJsonDocument::fromJson(toJson(entries)).toJson(QJsonDocument::Indented));
         sidecarWritten = sidecar.commit();
     }
     if (!sidecarWritten) {
@@ -169,15 +172,14 @@ bool write(const QString& audioLocation, const QList<Entry>& entries) {
 }
 
 QList<Entry> read(const QString& audioLocation) {
-    QList<Entry> entries = fromJson(readTag(audioLocation));
-    if (!entries.isEmpty()) {
-        return entries;
-    }
     QFile sidecar(sidecarPath(audioLocation));
     if (sidecar.open(QIODevice::ReadOnly)) {
-        entries = fromJson(sidecar.readAll());
+        const QList<Entry> entries = fromJson(sidecar.readAll());
+        if (!entries.isEmpty()) {
+            return entries;
+        }
     }
-    return entries;
+    return fromJson(readTag(audioLocation));
 }
 
 qint64 reachedAtMillis(const Entry& entry) {

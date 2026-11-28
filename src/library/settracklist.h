@@ -19,7 +19,10 @@ class TrackCollectionManager;
 /// (key kTagKey - an ID3v2 TXXX frame, a Vorbis/FLAC comment, an MP4 freeform
 /// atom) and, as a readable backup and for formats whose tags can't hold it,
 /// in a sidecar "<recording base name>.tracks.json" next to the recording.
-/// No database change.
+/// Only the sidecar holds each song's file location (audit 2026-11-27, F3): a
+/// recording that is shared carries artist, title and times, but no user name
+/// or folder layout. Without the sidecar (e.g. after a rename by hand) songs
+/// are found by artist + title. No database change.
 namespace mixxx {
 namespace settracklist {
 
@@ -42,17 +45,19 @@ struct Entry {
     bool operator==(const Entry& other) const = default;
 };
 
-QByteArray toJson(const QList<Entry>& entries);
+/// withLocations = false leaves every entry's location out (the tag copy).
+QByteArray toJson(const QList<Entry>& entries, bool withLocations = true);
 /// Empty on anything that isn't a tracklist written by toJson().
 QList<Entry> fromJson(const QByteArray& json);
 
 QString sidecarPath(const QString& audioLocation);
 
-/// Writes the list into the file's tags and the sidecar. Returns true if at
-/// least one of the two worked.
+/// Writes the list into the file's tags (without locations) and the sidecar
+/// (with them). Returns true if at least one of the two worked.
 bool write(const QString& audioLocation, const QList<Entry>& entries);
 
-/// Tags first, then the sidecar. Empty for anything that isn't a set.
+/// The sidecar first (it has the locations), then the tags. Empty for
+/// anything that isn't a set.
 QList<Entry> read(const QString& audioLocation);
 
 /// The play position (ms into the set) at which `entry` counts as reached.
