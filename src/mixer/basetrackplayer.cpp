@@ -858,6 +858,9 @@ namespace {
 // (stem / effect controls differ per deck setup), returns the source value.
 // CP137: settings -> engine settle time before the fader swap (~3-6 buffers)
 constexpr int kMoveSettleMs = 80;
+// Audit F5 (CP151): fader hand-over as a short crossfade, not one jump.
+constexpr int kMoveFadeMs = 40;
+constexpr int kMoveFadeSteps = 8;
 
 void copyControl(const ConfigKey& from, const ConfigKey& to) {
     ControlObject* pFrom = ControlObject::getControl(from, ControlFlag::NoWarnIfMissing);
@@ -997,17 +1000,41 @@ void BaseTrackPlayerImpl::finishMove(const QString& src, bool loaded) {
 void BaseTrackPlayerImpl::swapMove(const QString& src) {
     const QString me = getGroup();
     copyTempoAndKey(src, me);
-    // Hand-over: both channel gains ramp within the same audio buffer, so the
-    // level stays constant. Then stop + eject the source; its fader goes back
-    // up only after it is silent (stopping ramps the rate down for a moment).
+    // Hand-over: the channel faders of the two decks (never the crossfader)
+    // trade places. Then stop + eject the source; its fader goes back up only
+    // after it is silent (stopping ramps the rate down for a moment).
     // CP137: the source fader as it is NOW (it may have moved while loading);
     // a fader that is down stays down, and it is put back afterwards.
     const double volume = ControlObject::get(ConfigKey(src, "volume"));
     m_moveSourceVolume = volume;
     // headphone cue moves with the swap (not earlier - would double up)
     copyControl(ConfigKey(src, "pfl"), ConfigKey(me, "pfl"));
-    ControlObject::set(ConfigKey(me, "volume"), volume);
-    ControlObject::set(ConfigKey(src, "volume"), 0.0);
+    // Audit F5 (CP151): the two fader writes used to happen at once; an audio
+    // buffer falling between them played both decks in phase for a buffer or
+    // two (+6 dB, ~10 ms). Now they cross in kMoveFadeSteps over
+    // ~kMoveFadeMs. "volume" is the linear gain, and both decks play the same
+    // audio in phase, so me + src stays at the source level throughout; a
+    // buffer that falls between two writes is off by one step at most.
+    for (int step = 1; step <= kMoveFadeSteps; ++step) {
+        QTimer::singleShot(step * kMoveFadeMs / kMoveFadeSteps,
+                Qt::PreciseTimer,
+                this,
+                [this, src, me, volume, step]() {
+                    // Always runs to the end: stopping half-way would leave
+                    // the source playing. (A new move needs a load + settle
+                    // time, far longer than the fade.)
+                    const double t = static_cast<double>(step) / kMoveFadeSteps;
+                    ControlObject::set(ConfigKey(me, "volume"), volume * t);
+                    ControlObject::set(ConfigKey(src, "volume"), volume * (1.0 - t));
+                    if (step == kMoveFadeSteps) {
+                        stopMoveSource(src, me, volume);
+                    }
+                });
+    }
+}
+
+void BaseTrackPlayerImpl::stopMoveSource(
+        const QString& src, const QString& me, double volume) {
     ControlObject::set(ConfigKey(src, "play"), 0.0);
     for (int unit = 1; unit <= 4; ++unit) {
         const ConfigKey srcKey(QStringLiteral("[EffectRack1_EffectUnit%1]").arg(unit),

@@ -203,6 +203,7 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     void finishMove(const QString& sourceGroup, bool loaded);
     void copyTempoAndKey(const QString& sourceGroup, const QString& targetGroup);
     void swapMove(const QString& sourceGroup);
+    void stopMoveSource(const QString& sourceGroup, const QString& me, double volume);
 
     PerformanceTimer m_ejectTimer;
 
