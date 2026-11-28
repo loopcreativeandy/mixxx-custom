@@ -26,6 +26,7 @@
 #include <QTimer>
 #include <QUrlQuery>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <limits>
 
 #include "library/trackcollection.h"
@@ -86,8 +87,9 @@ bool replaceFile(const QString& source, const QString& target) {
     }
     return QFile::rename(source, target);
 }
-// B6b: only these go up to the box (same list as tagdb.AUDIO_EXT on the box).
-const QStringList kUploadExtensions = {QStringLiteral("mp3"),
+// B6b: only these go up to the box (same list as tagdb.AUDIO_EXT on the box),
+// and (audit F1) only these come down from it.
+const QStringList kAudioExtensions = {QStringLiteral("mp3"),
         QStringLiteral("flac"),
         QStringLiteral("m4a"),
         QStringLiteral("wav"),
@@ -239,8 +241,32 @@ void BoxSync::saveState(qint64 lastRev) {
     file.write(QJsonDocument(obj).toJson());
 }
 
-QString BoxSync::localPathFor(const QString& relpath) const {
-    return QDir::cleanPath(m_libraryRoot + QChar('/') + relpath);
+QString boxsync::localPathInside(const QString& libraryRoot, const QString& relpath) {
+    if (libraryRoot.isEmpty() || relpath.isEmpty() || relpath.startsWith(QChar('/')) ||
+            relpath.contains(QChar('\\')) || relpath.contains(QChar(':'))) {
+        return {};
+    }
+    const QStringList segments = relpath.split(QChar('/'));
+    for (const QString& segment : segments) {
+        // "..", ".", "" and what Windows trims to them ("...", ".. ");
+        // hidden names too, like the upload side.
+        const bool onlyDotsAndSpaces = std::all_of(segment.cbegin(),
+                segment.cend(),
+                [](QChar ch) { return ch == QChar('.') || ch == QChar(' '); });
+        if (onlyDotsAndSpaces || segment.startsWith(QChar('.'))) {
+            return {};
+        }
+    }
+    if (!kAudioExtensions.contains(QFileInfo(segments.last()).suffix().toLower())) {
+        return {};
+    }
+    const QString root = QDir::cleanPath(libraryRoot);
+    const QString prefix = root.endsWith(QChar('/')) ? root : root + QChar('/');
+    const QString path = QDir::cleanPath(root + QChar('/') + relpath);
+    if (!path.startsWith(prefix) || path.size() <= prefix.size()) {
+        return {};
+    }
+    return path;
 }
 
 void BoxSync::startAutomatic() {
@@ -412,7 +438,13 @@ void BoxSync::applyBatch() {
             if (file.value(QStringLiteral("missing")).toInt() != 0) {
                 continue;
             }
-            const QString localPath = localPathFor(file.value(QStringLiteral("relpath")).toString());
+            const QString relpath = file.value(QStringLiteral("relpath")).toString();
+            const QString localPath = boxsync::localPathInside(m_libraryRoot, relpath);
+            if (localPath.isEmpty()) {
+                // F1: never download or tag anything outside library_root.
+                kLogger.warning() << "ignoring unsafe path from the box:" << relpath;
+                continue;
+            }
             if (QFileInfo::exists(localPath)) {
                 if (applySongToLocalFile(song, localPath)) {
                     ++m_updatedTracks;
@@ -564,7 +596,7 @@ void BoxSync::startUploadCheck() {
     while (it.hasNext()) {
         it.next();
         const QFileInfo info = it.fileInfo();
-        if (info.isSymLink() || !kUploadExtensions.contains(info.suffix().toLower())) {
+        if (info.isSymLink() || !kAudioExtensions.contains(info.suffix().toLower())) {
             continue;
         }
         const QString path = QDir::fromNativeSeparators(info.absoluteFilePath());

@@ -20,6 +20,18 @@ class QProgressBar;
 class QPushButton;
 class TrackCollectionManager;
 
+namespace boxsync {
+/// Audit 2026-11-27 F1: where a file the box offers may be written. Returns the
+/// local path for `relpath` only if it is a plain relative path to an audio file
+/// (mp3, flac, m4a, wav, ogg, opus, aiff/aif) that stays strictly inside
+/// `libraryRoot`; otherwise an empty string, and the file is neither downloaded
+/// nor tagged. A fake or compromised box must not be able to place a file
+/// anywhere else in the Windows account (e.g. "../../AppData/.../Startup/x.cmd").
+/// Rejected: names starting with '.' ("..", ".", hidden), dots-or-spaces-only
+/// and empty segments, a leading "/", backslashes, ':' (drive letters, NTFS streams).
+QString localPathInside(const QString& libraryRoot, const QString& relpath);
+} // namespace boxsync
+
 /// andy-custom CP134 (IDEA-21): pull Andy's tags (and new songs) from the tag
 /// database on his box at startup.
 ///
@@ -136,7 +148,6 @@ class BoxSync : public QObject {
     void setState(State state, const QString& message);
     void updateUi();
     void ensureDialog();
-    QString localPathFor(const QString& relpath) const;
 
     TrackCollectionManager* const m_pTrackCollectionManager;
     const UserSettingsPointer m_pConfig;
