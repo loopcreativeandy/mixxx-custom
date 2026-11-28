@@ -50,6 +50,24 @@ EncoderMp3::~EncoderMp3() {
     }
 }
 
+namespace {
+
+// Size of an ID3v2 tag at the start of the bytes (header + body + footer),
+// 0 if there is none.
+std::size_t id3v2TagSize(const unsigned char* bytes, std::size_t size) {
+    if (size < 10 || bytes[0] != 'I' || bytes[1] != 'D' || bytes[2] != '3') {
+        return 0;
+    }
+    const std::size_t body = (static_cast<std::size_t>(bytes[6] & 0x7F) << 21) |
+            (static_cast<std::size_t>(bytes[7] & 0x7F) << 14) |
+            (static_cast<std::size_t>(bytes[8] & 0x7F) << 7) |
+            static_cast<std::size_t>(bytes[9] & 0x7F);
+    const bool footer = (bytes[5] & 0x10) != 0;
+    return 10 + body + (footer ? 10 : 0);
+}
+
+} // namespace
+
 void EncoderMp3::setEncoderSettings(const EncoderSettings& settings) {
     m_bitrate = settings.getQuality();
 
@@ -134,8 +152,10 @@ void EncoderMp3::flush() {
         numBytes = lame_get_lametag_frame(
                 m_lameFlags, m_bufferOut, m_bufferOutSize);
     }
-    // Write the lame/xing header.
-    m_pCallback->seek(0);
+    // Write the lame/xing header. It replaces the empty frame LAME wrote at
+    // the start of the audio, i.e. right after the ID3v2 tag (a seek to 0
+    // would overwrite the tag).
+    m_pCallback->seek(static_cast<int>(m_id3v2TagSize));
     m_pCallback->write(nullptr, m_bufferOut, 0, static_cast<int>(numBytes));
 }
 
@@ -147,6 +167,11 @@ void EncoderMp3::encodeBuffer(const CSAMPLE* samples, const std::size_t bufferSi
     int rc = 0;
 
     outsize = (int)((1.25 * bufferSize + 7200) + 1);
+    if (!m_firstOutputSeen) {
+        // The first output also carries the whole ID3v2 tag (incl. padding);
+        // with a too small buffer LAME fails every call.
+        outsize += m_id3v2TagPending;
+    }
     bufferOutGrow(outsize);
 
     bufferInGrow(bufferSize);
@@ -165,6 +190,12 @@ void EncoderMp3::encodeBuffer(const CSAMPLE* samples, const std::size_t bufferSi
             static_cast<int>(m_bufferOutSize));
     if (rc < 0) {
         return;
+    }
+    if (!m_firstOutputSeen && rc > 0) {
+        // LAME puts its ID3v2 tag (if any) in front of the first frame;
+        // flush() must put the final LAME/Xing frame after it, not over it.
+        m_firstOutputSeen = true;
+        m_id3v2TagSize = id3v2TagSize(m_bufferOut, static_cast<std::size_t>(rc));
     }
     //write encoded audio to broadcast stream or file
     m_pCallback->write(nullptr, m_bufferOut, 0, rc);
@@ -231,12 +262,21 @@ int EncoderMp3::initEncoder(mixxx::audio::SampleRate sampleRate, QString* pUserE
     if (!m_metaDataAlbum.isEmpty()) {
         id3tag_set_album(m_lameFlags,m_metaDataAlbum.toLatin1().constData());
     }
+    if (m_id3v2PaddingBytes > 0) {
+        // LAME writes an ID3v2 tag (in front of the first frame) only once
+        // a field is set; "encoded by" is harmless and always there.
+        id3tag_set_textinfo_latin1(m_lameFlags, "TSSE", "Mixxx");
+        id3tag_set_pad(m_lameFlags, m_id3v2PaddingBytes);
+    }
 
     int ret = lame_init_params(m_lameFlags);
     if (ret < 0) {
         qDebug() << "Unable to initialize MP3 parameters. return code:" << ret;
         return -1;
     }
+    m_id3v2TagSize = 0;
+    m_firstOutputSeen = false;
+    m_id3v2TagPending = lame_get_id3v2_tag(m_lameFlags, nullptr, 0);
 
     initStream();
 

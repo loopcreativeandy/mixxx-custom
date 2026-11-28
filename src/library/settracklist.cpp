@@ -1,6 +1,9 @@
 #include "library/settracklist.h"
 
 #include <fileref.h>
+#include <id3v2header.h>
+#include <id3v2tag.h>
+#include <mpegfile.h>
 #include <tpropertymap.h>
 
 #include <algorithm>
@@ -41,16 +44,48 @@ QString toQString(const TagLib::String& str) {
     return QString::fromStdString(str.to8Bit(true));
 }
 
-bool writeTag(const QString& audioLocation, const QByteArray& json) {
+enum class TagRoom {
+    Rejected,     // this tag type can't hold the key (e.g. WAV RIFF INFO)
+    FitsInPlace,  // MP3 whose ID3v2 tag has room: only the tag bytes change
+    NeedsRewrite, // saving would move the audio (bigger tag, FLAC, Ogg, ...)
+};
+
+// Audit F4: find out what saving the tag would do, without saving.
+TagRoom tagRoom(const QString& audioLocation, const TagLib::String& value) {
+    TagLib::FileRef file(TAGLIB_FILENAME_FROM_QSTRING(audioLocation), false);
+    if (file.isNull()) {
+        return TagRoom::Rejected;
+    }
+    auto* pMpeg = dynamic_cast<TagLib::MPEG::File*>(file.file());
+    // Size of the existing ID3v2 tag incl. padding, read before render()
+    // (which updates the header).
+    const unsigned int oldTagSize = pMpeg && pMpeg->hasID3v2Tag()
+            ? pMpeg->ID3v2Tag(false)->header()->completeTagSize()
+            : 0;
+    TagLib::PropertyMap properties = file.file()->properties();
+    properties.replace(kTagKey, TagLib::StringList(value));
+    const TagLib::PropertyMap rejected = file.file()->setProperties(properties);
+    if (rejected.contains(kTagKey)) {
+        return TagRoom::Rejected;
+    }
+    // FileRef::save() writes ID3v2.4, the same as render(). An equal size
+    // means TagLib overwrites the old tag in place, the audio stays put.
+    if (oldTagSize > 0 && pMpeg->ID3v2Tag(false) &&
+            pMpeg->ID3v2Tag(false)->render().size() == oldTagSize) {
+        return TagRoom::FitsInPlace;
+    }
+    return TagRoom::NeedsRewrite;
+}
+
+bool saveTag(const QString& audioLocation, const TagLib::String& value) {
     TagLib::FileRef file(TAGLIB_FILENAME_FROM_QSTRING(audioLocation));
     if (file.isNull()) {
         return false;
     }
     TagLib::PropertyMap properties = file.file()->properties();
-    properties.replace(kTagKey, TagLib::StringList(toTagLibString(QString::fromUtf8(json))));
+    properties.replace(kTagKey, TagLib::StringList(value));
     const TagLib::PropertyMap rejected = file.file()->setProperties(properties);
     if (rejected.contains(kTagKey)) {
-        // e.g. a WAV file's RIFF INFO tag: only the sidecar holds the list.
         return false;
     }
     if (!file.save()) {
@@ -60,6 +95,73 @@ bool writeTag(const QString& audioLocation, const QByteArray& json) {
     // what reads back.
     TagLib::FileRef check(TAGLIB_FILENAME_FROM_QSTRING(audioLocation));
     return !check.isNull() && check.file()->properties().contains(kTagKey);
+}
+
+// Same audio stream before and after a tag change (length and format).
+bool sameAudio(const QString& location1, const QString& location2) {
+    TagLib::FileRef file1(TAGLIB_FILENAME_FROM_QSTRING(location1));
+    TagLib::FileRef file2(TAGLIB_FILENAME_FROM_QSTRING(location2));
+    if (file1.isNull() || file2.isNull() || !file1.audioProperties() ||
+            !file2.audioProperties()) {
+        return false;
+    }
+    const auto* p1 = file1.audioProperties();
+    const auto* p2 = file2.audioProperties();
+    return p1->lengthInMilliseconds() == p2->lengthInMilliseconds() &&
+            p1->sampleRate() == p2->sampleRate() &&
+            p1->channels() == p2->channels() && p1->bitrate() == p2->bitrate();
+}
+
+// Audit F4: a tag that doesn't fit makes TagLib rewrite the whole file; a
+// crash or power cut in the middle would damage the recording. So the
+// rewrite happens on a copy next to it, is checked, and only then swapped
+// in. The original is kept until the copy has its name (Windows can't
+// rename over an existing file); after a crash both are still there.
+bool saveTagViaCopy(const QString& audioLocation, const TagLib::String& value) {
+    const QFileInfo info(audioLocation);
+    const QString tmp = info.dir().filePath(
+            info.completeBaseName() + QStringLiteral(".tracklist-new.") + info.suffix());
+    const QString old = info.dir().filePath(
+            info.completeBaseName() + QStringLiteral(".tracklist-old.") + info.suffix());
+    QFile::remove(tmp);
+    if (!QFile::copy(audioLocation, tmp)) {
+        kLogger.warning() << "Could not copy" << audioLocation << "to add the tracklist";
+        QFile::remove(tmp);
+        return false;
+    }
+    if (!saveTag(tmp, value) || !sameAudio(audioLocation, tmp)) {
+        kLogger.warning() << "Tracklist copy failed the check, original untouched:"
+                          << audioLocation;
+        QFile::remove(tmp);
+        return false;
+    }
+    QFile::remove(old);
+    if (!QFile::rename(audioLocation, old)) {
+        // locked (open in another program): keep the original as it is
+        QFile::remove(tmp);
+        return false;
+    }
+    if (!QFile::rename(tmp, audioLocation)) {
+        QFile::rename(old, audioLocation);
+        QFile::remove(tmp);
+        return false;
+    }
+    QFile::remove(old);
+    return true;
+}
+
+bool writeTag(const QString& audioLocation, const QByteArray& json) {
+    const TagLib::String value = toTagLibString(QString::fromUtf8(json));
+    switch (tagRoom(audioLocation, value)) {
+    case TagRoom::Rejected:
+        // e.g. a WAV file's RIFF INFO tag: only the sidecar holds the list.
+        return false;
+    case TagRoom::FitsInPlace:
+        return saveTag(audioLocation, value);
+    case TagRoom::NeedsRewrite:
+        return saveTagViaCopy(audioLocation, value);
+    }
+    return false;
 }
 
 QByteArray readTag(const QString& audioLocation) {

@@ -19,6 +19,13 @@ class EncoderMp3 final : public Encoder {
     void updateMetaData(const QString& artist, const QString& title, const QString& album) override;
     void flush() override;
     void setEncoderSettings(const EncoderSettings& settings) override;
+    // Recordings only (not broadcast): spare room in the ID3v2 tag at the
+    // start of the file, so a tag added after the recording (the set
+    // tracklist) fits in place instead of TagLib rewriting the whole file.
+    // Call before initEncoder().
+    void setId3v2Padding(std::size_t bytes) {
+        m_id3v2PaddingBytes = bytes;
+    }
 
   private:
     void initStream();
@@ -40,4 +47,8 @@ class EncoderMp3 final : public Encoder {
     std::size_t m_bufferInSize;
 
     EncoderCallback* m_pCallback;
+    std::size_t m_id3v2PaddingBytes = 0;
+    std::size_t m_id3v2TagSize = 0;
+    bool m_firstOutputSeen = false;
+    std::size_t m_id3v2TagPending = 0;
 };

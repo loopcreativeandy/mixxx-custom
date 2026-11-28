@@ -2,6 +2,7 @@
 
 #include "control/controlproxy.h"
 #include "encoder/encoder.h"
+#include "encoder/encodermp3.h"
 #include "mixer/playerinfo.h"
 #include "moc_enginerecord.cpp"
 #include "preferences/usersettings.h"
@@ -10,6 +11,8 @@
 #include "util/event.h"
 
 constexpr int kMetaDataLifeTimeout = 16;
+// 64 KiB: a tracklist of several hundred entries fits; nothing for a set.
+constexpr std::size_t kRecordingId3v2PaddingBytes = 64 * 1024;
 
 EngineRecord::EngineRecord(UserSettingsPointer pConfig)
         : m_pConfig(pConfig),
@@ -49,6 +52,10 @@ int EngineRecord::updateFromPreferences() {
 
     QString userErrorMsg;
     int ret = -1;
+    if (auto pMp3 = std::dynamic_pointer_cast<EncoderMp3>(m_pEncoder)) {
+        // Audit F4: room for the set tracklist written after the recording.
+        pMp3->setId3v2Padding(kRecordingId3v2PaddingBytes);
+    }
     if (m_pEncoder) {
         m_pEncoder->updateMetaData(m_baAuthor, m_baTitle, m_baAlbum);
         ret = m_pEncoder->initEncoder(m_sampleRate, &userErrorMsg);
