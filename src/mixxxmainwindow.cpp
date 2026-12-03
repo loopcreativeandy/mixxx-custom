@@ -402,6 +402,15 @@ void MixxxMainWindow::initialize() {
             m_pCoreServices->getTrackCollectionManager().get(),
             m_pCoreServices->getSettings(),
             this);
+    // CP153: a push empties the outbox -> Unsynced view; a Ctrl+T save -> Box menu count.
+    connect(m_pBoxSync.get(),
+            &BoxSync::outboxChanged,
+            m_pCoreServices->getLibrary().get(),
+            &Library::slotRefreshUnsynced);
+    connect(m_pCoreServices->getLibrary().get(),
+            &Library::unsyncedEditsChanged,
+            m_pBoxSync.get(),
+            &BoxSync::refreshUnsyncedCount);
 
     // Connect signals to the menubar. Should be done before emit skinLoaded.
     connectMenuBar();

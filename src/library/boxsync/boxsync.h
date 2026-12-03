@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -10,6 +11,7 @@
 
 #include "preferences/usersettings.h"
 
+class QCheckBox;
 class QDialog;
 class QFile;
 class QLabel;
@@ -44,6 +46,28 @@ QString configuredLibraryRoot(const QString& settingsPath);
 /// '/' separators; empty if it is not strictly inside (or not a path
 /// localPathInside() would accept back). Case-insensitive prefix on Windows.
 QString relpathOf(const QString& libraryRoot, const QString& location);
+
+/// CP153: an outbox entry as the box takes it (POST /api/edits): only the keys the
+/// box knows (tagdb.EDIT_KEYS - it rejects an entry with any other key), so Mixxx's
+/// own location / artist / title / source stay home. An empty relpath is filled in
+/// from location. Empty object if the song has no relpath (outside library_root)
+/// or no id.
+QJsonObject wireEntry(const QJsonObject& outboxEntry, const QString& libraryRoot);
+
+/// CP153: what the box answered for one push batch.
+struct PushOutcome {
+    QHash<QString, QJsonObject> confirmed; // id -> box result (status "confirmed")
+    QHash<QString, QString> problems;      // id -> why it stays in the outbox
+    QHash<QString, QStringList> warnings;  // id -> box warnings (energy conflicts, ...)
+};
+
+/// CP153: sorts the box's answer {"results": [{"id", "status", ...}]} for the ids that
+/// were sent. Only status "confirmed" may leave the outbox; any other status, an
+/// unparsable answer or a missing id is a problem (the entry is retried next sync).
+/// Answers for ids that were not sent are ignored.
+void collectPushResults(const QJsonObject& answer,
+        const QStringList& sentIds,
+        PushOutcome* pOutcome);
 } // namespace boxsync
 
 /// andy-custom CP134 (IDEA-21): pull Andy's tags (and new songs) from the tag
@@ -57,8 +81,13 @@ QString relpathOf(const QString& libraryRoot, const QString& location);
 /// the plain-HTTP LAN address would hand the token to whatever device has that
 /// address on a foreign network (audit 2026-11-27, F2).
 ///
-/// Startup: tries each URL once (in order), then pages /api/changes since the
-/// last synced revision and
+/// Startup: tries each URL once (in order), then
+///  - CP153 (TAG_IN_MIXXX_PLAN step 3) PUSHES the tag-edit outbox first (POST
+///    /api/edits, per-id answers; only "confirmed" entries move to the archive, the
+///    Mixxx row then takes the box's comment / grouping). A failed push stops the sync
+///    before anything is pulled,
+///  - pages /api/changes since the last synced revision and ASKS (CP153) whether to
+///    load the tags and/or the new songs; with tags it
 ///  - writes comment / grouping / composer of every changed song into the
 ///    Mixxx library rows of its files that exist locally (box wins; an empty
 ///    box value never clears a local one),
@@ -91,6 +120,10 @@ class BoxSync : public QObject {
     ~BoxSync() override;
 
     bool isConfigured() const;
+    /// CP153: songs with tag edits not yet confirmed by the box (shown in the Box menu).
+    int unsyncedCount() const {
+        return m_unsyncedCount;
+    }
     /// Safe to call repeatedly (same menu bar → no-op).
     void attachToMenuBar(QMenuBar* pMenuBar);
 
@@ -101,11 +134,19 @@ class BoxSync : public QObject {
     /// (a question, an error, or actual changes) — a zero-change sync stays invisible.
     void startAutomatic();
     void showDialog();
+    /// CP153: re-reads the outbox for the unsynced count in the Box menu title.
+    void refreshUnsyncedCount();
+
+  signals:
+    /// CP153: entries left the outbox (confirmed by the box) - Unsynced view refresh.
+    void outboxChanged();
 
   private:
     enum class State {
         Idle,
         Connecting,
+        Pushing,            // CP153: sending the outbox (Mixxx tag edits) to the box
+        AwaitingPullChoice, // CP153: "load tags / new songs from the box?"
         Fetching,
         Applying,
         AwaitingConsent, // tags done, new songs found — waiting for "Download"
@@ -142,6 +183,15 @@ class BoxSync : public QObject {
     void loadState();
     void saveState(qint64 lastRev);
     void tryNextUrl();
+    // CP153 push-first: outbox -> box, per-id confirm, archive, Mixxx rows := box answer.
+    void pushEdits();
+    void pushNextBatch();
+    void finishPush(const QString& error);
+    /// After the change list arrived: counts what a pull would do, then asks.
+    void planPull();
+    /// Lists the box's warnings and unconfirmed edits under the summary.
+    void updateSummaryDetail();
+    bool metadataExportOn() const;
     void fetchChanges(qint64 since);
     void applyBatch();
     /// Returns true if the Mixxx row changed.
@@ -175,6 +225,20 @@ class BoxSync : public QObject {
     // CP152: songs with tag edits still in the outbox (normalized paths): the pull
     // leaves their Mixxx rows alone until the edits are pushed and confirmed.
     QSet<QString> m_pendingEditPaths;
+    int m_unsyncedCount = 0;
+
+    // CP153 push state
+    QList<QJsonObject> m_pushQueue;           // wire entries, outbox order
+    QHash<QString, QJsonObject> m_outboxById; // the full outbox entries (location, artist, title)
+    int m_pushIndex = 0;
+    boxsync::PushOutcome m_push;
+    int m_pushNoRelpath = 0;  // outside library_root: can't be sent
+    int m_pushArchived = 0;
+    bool m_pushArchiveFailed = false;
+    // CP153 pull choice
+    bool m_pullTags = true;
+    int m_pullTagSongs = 0;   // changed songs with a local file
+    bool m_pullDeclined = false;
 
     // run state
     State m_state;
@@ -223,6 +287,9 @@ class BoxSync : public QObject {
     QPointer<QPushButton> m_pBackgroundButton;
     QPointer<QPushButton> m_pRetryButton;
     QPointer<QPushButton> m_pDownloadButton;
+    QPointer<QCheckBox> m_pPullTagsCheck;
+    QPointer<QCheckBox> m_pPullFilesCheck;
+    QPointer<QLabel> m_pSummaryDetailLabel; // CP153: box warnings / unconfirmed edits after a sync
     QPointer<QMenuBar> m_pMenuBar;
     QPointer<QMenu> m_pMenu;
 };

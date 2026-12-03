@@ -3,6 +3,8 @@
 #include "library/sidecar/sidecarpathmatcher.h"
 
 #include <QCryptographicHash>
+#include <QCheckBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QDir>
 #include <QDirIterator>
@@ -29,6 +31,7 @@
 #include <algorithm>
 #include <limits>
 
+#include "library/library_prefs.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
 #include "library/trackcollectionmanager.h"
@@ -45,6 +48,9 @@ constexpr int kConnectTimeoutMs = 3000;   // per URL, tried once at startup
 constexpr int kStallTimeoutMs = 30000;    // no bytes for this long → abort
 constexpr int kPageSize = 2000;
 constexpr int kApplyBatch = 40;           // songs per event-loop tick (keeps the UI alive)
+constexpr int kPushBatch = 100;           // CP153: edits per POST /api/edits (box max 500)
+constexpr int kPushTimeoutMs = 120000;    // CP153: the box writes + proves MP3s per edit
+constexpr int kMaxListedLines = 12;       // CP153: warnings / problems listed in the dialog
 constexpr int kAutoCloseMs = 4000;        // dialog closes itself when nothing needs attention
 const QString kPartSuffix = QStringLiteral(".boxsync-part");
 const QString kNewSuffix = QStringLiteral(".boxsync-new"); // CP145: verified, waiting for an unlock
@@ -111,6 +117,11 @@ QString pendingKey(const QString& path) {
 #else
     return clean;
 #endif
+}
+
+// CP153: Mixxx writing MP3 tags itself breaks "only the box writes MP3s".
+bool metadataExportOnIn(const UserSettingsPointer& pConfig) {
+    return pConfig->getValue<bool>(mixxx::library::prefs::kSyncTrackMetadataConfigKey, false);
 }
 
 QString statePath(const UserSettingsPointer& pConfig) {
@@ -315,6 +326,81 @@ QString boxsync::localPathInside(const QString& libraryRoot, const QString& relp
     return path;
 }
 
+QJsonObject boxsync::wireEntry(const QJsonObject& outboxEntry, const QString& libraryRoot) {
+    // = tagdb.EDIT_KEYS on the box (minus audio_hash / main / zd, which Mixxx doesn't send).
+    static const QStringList kWireKeys = {QStringLiteral("id"),
+            QStringLiteral("time"),
+            QStringLiteral("add"),
+            QStringLiteral("remove"),
+            QStringLiteral("rates"),
+            QStringLiteral("energy"),
+            QStringLiteral("base_comment"),
+            QStringLiteral("base_grouping"),
+            QStringLiteral("bpm"),
+            QStringLiteral("key")};
+    if (outboxEntry.value(QStringLiteral("id")).toString().isEmpty()) {
+        return {};
+    }
+    QString relpath = outboxEntry.value(QStringLiteral("relpath")).toString();
+    if (relpath.isEmpty()) {
+        relpath = relpathOf(libraryRoot, outboxEntry.value(QStringLiteral("location")).toString());
+    }
+    if (relpath.isEmpty()) {
+        return {};
+    }
+    QJsonObject wire;
+    for (const QString& key : kWireKeys) {
+        const auto it = outboxEntry.constFind(key);
+        if (it != outboxEntry.constEnd()) {
+            wire.insert(key, it.value());
+        }
+    }
+    wire.insert(QStringLiteral("relpath"), relpath);
+    return wire;
+}
+
+void boxsync::collectPushResults(const QJsonObject& answer,
+        const QStringList& sentIds,
+        PushOutcome* pOutcome) {
+    QHash<QString, QJsonObject> byId;
+    for (const auto& value : answer.value(QStringLiteral("results")).toArray()) {
+        const QJsonObject result = value.toObject();
+        const QString id = result.value(QStringLiteral("id")).toString();
+        if (!id.isEmpty()) {
+            byId.insert(id, result);
+        }
+    }
+    for (const QString& id : sentIds) {
+        const auto it = byId.constFind(id);
+        if (it == byId.constEnd()) {
+            pOutcome->problems.insert(id, QObject::tr("no answer from the box"));
+            continue;
+        }
+        const QJsonObject& result = it.value();
+        QStringList warnings;
+        for (const auto& w : result.value(QStringLiteral("warnings")).toArray()) {
+            if (!w.toString().isEmpty()) {
+                warnings << w.toString();
+            }
+        }
+        if (!warnings.isEmpty()) {
+            pOutcome->warnings.insert(id, warnings);
+        }
+        const QString status = result.value(QStringLiteral("status")).toString();
+        if (status == QStringLiteral("confirmed")) {
+            pOutcome->confirmed.insert(id, result);
+            continue;
+        }
+        QString why = result.value(QStringLiteral("error")).toString();
+        if (status == QStringLiteral("unknown_file")) {
+            why = QObject::tr("the box doesn't know this file (yet)");
+        } else if (why.isEmpty()) {
+            why = status.isEmpty() ? QObject::tr("no status in the answer") : status;
+        }
+        pOutcome->problems.insert(id, why);
+    }
+}
+
 void BoxSync::startAutomatic() {
     if (m_state == State::Idle || m_state == State::Done || m_state == State::Unreachable ||
             m_state == State::Failed) {
@@ -327,7 +413,8 @@ void BoxSync::start() {
     // A manual "Sync with box now" (or retry) always shows the dialog.
     const bool quiet = m_quiet;
     m_quiet = false;
-    if (m_state == State::Connecting || m_state == State::Fetching ||
+    if (m_state == State::Connecting || m_state == State::Pushing ||
+            m_state == State::AwaitingPullChoice || m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
             m_state == State::AwaitingConsent || m_state == State::CheckingUploads ||
             m_state == State::AwaitingUploadConsent || m_state == State::Uploading ||
@@ -370,6 +457,19 @@ void BoxSync::start() {
     m_failedSideFiles = 0;
     m_backupResult.clear();
     m_backupFailed = false;
+    m_pushQueue.clear();
+    m_outboxById.clear();
+    m_pushIndex = 0;
+    m_push = boxsync::PushOutcome{};
+    m_pushNoRelpath = 0;
+    m_pushArchived = 0;
+    m_pushArchiveFailed = false;
+    m_pullTags = true;
+    m_pullTagSongs = 0;
+    m_pullDeclined = false;
+    if (m_pSummaryDetailLabel) {
+        m_pSummaryDetailLabel->clear();
+    }
     m_minFailedRev = std::numeric_limits<qint64>::max();
     m_urlIndex = 0;
     m_sawUnauthorized = false;
@@ -411,7 +511,7 @@ void BoxSync::tryNextUrl() {
         if (pReply->error() == QNetworkReply::NoError && status == 200) {
             m_baseUrl = base;
             kLogger.info() << "box reachable at url #" << m_urlIndex + 1;
-            fetchChanges(m_lastRev);
+            pushEdits(); // CP153: Mixxx edits go up first, then the pull question
             return;
         }
         if (status == 401) {
@@ -422,6 +522,160 @@ void BoxSync::tryNextUrl() {
         ++m_urlIndex;
         tryNextUrl();
     });
+}
+
+// ---------- CP153 push-first (TAG_IN_MIXXX_PLAN step 3) ----------
+
+void BoxSync::pushEdits() {
+    QStringList badLines;
+    const QList<QJsonObject> outbox =
+            mixxx::trackedits::readOutbox(m_pConfig->getSettingsPath(), &badLines);
+    if (!badLines.isEmpty()) {
+        kLogger.warning() << badLines.size() << "unreadable outbox line(s) kept as they are";
+    }
+    for (const QJsonObject& entry : outbox) {
+        const QJsonObject wire = boxsync::wireEntry(entry, m_libraryRoot);
+        if (wire.isEmpty()) {
+            ++m_pushNoRelpath; // outside library_root: the box can't know the file
+            continue;
+        }
+        m_outboxById.insert(wire.value(QStringLiteral("id")).toString(), entry);
+        m_pushQueue.append(wire);
+    }
+    if (m_pushQueue.isEmpty()) {
+        fetchChanges(m_lastRev);
+        return;
+    }
+    kLogger.info() << "pushing" << m_pushQueue.size() << "tag edit(s) to the box";
+    m_pushIndex = 0;
+    pushNextBatch();
+}
+
+void BoxSync::pushNextBatch() {
+    if (m_pushIndex >= m_pushQueue.size()) {
+        finishPush(QString());
+        return;
+    }
+    setState(State::Pushing,
+            tr("Sending your tag edits to the box (%1 of %2)…")
+                    .arg(m_pushIndex + 1)
+                    .arg(m_pushQueue.size()));
+    QJsonArray edits;
+    QStringList ids;
+    const int end = std::min(m_pushIndex + kPushBatch, static_cast<int>(m_pushQueue.size()));
+    for (int i = m_pushIndex; i < end; ++i) {
+        edits.append(m_pushQueue.at(i));
+        ids << m_pushQueue.at(i).value(QStringLiteral("id")).toString();
+    }
+    QJsonObject body;
+    body.insert(QStringLiteral("edits"), edits);
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/edits")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    request.setTransferTimeout(kPushTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, ids, end] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray data = pReply->readAll();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            const QString error = status == 404
+                    ? tr("the box server is too old for tag edits (no /api/edits)")
+                    : (status > 0 ? tr("HTTP %1").arg(status) : pReply->errorString());
+            kLogger.warning() << "push failed:" << status << pReply->errorString()
+                              << QString::fromUtf8(data.left(300));
+            finishPush(error);
+            return;
+        }
+        QJsonParseError err;
+        const QJsonObject answer = QJsonDocument::fromJson(data, &err).object();
+        if (err.error != QJsonParseError::NoError) {
+            finishPush(tr("unreadable answer from the box"));
+            return;
+        }
+        boxsync::collectPushResults(answer, ids, &m_push);
+        m_pushIndex = end;
+        pushNextBatch();
+    });
+}
+
+void BoxSync::finishPush(const QString& error) {
+    const QString settingsPath = m_pConfig->getSettingsPath();
+    if (!m_push.confirmed.isEmpty()) {
+        const int moved = mixxx::trackedits::archiveConfirmed(
+                settingsPath, m_push.confirmed, QDateTime::currentDateTime());
+        if (moved < 0) {
+            // Nothing left the outbox: re-sending is harmless (the box dedups by id).
+            m_pushArchiveFailed = true;
+            kLogger.warning() << "could not move confirmed edits to the archive";
+        } else {
+            m_pushArchived = moved;
+        }
+    }
+    // The pending set from what is still in the outbox (also guards the pull below).
+    m_pendingEditPaths.clear();
+    for (const QString& location : mixxx::trackedits::unsyncedLocations(settingsPath)) {
+        m_pendingEditPaths.insert(pendingKey(location));
+    }
+    if (!m_pushArchiveFailed) {
+        // Mixxx rows := the box's result (its rules, its machine block), in outbox
+        // order so the newest confirmed edit of a song wins. Songs with an edit still
+        // waiting keep their local preview.
+        QHash<QString, QJsonObject> newestByLocation;
+        for (const QJsonObject& wire : std::as_const(m_pushQueue)) {
+            const QString id = wire.value(QStringLiteral("id")).toString();
+            const auto it = m_push.confirmed.constFind(id);
+            if (it == m_push.confirmed.constEnd()) {
+                continue;
+            }
+            const QString location =
+                    m_outboxById.value(id).value(QStringLiteral("location")).toString();
+            if (!location.isEmpty()) {
+                newestByLocation.insert(location, it.value());
+            }
+        }
+        for (auto it = newestByLocation.constBegin(); it != newestByLocation.constEnd(); ++it) {
+            if (m_pendingEditPaths.contains(pendingKey(it.key())) ||
+                    !QFileInfo::exists(it.key())) {
+                continue;
+            }
+            const TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
+                    TrackRef::fromFilePath(it.key()));
+            if (!pTrack) {
+                continue;
+            }
+            // The box's values are the truth after the edit, empty ones included.
+            const QString comment = it.value().value(QStringLiteral("comment")).toString();
+            const QString grouping = it.value().value(QStringLiteral("grouping")).toString();
+            if (pTrack->getComment() != comment || pTrack->getGrouping() != grouping) {
+                pTrack->setComment(comment);
+                pTrack->setGrouping(grouping);
+                m_pTrackCollectionManager->saveTrack(pTrack);
+            }
+        }
+    }
+    if (!m_push.confirmed.isEmpty()) {
+        emit outboxChanged();
+    }
+    refreshUnsyncedCount();
+    kLogger.info() << "push:" << m_push.confirmed.size() << "confirmed," << m_push.problems.size()
+                   << "not confirmed," << m_pushNoRelpath << "outside library_root";
+    if (!error.isEmpty()) {
+        const int left = static_cast<int>(m_pushQueue.size() - m_push.confirmed.size());
+        // Andy 2026-12-03: push first, pull only after the box took the edits.
+        setState(State::Failed,
+                tr("Could not send your tag edits to the box: %1.").arg(error) + QChar('\n') +
+                        tr("%n edit(s) confirmed before that.", "", m_push.confirmed.size()) +
+                        QChar(' ') +
+                        tr("%n edit(s) stay in the outbox for the next sync; nothing was "
+                           "loaded from the box.",
+                                "",
+                                left));
+        updateSummaryDetail();
+        showDialog();
+        return;
+    }
+    fetchChanges(m_lastRev);
 }
 
 void BoxSync::fetchChanges(qint64 since) {
@@ -452,9 +706,70 @@ void BoxSync::fetchChanges(qint64 since) {
         }
         kLogger.info() << m_songs.size() << "changed songs since rev" << m_lastRev
                        << "→ box rev" << m_serverRev;
-        setState(State::Applying, tr("Applying tags…"));
-        QTimer::singleShot(0, this, &BoxSync::applyBatch);
+        planPull();
     });
+}
+
+void BoxSync::planPull() {
+    // CP153 (Andy 2026-12-03 08:35): after the push, ASK before loading anything from
+    // the box - tags (KB) and new songs (GB) separately, so tags can come back on bad Wi-Fi.
+    m_downloads.clear();
+    m_pullTagSongs = 0;
+    for (const QJsonObject& song : std::as_const(m_songs)) {
+        const qint64 songRev = song.value(QStringLiteral("rev")).toInteger();
+        bool hasLocal = false;
+        for (const auto& fileValue : song.value(QStringLiteral("files")).toArray()) {
+            const QJsonObject file = fileValue.toObject();
+            if (file.value(QStringLiteral("missing")).toInt() != 0) {
+                continue;
+            }
+            const QString relpath = file.value(QStringLiteral("relpath")).toString();
+            const QString localPath = boxsync::localPathInside(m_libraryRoot, relpath);
+            if (localPath.isEmpty()) {
+                // F1: never download or tag anything outside library_root.
+                kLogger.warning() << "ignoring unsafe path from the box:" << relpath;
+                continue;
+            }
+            if (QFileInfo::exists(localPath)) {
+                hasLocal = true;
+            } else {
+                m_downloads.append(Download{file.value(QStringLiteral("id")).toInt(),
+                        localPath,
+                        file.value(QStringLiteral("size")).toInteger(),
+                        song,
+                        songRev});
+            }
+        }
+        if (hasLocal) {
+            ++m_pullTagSongs;
+        }
+    }
+    if (m_songs.isEmpty()) {
+        startUploadCheck(); // nothing new on the box: no question
+        return;
+    }
+    qint64 totalBytes = 0;
+    for (const auto& dl : std::as_const(m_downloads)) {
+        totalBytes += std::max<qint64>(dl.size, 0);
+    }
+    QString message;
+    if (!m_pushQueue.isEmpty()) {
+        message = tr("%n tag edit(s) sent to the box.", "", m_push.confirmed.size()) + QChar('\n');
+    }
+    message += tr("The box has changes. What should be loaded now?");
+    ensureDialog();
+    m_pPullTagsCheck->setText(
+            tr("Tags from the box: %n song(s) on this computer", "", m_pullTagSongs) +
+            tr(" (+ tag list, similarity and lyrics data if they changed)"));
+    m_pPullTagsCheck->setChecked(true);
+    m_pPullFilesCheck->setText(tr("New songs from the box: %n file(s), %1 GB", "", m_downloads.size())
+                                       .arg(totalBytes / 1073741824.0, 0, 'f', 2));
+    m_pPullFilesCheck->setChecked(false); // big: only when he ticks it (good Wi-Fi)
+    m_pPullFilesCheck->setEnabled(!m_downloads.isEmpty());
+    kLogger.info() << "pull question:" << m_pullTagSongs << "songs with tags,"
+                   << m_downloads.size() << "downloads," << totalBytes << "bytes";
+    setState(State::AwaitingPullChoice, message);
+    showDialog();
 }
 
 bool BoxSync::applySongToLocalFile(const QJsonObject& song, const QString& localPath) {
@@ -487,32 +802,20 @@ bool BoxSync::applySongToLocalFile(const QJsonObject& song, const QString& local
 }
 
 void BoxSync::applyBatch() {
+    // Tags only (CP153): the downloads were listed by planPull() already.
     const int end = std::min(m_applyIndex + kApplyBatch, static_cast<int>(m_songs.size()));
     for (; m_applyIndex < end; ++m_applyIndex) {
         const QJsonObject& song = m_songs.at(m_applyIndex);
-        const qint64 songRev = song.value(QStringLiteral("rev")).toInteger();
         for (const auto& fileValue : song.value(QStringLiteral("files")).toArray()) {
             const QJsonObject file = fileValue.toObject();
             if (file.value(QStringLiteral("missing")).toInt() != 0) {
                 continue;
             }
-            const QString relpath = file.value(QStringLiteral("relpath")).toString();
-            const QString localPath = boxsync::localPathInside(m_libraryRoot, relpath);
-            if (localPath.isEmpty()) {
-                // F1: never download or tag anything outside library_root.
-                kLogger.warning() << "ignoring unsafe path from the box:" << relpath;
-                continue;
-            }
-            if (QFileInfo::exists(localPath)) {
-                if (applySongToLocalFile(song, localPath)) {
-                    ++m_updatedTracks;
-                }
-            } else {
-                m_downloads.append(Download{file.value(QStringLiteral("id")).toInt(),
-                        localPath,
-                        file.value(QStringLiteral("size")).toInteger(),
-                        song,
-                        songRev});
+            const QString localPath = boxsync::localPathInside(
+                    m_libraryRoot, file.value(QStringLiteral("relpath")).toString());
+            if (!localPath.isEmpty() && QFileInfo::exists(localPath) &&
+                    applySongToLocalFile(song, localPath)) {
+                ++m_updatedTracks;
             }
         }
     }
@@ -525,20 +828,35 @@ void BoxSync::applyBatch() {
         startUploadCheck();
         return;
     }
-    // Andy 2026-11-18: tags always sync; downloads only after he says yes.
-    qint64 totalBytes = 0;
-    for (const auto& dl : m_downloads) {
-        totalBytes += std::max<qint64>(dl.size, 0);
-    }
-    kLogger.info() << m_downloads.size() << "songs to download," << totalBytes << "bytes — asking";
-    setState(State::AwaitingConsent,
-            tr("Tags are synced (%n track(s) updated).", "", m_updatedTracks) + QChar('\n') +
-                    tr("%n new song(s) on the box, %1 GB in total. Download them now?", "", m_downloads.size())
-                            .arg(totalBytes / 1073741824.0, 0, 'f', 2));
-    showDialog();
+    setState(State::Downloading, tr("Downloading new songs…"));
+    downloadNext();
 }
 
 void BoxSync::acceptDownloads() {
+    if (m_state == State::AwaitingPullChoice) {
+        m_pullTags = m_pPullTagsCheck && m_pPullTagsCheck->isChecked();
+        const bool files = m_pPullFilesCheck && m_pPullFilesCheck->isChecked();
+        if (!files && !m_downloads.isEmpty()) {
+            // offered again next sync
+            m_declinedDownloads = static_cast<int>(m_downloads.size());
+            for (const auto& dl : std::as_const(m_downloads)) {
+                m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+            }
+            m_downloads.clear();
+        }
+        if (m_pullTags) {
+            setState(State::Applying, tr("Applying tags…"));
+            QTimer::singleShot(0, this, &BoxSync::applyBatch);
+        } else if (!m_downloads.isEmpty()) {
+            m_pullDeclined = true; // tags: asked again next sync (last_rev stays)
+            setState(State::Downloading, tr("Downloading new songs…"));
+            downloadNext();
+        } else {
+            m_pullDeclined = true;
+            startUploadCheck();
+        }
+        return;
+    }
     if (m_state == State::AwaitingUploadConsent) {
         setState(State::Uploading, tr("Uploading new files to the box…"));
         uploadNext();
@@ -552,6 +870,15 @@ void BoxSync::acceptDownloads() {
 }
 
 void BoxSync::onSecondaryButton() {
+    if (m_state == State::AwaitingPullChoice) {
+        // "Not now": nothing from the box this time - tags and songs asked again next sync.
+        m_pullTags = false;
+        m_pullDeclined = true;
+        m_declinedDownloads = static_cast<int>(m_downloads.size());
+        m_downloads.clear();
+        startUploadCheck();
+        return; // the dialog stays: the upload question may follow
+    }
     if (m_state == State::AwaitingConsent) {
         // "Not now": keep the tags, re-offer these songs on the next sync.
         m_declinedDownloads = static_cast<int>(m_downloads.size());
@@ -1013,17 +1340,45 @@ void BoxSync::finish() {
     if (!m_extrasDone) {
         // CP145: side files + DB backup run once, after tags/downloads/uploads.
         m_extrasDone = true; // (set first: an error path inside calls finish() again)
-        startSideFiles();
+        if (m_pullTags) {
+            startSideFiles();
+        } else {
+            backupDatabase(); // CP153: "nothing from the box" also skips the side files
+        }
         return;
     }
     // Failed downloads: resume just before the oldest affected song next time,
     // so it gets re-sent (re-applying tags is a no-op).
-    const qint64 newRev = (m_failedDownloads > 0 || m_declinedDownloads > 0)
+    qint64 newRev = (m_failedDownloads > 0 || m_declinedDownloads > 0)
             ? m_minFailedRev - 1
             : m_serverRev;
+    if (m_pullDeclined) {
+        newRev = m_lastRev; // CP153: tags not loaded → the same changes come again
+    }
     saveState(std::max(m_lastRev, newRev));
     QStringList parts;
-    parts << tr("%n track(s) updated", "", m_updatedTracks);
+    // CP153 push results first: they are what Andy did.
+    if (!m_push.confirmed.isEmpty()) {
+        parts << tr("%n tag edit(s) sent and confirmed by the box", "", m_push.confirmed.size());
+    }
+    if (!m_push.problems.isEmpty()) {
+        parts << tr("%n edit(s) NOT confirmed, kept for the next sync", "", m_push.problems.size());
+    }
+    if (m_pushNoRelpath > 0) {
+        parts << tr("%n edit(s) not sent: the file is outside library_root", "", m_pushNoRelpath);
+    }
+    if (m_pushArchiveFailed) {
+        parts << tr("could not move confirmed edits to the archive - they are re-sent next "
+                    "sync (harmless)");
+    }
+    if (!m_push.warnings.isEmpty()) {
+        parts << tr("%n warning(s) from the box, see below", "", m_push.warnings.size());
+    }
+    if (m_pullDeclined) {
+        parts << tr("tags from the box not loaded, offered again next sync");
+    } else {
+        parts << tr("%n track(s) updated", "", m_updatedTracks);
+    }
     if (m_downloaded > 0) {
         parts << tr("%n song(s) downloaded", "", m_downloaded);
     }
@@ -1065,9 +1420,15 @@ void BoxSync::finish() {
     if (!m_backupResult.isEmpty()) {
         parts << m_backupResult;
     }
+    if (metadataExportOn()) {
+        parts << tr("WARNING: Preferences > Library > \"Synchronize library track metadata "
+                    "to and from file tags\" is ON - only the box should write MP3 tags");
+    }
     kLogger.info() << "sync done:" << parts.join(QStringLiteral(", "));
     setState(State::Done, tr("Synced with the box.") + QChar('\n') + parts.join(QStringLiteral(", ")));
-    const bool nothingChanged = m_updatedTracks == 0 && m_downloaded == 0 &&
+    updateSummaryDetail();
+    const bool nothingChanged = m_pushQueue.isEmpty() && m_pushNoRelpath == 0 &&
+            !m_pullDeclined && !metadataExportOn() && m_updatedTracks == 0 && m_downloaded == 0 &&
             m_failedDownloads == 0 && m_skippedExisting == 0 && m_declinedDownloads == 0 &&
             m_uploaded == 0 && m_uploadDuplicates == 0 && m_uploadExisting == 0 &&
             m_failedUploads == 0 && m_declinedUploads == 0 && m_sideFilesUpdated.isEmpty() &&
@@ -1121,6 +1482,11 @@ void BoxSync::ensureDialog() {
     m_pRetryButton = new QPushButton(tr("Try to connect again"), pDialog);
     m_pDownloadButton = new QPushButton(tr("Download"), pDialog);
     m_pDownloadButton->setDefault(true);
+    m_pPullTagsCheck = new QCheckBox(pDialog);
+    m_pPullFilesCheck = new QCheckBox(pDialog);
+    m_pSummaryDetailLabel = new QLabel(pDialog);
+    m_pSummaryDetailLabel->setWordWrap(true);
+    m_pSummaryDetailLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     connect(m_pBackgroundButton, &QPushButton::clicked, this, &BoxSync::onSecondaryButton);
     connect(m_pDownloadButton, &QPushButton::clicked, this, &BoxSync::acceptDownloads);
     connect(m_pRetryButton, &QPushButton::clicked, this, &BoxSync::start);
@@ -1131,8 +1497,11 @@ void BoxSync::ensureDialog() {
     pButtons->addWidget(m_pBackgroundButton);
     auto* pLayout = new QVBoxLayout(pDialog);
     pLayout->addWidget(m_pStatusLabel);
+    pLayout->addWidget(m_pPullTagsCheck);
+    pLayout->addWidget(m_pPullFilesCheck);
     pLayout->addWidget(m_pProgress);
     pLayout->addWidget(m_pDetailLabel);
+    pLayout->addWidget(m_pSummaryDetailLabel);
     pLayout->addLayout(pButtons);
     m_pDialog = pDialog;
 }
@@ -1145,13 +1514,60 @@ void BoxSync::showDialog() {
     m_pDialog->raise();
 }
 
+void BoxSync::refreshUnsyncedCount() {
+    m_unsyncedCount = static_cast<int>(
+            mixxx::trackedits::unsyncedLocations(m_pConfig->getSettingsPath()).size());
+    updateUi();
+}
+
+bool BoxSync::metadataExportOn() const {
+    return metadataExportOnIn(m_pConfig);
+}
+
+void BoxSync::updateSummaryDetail() {
+    if (!m_pSummaryDetailLabel) {
+        ensureDialog();
+    }
+    // One line per song: "Artist - Title: what the box said" (warnings, then problems).
+    auto songName = [this](const QString& id) {
+        const QJsonObject entry = m_outboxById.value(id);
+        const QString artist = entry.value(QStringLiteral("artist")).toString();
+        const QString title = entry.value(QStringLiteral("title")).toString();
+        if (artist.isEmpty() && title.isEmpty()) {
+            return entry.value(QStringLiteral("relpath")).toString();
+        }
+        return artist.isEmpty() ? title : artist + QStringLiteral(" - ") + title;
+    };
+    QStringList lines;
+    for (const QJsonObject& wire : std::as_const(m_pushQueue)) {
+        const QString id = wire.value(QStringLiteral("id")).toString();
+        for (const QString& warning : m_push.warnings.value(id)) {
+            lines << QStringLiteral("⚠ ") + songName(id) + QStringLiteral(": ") + warning;
+        }
+        if (m_push.problems.contains(id)) {
+            lines << QStringLiteral("✖ ") + songName(id) + QStringLiteral(": ") +
+                            tr("not confirmed (%1)").arg(m_push.problems.value(id));
+        }
+    }
+    const int total = static_cast<int>(lines.size());
+    if (total > kMaxListedLines) {
+        lines = lines.mid(0, kMaxListedLines);
+        lines << tr("… and %n more (full answers: track_edits/sent/ and the Mixxx log)",
+                "",
+                total - kMaxListedLines);
+    }
+    m_pSummaryDetailLabel->setText(lines.join(QChar('\n')));
+    m_pSummaryDetailLabel->setVisible(!lines.isEmpty());
+}
+
 void BoxSync::updateUi() {
-    const bool busy = m_state == State::Connecting || m_state == State::Fetching ||
+    const bool busy = m_state == State::Connecting || m_state == State::Pushing ||
+            m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
             m_state == State::CheckingUploads || m_state == State::Uploading ||
             m_state == State::SideFiles || m_state == State::BackingUp;
     const bool awaiting = m_state == State::AwaitingConsent ||
-            m_state == State::AwaitingUploadConsent;
+            m_state == State::AwaitingUploadConsent || m_state == State::AwaitingPullChoice;
     int percent = -1;
     if (m_state == State::Applying && !m_songs.isEmpty()) {
         percent = static_cast<int>(100LL * m_applyIndex / m_songs.size());
@@ -1176,7 +1592,14 @@ void BoxSync::updateUi() {
         }
         m_pRetryButton->setVisible(m_state == State::Unreachable || m_state == State::Failed);
         m_pDownloadButton->setVisible(awaiting);
-        m_pDownloadButton->setText(m_state == State::AwaitingUploadConsent ? tr("Upload") : tr("Download"));
+        m_pDownloadButton->setText(m_state == State::AwaitingUploadConsent
+                        ? tr("Upload")
+                        : (m_state == State::AwaitingPullChoice ? tr("Load") : tr("Download")));
+        m_pPullTagsCheck->setVisible(m_state == State::AwaitingPullChoice);
+        m_pPullFilesCheck->setVisible(m_state == State::AwaitingPullChoice);
+        if (m_state != State::Done && m_state != State::Failed) {
+            m_pSummaryDetailLabel->setVisible(false);
+        }
         m_pBackgroundButton->setText(awaiting
                         ? tr("Not now")
                         : (busy ? tr("Run in background") : tr("Close")));
@@ -1186,6 +1609,12 @@ void BoxSync::updateUi() {
         switch (m_state) {
         case State::Idle:
             title = tr("Box");
+            break;
+        case State::Pushing:
+            title = tr("Box: sending edits…");
+            break;
+        case State::AwaitingPullChoice:
+            title = tr("Box: load changes?");
             break;
         case State::Connecting:
         case State::Fetching:
@@ -1221,6 +1650,12 @@ void BoxSync::updateUi() {
             title = tr("Box: sync failed");
             break;
         }
+        // CP153 (Andy 08:07): the unsynced count always visible.
+        if (m_unsyncedCount > 0 &&
+                (m_state == State::Idle || m_state == State::Done ||
+                        m_state == State::Unreachable || m_state == State::Failed)) {
+            title += tr(" (%n unsynced)", "", m_unsyncedCount);
+        }
         m_pMenu->setTitle(title);
     }
 }
@@ -1239,5 +1674,5 @@ void BoxSync::attachToMenuBar(QMenuBar* pMenuBar) {
     pSync->setShortcutContext(Qt::ApplicationShortcut);
     connect(pSync, &QAction::triggered, this, &BoxSync::start);
     pMenuBar->addMenu(m_pMenu);
-    updateUi();
+    refreshUnsyncedCount(); // calls updateUi()
 }

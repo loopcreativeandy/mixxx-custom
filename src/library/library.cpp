@@ -758,6 +758,7 @@ void Library::slotRefreshUnsynced() {
     if (m_pUnsyncedFeature) {
         m_pUnsyncedFeature->refresh();
     }
+    emit unsyncedEditsChanged();
 }
 
 void Library::slotCreateCrate() {

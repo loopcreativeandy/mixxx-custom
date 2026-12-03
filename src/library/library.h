@@ -180,6 +180,8 @@ class Library: public QObject {
     void slotRestoreCurrentViewState() const;
 
   signals:
+    /// andy-custom CP153: the outbox changed (tagged in Mixxx / pushed) - Box menu count.
+    void unsyncedEditsChanged();
     /// Andy's side pane: emitted via requestOpenPlaylistInSidePane().
     void openPlaylistInSidePane(int playlistId);
     void showTrackModel(QAbstractItemModel* model, bool restoreState = true);

@@ -1,0 +1,382 @@
+#include <gtest/gtest.h>
+
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPushButton>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTest>
+#include <functional>
+
+#include "library/boxsync/boxsync.h"
+#include "library/trackedits/tagedit.h"
+#include "test/librarytest.h"
+#include "track/track.h"
+
+// andy-custom CP153 (TAG_IN_MIXXX_PLAN step 3): Ctrl+B pushes the outbox first, then asks
+// what to load from the box. The real BoxSync against a tiny fake box on localhost.
+
+namespace te = mixxx::trackedits;
+
+namespace {
+
+const QByteArray kToken = QByteArrayLiteral("test-token-0123456789abcdef");
+
+struct Request {
+    QByteArray method;
+    QString path;
+    QByteArray body;
+};
+
+/// One HTTP/1.1 request per connection, answered with JSON, then closed.
+class FakeBox : public QObject {
+  public:
+    using Handler = std::function<QPair<int, QJsonObject>(const Request&)>;
+
+    explicit FakeBox(Handler handler)
+            : m_handler(std::move(handler)) {
+        m_server.listen(QHostAddress::LocalHost, 0);
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket* pSocket = m_server.nextPendingConnection()) {
+                connect(pSocket, &QTcpSocket::readyRead, this, [this, pSocket] {
+                    onData(pSocket);
+                });
+                connect(pSocket, &QTcpSocket::disconnected, pSocket, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QString url() const {
+        return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort());
+    }
+    QStringList paths() const {
+        QStringList out;
+        for (const auto& r : m_requests) {
+            out << r.path;
+        }
+        return out;
+    }
+    QList<Request> requests() const {
+        return m_requests;
+    }
+
+  private:
+    void onData(QTcpSocket* pSocket) {
+        QByteArray& buffer = m_buffers[pSocket];
+        buffer += pSocket->readAll();
+        const int headerEnd = buffer.indexOf("\r\n\r\n");
+        if (headerEnd < 0) {
+            return;
+        }
+        const QList<QByteArray> lines = buffer.left(headerEnd).split('\n');
+        qint64 length = 0;
+        bool authorized = false;
+        for (const QByteArray& line : lines) {
+            const QByteArray lower = line.trimmed().toLower();
+            if (lower.startsWith("content-length:")) {
+                length = lower.mid(15).trimmed().toLongLong();
+            }
+            if (line.trimmed() == "Authorization: Bearer " + kToken) {
+                authorized = true;
+            }
+        }
+        if (buffer.size() < headerEnd + 4 + length) {
+            return; // body not complete yet
+        }
+        const QList<QByteArray> first = lines.first().trimmed().split(' ');
+        Request request{first.value(0),
+                QString::fromUtf8(first.value(1)).section(QChar('?'), 0, 0),
+                buffer.mid(headerEnd + 4, length)};
+        m_buffers.remove(pSocket);
+        m_requests.append(request);
+        const auto [status, json] = authorized
+                ? m_handler(request)
+                : QPair<int, QJsonObject>{401, QJsonObject{{"error", "token"}}};
+        const QByteArray body = QJsonDocument(json).toJson(QJsonDocument::Compact);
+        pSocket->write("HTTP/1.1 " + QByteArray::number(status) +
+                " X\r\nContent-Type: application/json\r\nContent-Length: " +
+                QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+        pSocket->disconnectFromHost();
+    }
+
+    Handler m_handler;
+    QTcpServer m_server;
+    QHash<QTcpSocket*, QByteArray> m_buffers;
+    QList<Request> m_requests;
+};
+
+/// The box answers every endpoint the sync touches; tests override /api/edits + /api/changes.
+QPair<int, QJsonObject> defaultAnswer(const Request& r) {
+    if (r.path == QStringLiteral("/api/info")) {
+        return {200, QJsonObject{{"rev", 1}}};
+    }
+    if (r.path == QStringLiteral("/api/changes")) {
+        return {200, QJsonObject{{"rev", 1}, {"songs", QJsonArray()}, {"more", false}}};
+    }
+    if (r.path == QStringLiteral("/api/missing")) {
+        return {200, QJsonObject{{"missing", QJsonArray()}}};
+    }
+    if (r.path == QStringLiteral("/api/sidefiles")) {
+        return {200, QJsonObject{{"files", QJsonArray()}}};
+    }
+    if (r.path == QStringLiteral("/api/mixxxdb")) {
+        return {200, QJsonObject{{"status", "unchanged"}}};
+    }
+    return {404, QJsonObject{{"error", "not found"}}};
+}
+
+class BoxSyncPushFlowTest : public LibraryTest {
+  protected:
+    void SetUp() override {
+        m_root = QDir(getTestDataDir().filePath(QStringLiteral("lib")));
+        ASSERT_TRUE(QDir().mkpath(m_root.filePath(QStringLiteral("2026"))));
+        m_pathA = m_root.filePath(QStringLiteral("2026/a.mp3"));
+        m_pathB = m_root.filePath(QStringLiteral("2026/b.mp3"));
+        const QString source = getTestDir().filePath(QStringLiteral("id3-test-data/artist.mp3"));
+        mixxxtest::copyFile(source, m_pathA);
+        mixxxtest::copyFile(source, m_pathB);
+        m_trackA = getOrAddTrackByLocation(m_pathA);
+        m_trackB = getOrAddTrackByLocation(m_pathB);
+        ASSERT_TRUE(m_trackA && m_trackB);
+        m_trackA->setComment(QStringLiteral("Fusion!"));
+        m_trackB->setComment(QStringLiteral("Fusion!"));
+        trackCollectionManager()->saveTrack(m_trackA);
+        trackCollectionManager()->saveTrack(m_trackB);
+    }
+
+    void TearDown() override {
+        // dialogs the sync left open
+        for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+            pWidget->close();
+        }
+    }
+
+    QString settingsPath() const {
+        return config()->getSettingsPath();
+    }
+
+    void writeConfig(const FakeBox& box) {
+        QFile file(QDir(settingsPath()).filePath(QStringLiteral("boxsync.json")));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument(QJsonObject{{"urls", QJsonArray{box.url()}},
+                                         {"token", QString::fromLatin1(kToken)},
+                                         {"library_root", m_root.path()}})
+                           .toJson());
+    }
+
+    /// One outbox entry per song (A with an empty relpath: the push fills it in).
+    QStringList writeOutbox() {
+        te::TagEdit edit;
+        edit.add = {QStringLiteral("Pop!")};
+        edit.energy = QStringLiteral("7");
+        const QDateTime time = QDateTime::currentDateTime();
+        const QJsonObject a = te::makeOutboxEntry(edit,
+                m_pathA,
+                QString(),
+                QStringLiteral("Artist A"),
+                QStringLiteral("Title A"),
+                QStringLiteral("Fusion!"),
+                QString(),
+                time);
+        const QJsonObject b = te::makeOutboxEntry(edit,
+                m_pathB,
+                QStringLiteral("2026/b.mp3"),
+                QStringLiteral("Artist B"),
+                QStringLiteral("Title B"),
+                QStringLiteral("Fusion!"),
+                QString(),
+                time);
+        EXPECT_TRUE(te::appendToOutbox(settingsPath(), {a, b}));
+        return {a.value(QStringLiteral("id")).toString(), b.value(QStringLiteral("id")).toString()};
+    }
+
+    QStringList outboxIds() const {
+        QStringList ids;
+        for (const QJsonObject& entry : te::readOutbox(settingsPath())) {
+            ids << entry.value(QStringLiteral("id")).toString();
+        }
+        return ids;
+    }
+
+    static bool waitForPath(const FakeBox& box, const QString& path, int timeoutMs = 10000) {
+        return QTest::qWaitFor([&box, &path] { return box.paths().contains(path); }, timeoutMs);
+    }
+
+    /// Done / Failed: the dialog offers "Close".
+    static bool waitForEnd() {
+        return QTest::qWaitFor([] { return visibleButton(QStringLiteral("Close")) != nullptr; },
+                10000);
+    }
+
+    static QPushButton* visibleButton(const QString& text) {
+        for (QWidget* pTop : QApplication::topLevelWidgets()) {
+            for (QPushButton* pButton : pTop->findChildren<QPushButton*>()) {
+                if (pButton->isVisible() && pButton->text() == text) {
+                    return pButton;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    qint64 savedLastRev() const {
+        QFile file(QDir(settingsPath()).filePath(QStringLiteral("boxsync_state.json")));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return -1;
+        }
+        return QJsonDocument::fromJson(file.readAll())
+                .object()
+                .value(QStringLiteral("last_rev"))
+                .toInteger(-1);
+    }
+
+    QDir m_root;
+    QString m_pathA;
+    QString m_pathB;
+    TrackPointer m_trackA;
+    TrackPointer m_trackB;
+};
+
+TEST_F(BoxSyncPushFlowTest, PushConfirmsArchivesAndTakesTheBoxValues) {
+    const QStringList ids = writeOutbox();
+    const QString boxComment = QStringLiteral("Pop!, Fusion!, AndyS");
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            return {200,
+                    QJsonObject{{"rev", 2},
+                            {"results",
+                                    QJsonArray{QJsonObject{{"id", ids[0]},
+                                                       {"status", "confirmed"},
+                                                       {"comment", boxComment},
+                                                       {"grouping", "77777 high energy"},
+                                                       {"warnings",
+                                                               QJsonArray{"energy: box had 5, "
+                                                                          "yours (7) is newer"}}},
+                                            QJsonObject{{"id", ids[1]},
+                                                    {"status", "failed"},
+                                                    {"error", "MP3 write-back not proven"}}}}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+
+    // push before anything else is asked of the box
+    const QStringList paths = box.paths();
+    ASSERT_GE(paths.size(), 3);
+    EXPECT_EQ(QStringLiteral("/api/info"), paths[0]);
+    EXPECT_EQ(QStringLiteral("/api/edits"), paths[1]);
+    EXPECT_EQ(QStringLiteral("/api/changes"), paths[2]);
+
+    // wire format: only the box's keys, relpath filled in
+    const QJsonArray sent = QJsonDocument::fromJson(box.requests()[1].body)
+                                    .object()
+                                    .value(QStringLiteral("edits"))
+                                    .toArray();
+    ASSERT_EQ(2, sent.size());
+    EXPECT_EQ(QStringLiteral("2026/a.mp3"),
+            sent[0].toObject().value(QStringLiteral("relpath")).toString());
+    for (const auto& entry : sent) {
+        EXPECT_FALSE(entry.toObject().contains(QStringLiteral("location")));
+        EXPECT_FALSE(entry.toObject().contains(QStringLiteral("artist")));
+        EXPECT_FALSE(entry.toObject().contains(QStringLiteral("source")));
+    }
+
+    // A confirmed: archived, gone from the outbox, Mixxx row = the box's values
+    EXPECT_EQ(QStringList{ids[1]}, outboxIds());
+    QFile archive(te::archiveFilePath(settingsPath(), QDate::currentDate()));
+    ASSERT_TRUE(archive.open(QIODevice::ReadOnly));
+    const QByteArray archived = archive.readAll();
+    EXPECT_TRUE(archived.contains(ids[0].toUtf8()));
+    EXPECT_FALSE(archived.contains(ids[1].toUtf8()));
+    EXPECT_EQ(boxComment, m_trackA->getComment());
+    EXPECT_EQ(QStringLiteral("77777 high energy"), m_trackA->getGrouping());
+    // B failed: stays in the outbox, its row is left alone
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackB->getComment());
+    EXPECT_EQ(1, sync.unsyncedCount());
+}
+
+TEST_F(BoxSyncPushFlowTest, FailedPushStopsBeforeThePull) {
+    const QStringList ids = writeOutbox();
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            return {500, QJsonObject{{"error", "boom"}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(200);
+    EXPECT_EQ(QStringList({QStringLiteral("/api/info"), QStringLiteral("/api/edits")}), box.paths());
+    EXPECT_EQ(ids, outboxIds()); // nothing lost, nothing archived
+    EXPECT_FALSE(QFile::exists(te::archiveFilePath(settingsPath(), QDate::currentDate())));
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
+    EXPECT_EQ(2, sync.unsyncedCount());
+}
+
+QPair<int, QJsonObject> boxWithOneChangedSong(const Request& r) {
+    if (r.path == QStringLiteral("/api/changes")) {
+        const QJsonObject song{{"id", 7},
+                {"rev", 5},
+                {"comment", "Box!"},
+                {"files",
+                        QJsonArray{QJsonObject{
+                                {"id", 70}, {"relpath", "2026/a.mp3"}, {"missing", 0}, {"size", 1}}}}};
+        return {200, QJsonObject{{"rev", 5}, {"songs", QJsonArray{song}}, {"more", false}}};
+    }
+    return defaultAnswer(r);
+}
+
+TEST_F(BoxSyncPushFlowTest, PullAsksFirstAndLoadTakesTheTags) {
+    FakeBox box(&boxWithOneChangedSong);
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pLoad = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&pLoad] {
+                pLoad = visibleButton(QStringLiteral("Load"));
+                return pLoad != nullptr;
+            },
+            10000));
+    // nothing applied before the answer; no outbox → no push
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/edits")));
+    pLoad->click();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    EXPECT_EQ(QStringLiteral("Box!"), m_trackA->getComment());
+    EXPECT_EQ(5, savedLastRev());
+    EXPECT_TRUE(box.paths().contains(QStringLiteral("/api/sidefiles")));
+}
+
+TEST_F(BoxSyncPushFlowTest, PullNotNowLoadsNothingAndAsksAgain) {
+    FakeBox box(&boxWithOneChangedSong);
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pNotNow = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&pNotNow] {
+                pNotNow = visibleButton(QStringLiteral("Not now"));
+                return pNotNow != nullptr;
+            },
+            10000));
+    pNotNow->click();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/sidefiles")));
+    EXPECT_EQ(0, savedLastRev()); // the same changes are offered next sync
+}
+
+} // namespace
