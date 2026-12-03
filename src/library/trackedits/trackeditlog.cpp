@@ -1,38 +1,20 @@
 #include "library/trackedits/trackeditlog.h"
 
 #include <QAbstractItemView>
+#include <QKeyEvent>
+#include <functional>
+#include <memory>
 #include <algorithm>
-#include <QComboBox>
 #include <QCompleter>
 #include <QCoreApplication>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
-#include <QFormLayout>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QLabel>
 #include <QLineEdit>
-#include <QPushButton>
 #include <QStringListModel>
 
 namespace mixxx::trackedits {
 
 namespace {
-
-// the labels of his hand energy codes, as in phonedj/apply_edits.py
-const char* const kEnergyLabels[] = {"ambient",
-        "noBeat",
-        "withPulse",
-        "low energy",
-        "low-mid energy",
-        "midlevel energy",
-        "raised energy",
-        "high energy",
-        "peak",
-        "party"};
 
 const QString kTagListFileName = QStringLiteral("search_tags.txt");
 constexpr int kMinTagCompletionChars = 2;
@@ -91,14 +73,55 @@ QString replaceTagSegment(const QString& text, int cursor, const QString& tag, i
     return result;
 }
 
+namespace {
+
+// Right arrow on an open suggestion list takes the highlighted tag (Andy's flow:
+// type, Right, next tag). The popup gets the keys while it is open; QCompleter's own
+// filter already treats Enter / Tab the same way. Installed after QCompleter's, so it
+// runs first.
+class AcceptOnRightFilter : public QObject {
+  public:
+    AcceptOnRightFilter(QAbstractItemView* pPopup, std::function<void(const QString&)> accept)
+            : QObject(pPopup),
+              m_pPopup(pPopup),
+              m_accept(std::move(accept)) {
+    }
+
+    bool eventFilter(QObject* pObject, QEvent* pEvent) override {
+        if (pEvent->type() == QEvent::KeyPress && m_pPopup->isVisible()) {
+            const auto* pKey = static_cast<QKeyEvent*>(pEvent);
+            const QModelIndex index = m_pPopup->currentIndex();
+            if (pKey->key() == Qt::Key_Right && pKey->modifiers() == Qt::NoModifier &&
+                    index.isValid()) {
+                m_pPopup->hide();
+                m_accept(index.data().toString());
+                return true;
+            }
+        }
+        return QObject::eventFilter(pObject, pEvent);
+    }
+
+  private:
+    QAbstractItemView* const m_pPopup;
+    const std::function<void(const QString&)> m_accept;
+};
+
+} // namespace
+
 // Popup completion for a comma-separated tag field, like the tag completion
 // in the library search box: type 2+ letters of a tag, pick it with
-// Up/Down + Enter (or a click), the entry is replaced and ", " appended.
-void attachTagCompleter(QLineEdit* pEdit, const QStringList& tags) {
-    if (tags.isEmpty()) {
+// Up/Down + Enter / Tab / Right (or a click), the entry is replaced and ", "
+// appended. CP152: with removableTags, an entry starting with "-" completes from
+// those instead (the selected songs' own tags), right after the "-".
+void attachTagCompleter(QLineEdit* pEdit,
+        const QStringList& tags,
+        const QStringList& removableTags) {
+    if (tags.isEmpty() && removableTags.isEmpty()) {
         return;
     }
-    auto* pCompleter = new QCompleter(new QStringListModel(tags, pEdit), pEdit);
+    auto* pAddModel = new QStringListModel(tags, pEdit);
+    auto* pRemoveModel = new QStringListModel(removableTags, pEdit);
+    auto* pCompleter = new QCompleter(pAddModel, pEdit);
     pCompleter->setCaseSensitivity(Qt::CaseInsensitive);
     pCompleter->setFilterMode(Qt::MatchStartsWith);
     pCompleter->setModelSorting(QCompleter::UnsortedModel); // file order = priority
@@ -107,150 +130,46 @@ void attachTagCompleter(QLineEdit* pEdit, const QStringList& tags) {
     // setWidget, not QLineEdit::setCompleter: that would complete the whole
     // text instead of the entry under the cursor.
     pCompleter->setWidget(pEdit);
-    QObject::connect(pEdit, &QLineEdit::textEdited, pCompleter, [pEdit, pCompleter] {
-        const TagSegment segment = tagSegmentAt(pEdit->text(), pEdit->cursorPosition());
-        if (segment.word.size() < kMinTagCompletionChars) {
-            pCompleter->popup()->hide();
-            return;
-        }
-        pCompleter->setCompletionPrefix(segment.word);
-        if (pCompleter->completionCount() == 0) {
-            pCompleter->popup()->hide();
-            return;
-        }
-        pCompleter->complete();
-        pCompleter->popup()->setCurrentIndex(pCompleter->completionModel()->index(0, 0));
-    });
-    QObject::connect(pCompleter,
-            qOverload<const QString&>(&QCompleter::activated),
-            pEdit,
-            [pEdit](const QString& tag) {
-                int cursor = 0;
-                pEdit->setText(replaceTagSegment(
-                        pEdit->text(), pEdit->cursorPosition(), tag, &cursor));
-                pEdit->setCursorPosition(cursor);
+    // shared by the text-edited handler and the accept path
+    auto pRemoveMode = std::make_shared<bool>(false);
+    QObject::connect(pEdit,
+            &QLineEdit::textEdited,
+            pCompleter,
+            [pEdit, pCompleter, pAddModel, pRemoveModel, pRemoveMode] {
+                const TagSegment segment =
+                        tagSegmentAt(pEdit->text(), pEdit->cursorPosition());
+                const bool removeMode = segment.word.startsWith(QChar('-')) &&
+                        pRemoveModel->rowCount() > 0;
+                const QString prefix = removeMode ? segment.word.mid(1) : segment.word;
+                if ((!removeMode && prefix.size() < kMinTagCompletionChars) ||
+                        (segment.word.startsWith(QChar('-')) && !removeMode)) {
+                    pCompleter->popup()->hide();
+                    return;
+                }
+                if (removeMode != *pRemoveMode) {
+                    *pRemoveMode = removeMode;
+                    // the models are parented to the edit: setModel doesn't delete them
+                    pCompleter->setModel(removeMode ? pRemoveModel : pAddModel);
+                }
+                pCompleter->setCompletionPrefix(prefix);
+                if (pCompleter->completionCount() == 0) {
+                    pCompleter->popup()->hide();
+                    return;
+                }
+                pCompleter->complete();
+                pCompleter->popup()->setCurrentIndex(
+                        pCompleter->completionModel()->index(0, 0));
             });
-}
-
-QStringList splitTags(const QString& text) {
-    QStringList tags;
-    const QStringList parts = text.split(QChar(','));
-    for (const QString& part : parts) {
-        const QString tag = part.simplified();
-        if (!tag.isEmpty() && !tags.contains(tag)) {
-            tags.append(tag);
-        }
-    }
-    return tags;
-}
-
-QJsonObject toJson(const TrackEdit& edit,
-        const QString& location,
-        const QString& artist,
-        const QString& title,
-        const QDateTime& time) {
-    QJsonObject obj;
-    obj[QStringLiteral("time")] = time.toString(Qt::ISODate);
-    obj[QStringLiteral("date")] = time.toString(QStringLiteral("yyMMdd"));
-    obj[QStringLiteral("location")] = location;
-    obj[QStringLiteral("artist")] = artist;
-    obj[QStringLiteral("title")] = title;
-    if (!edit.rate.isEmpty()) {
-        obj[QStringLiteral("rate")] = edit.rate;
-    }
-    if (!edit.energy.isEmpty()) {
-        obj[QStringLiteral("energy")] = edit.energy;
-    }
-    if (!edit.add.isEmpty()) {
-        obj[QStringLiteral("add")] = QJsonArray::fromStringList(edit.add);
-    }
-    if (!edit.remove.isEmpty()) {
-        obj[QStringLiteral("remove")] = QJsonArray::fromStringList(edit.remove);
-    }
-    return obj;
-}
-
-QString logFilePath(const UserSettingsPointer& pConfig) {
-    return QDir(pConfig->getSettingsPath())
-            .filePath(QStringLiteral("track_edits/track_edits.jsonl"));
-}
-
-bool appendLines(const QString& filePath, const QList<QJsonObject>& lines) {
-    QDir().mkpath(QFileInfo(filePath).absolutePath());
-    QFile file(filePath);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        return false;
-    }
-    for (const QJsonObject& line : lines) {
-        file.write(QJsonDocument(line).toJson(QJsonDocument::Compact));
-        file.write("\n");
-    }
-    return file.flush();
-}
-
-std::optional<TrackEdit> askForEdit(QWidget* pParent,
-        const QString& subject,
-        const QString& currentComment,
-        const QStringList& tagSuggestions) {
-    QDialog dialog(pParent);
-    dialog.setWindowTitle(QObject::tr("Rate / Tag for the Files"));
-    auto* pLayout = new QFormLayout(&dialog);
-
-    auto* pSubject = new QLabel(subject, &dialog);
-    pSubject->setWordWrap(true);
-    pLayout->addRow(pSubject);
-    if (!currentComment.isEmpty()) {
-        auto* pComment = new QLabel(currentComment, &dialog);
-        pComment->setWordWrap(true);
-        pComment->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        pLayout->addRow(QObject::tr("Tags now:"), pComment);
-    }
-
-    auto* pRateBox = new QComboBox(&dialog);
-    pRateBox->addItem(QObject::tr("-"), QString());
-    for (const char* tier : {"S", "A", "B", "C", "D"}) {
-        pRateBox->addItem(QString::fromLatin1(tier), QString::fromLatin1(tier));
-    }
-    pLayout->addRow(QObject::tr("Rating (today):"), pRateBox);
-
-    auto* pEnergyBox = new QComboBox(&dialog);
-    pEnergyBox->addItem(QObject::tr("-"), QString());
-    for (int i = 0; i < 10; ++i) {
-        pEnergyBox->addItem(QString::number(i).repeated(5) + QChar(' ') +
-                        QString::fromLatin1(kEnergyLabels[i]),
-                QString::number(i));
-    }
-    pLayout->addRow(QObject::tr("Energy:"), pEnergyBox);
-
-    auto* pAddEdit = new QLineEdit(&dialog);
-    pAddEdit->setPlaceholderText(QObject::tr("comma-separated, e.g. Sensual, Pop"));
-    pLayout->addRow(QObject::tr("Add tags:"), pAddEdit);
-    auto* pRemoveEdit = new QLineEdit(&dialog);
-    pRemoveEdit->setPlaceholderText(QObject::tr("comma-separated"));
-    pLayout->addRow(QObject::tr("Remove tags:"), pRemoveEdit);
-    attachTagCompleter(pAddEdit, tagSuggestions);
-    attachTagCompleter(pRemoveEdit, tagSuggestions);
-
-    auto* pButtons = new QDialogButtonBox(
-            QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    pButtons->button(QDialogButtonBox::Ok)->setText(QObject::tr("Save"));
-    pLayout->addRow(pButtons);
-    QObject::connect(pButtons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(pButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    pAddEdit->setFocus();
-
-    if (dialog.exec() != QDialog::Accepted) {
-        return std::nullopt;
-    }
-    TrackEdit edit;
-    edit.rate = pRateBox->currentData().toString();
-    edit.energy = pEnergyBox->currentData().toString();
-    edit.add = splitTags(pAddEdit->text());
-    edit.remove = splitTags(pRemoveEdit->text());
-    if (edit.isEmpty()) {
-        return std::nullopt;
-    }
-    return edit;
+    auto accept = [pEdit, pRemoveMode](const QString& tag) {
+        int cursor = 0;
+        const QString entry = *pRemoveMode ? QStringLiteral("-") + tag : tag;
+        pEdit->setText(replaceTagSegment(pEdit->text(), pEdit->cursorPosition(), entry, &cursor));
+        pEdit->setCursorPosition(cursor);
+        // the tag box re-checks its warnings on textChanged
+    };
+    QObject::connect(pCompleter, qOverload<const QString&>(&QCompleter::activated), pEdit, accept);
+    QAbstractItemView* pPopup = pCompleter->popup();
+    pPopup->installEventFilter(new AcceptOnRightFilter(pPopup, accept));
 }
 
 } // namespace mixxx::trackedits

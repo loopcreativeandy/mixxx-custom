@@ -77,6 +77,8 @@ class ColumnCache : public QObject {
         // Lyrics view only (andy-custom CP148): match score 0-100 and the matched line(s).
         COLUMN_LIBRARYTABLE_LYRICS_MATCH,
         COLUMN_LIBRARYTABLE_LYRICS_LINE,
+        // Unsynced view only (andy-custom CP152): the pending tag edits of a song.
+        COLUMN_LIBRARYTABLE_UNSYNCED_EDIT,
 
         // NUM_COLUMNS should always be the last item.
         NUM_COLUMNS

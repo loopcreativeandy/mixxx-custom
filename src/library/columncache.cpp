@@ -194,7 +194,10 @@ constexpr ColumnProperties kColumnPropertiesByEnum[] = {
                 kDefaultColumnWidth * 35 / 50},
         DI(ColumnCache::COLUMN_LIBRARYTABLE_LYRICS_LINE){&LIBRARYTABLE_LYRICS_LINE,
                 QT_TRANSLATE_NOOP("BaseSqlTableModel", "Lyrics line"),
-                kDefaultColumnWidth * 6}};
+                kDefaultColumnWidth * 6},
+        DI(ColumnCache::COLUMN_LIBRARYTABLE_UNSYNCED_EDIT){&LIBRARYTABLE_UNSYNCED_EDIT,
+                QT_TRANSLATE_NOOP("BaseSqlTableModel", "Unsynced edit"),
+                kDefaultColumnWidth * 5}};
 static_assert(std::size(kColumnPropertiesByEnum) == ColumnCache::NUM_COLUMNS);
 
 #if defined(__clang__)

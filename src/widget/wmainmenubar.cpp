@@ -237,6 +237,12 @@ void WMainMenuBar::initialize() {
     addMenu(pFileMenu);
 
     // LIBRARY MENU
+    // andy-custom CP152: the tag box key, read up front so vinyl control 1 (Ctrl+T in
+    // the stock maps; Andy never uses vinyl control) gives it up.
+    const QKeySequence tagTracksKey = safeKeySequence(m_pKbdConfig->getValue(
+            ConfigKey("[KeyboardShortcuts]", "LibraryMenu_TagTracks"),
+            QStringLiteral("Ctrl+T")));
+
     QMenu* pLibraryMenu = new QMenu(tr("&Library"), this);
 #ifndef __APPLE__
     connectMenuToSlotShowMenuBar(pLibraryMenu);
@@ -295,6 +301,21 @@ void WMainMenuBar::initialize() {
     pLibraryCreateCrate->setWhatsThis(buildWhatsThis(createCrateTitle, createCrateText));
     connect(pLibraryCreateCrate, &QAction::triggered, this, &WMainMenuBar::createCrate);
     pLibraryMenu->addAction(pLibraryCreateCrate);
+
+    // andy-custom CP152 (Andy 2026-12-03): Ctrl+T = tag the selected songs. The tag
+    // box writes the Mixxx library and the outbox for the box sync, never the file.
+    pLibraryMenu->addSeparator();
+    QString tagTracksTitle = tr("&Tag Selected Songs...");
+    QString tagTracksText = tr(
+            "Add or remove tags, rate, set the energy of the selected songs. "
+            "Sent to the box with the next box sync.");
+    auto* pLibraryTagTracks = new QAction(tagTracksTitle, this);
+    pLibraryTagTracks->setShortcut(tagTracksKey);
+    pLibraryTagTracks->setShortcutContext(Qt::ApplicationShortcut);
+    pLibraryTagTracks->setStatusTip(tagTracksText);
+    pLibraryTagTracks->setWhatsThis(buildWhatsThis(tagTracksTitle, tagTracksText));
+    connect(pLibraryTagTracks, &QAction::triggered, this, &WMainMenuBar::tagSelectedTracks);
+    pLibraryMenu->addAction(pLibraryTagTracks);
 
     addMenu(pLibraryMenu);
 
@@ -514,7 +535,9 @@ void WMainMenuBar::initialize() {
             vinylControlDefaultKeyBinding(i));
         // andy-custom: the German/Swiss maps put vinyl 2 on Ctrl+z, which is
         // loop undo here.
-        if (!binding.isEmpty() && safeKeySequence(binding) != loopUndoKey) {
+        // CP152: and vinyl 1 on Ctrl+t is the tag box.
+        if (!binding.isEmpty() && safeKeySequence(binding) != loopUndoKey &&
+                safeKeySequence(binding) != tagTracksKey) {
             vc_checkbox->setShortcut(safeKeySequence(binding));
             vc_checkbox->setShortcutContext(Qt::ApplicationShortcut);
         }

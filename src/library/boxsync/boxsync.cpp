@@ -30,6 +30,7 @@
 #include <limits>
 
 #include "library/trackcollection.h"
+#include "library/trackedits/tagedit.h"
 #include "library/trackcollectionmanager.h"
 #include "moc_boxsync.cpp"
 #include "track/track.h"
@@ -100,6 +101,16 @@ const QStringList kAudioExtensions = {QStringLiteral("mp3"),
 
 QString configPath(const UserSettingsPointer& pConfig) {
     return QDir(pConfig->getSettingsPath()).filePath(QStringLiteral("boxsync.json"));
+}
+
+// CP152: one spelling per file for the pending-edits check.
+QString pendingKey(const QString& path) {
+    const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+#ifdef Q_OS_WIN
+    return clean.toLower();
+#else
+    return clean;
+#endif
 }
 
 QString statePath(const UserSettingsPointer& pConfig) {
@@ -206,11 +217,7 @@ bool BoxSync::loadConfig() {
         }
     }
     m_token = obj.value(QStringLiteral("token")).toString().toUtf8();
-    m_libraryRoot = QDir::fromNativeSeparators(
-            obj.value(QStringLiteral("library_root")).toString());
-    while (m_libraryRoot.endsWith('/')) {
-        m_libraryRoot.chop(1);
-    }
+    m_libraryRoot = boxsync::libraryRootOf(obj);
     if (m_urls.isEmpty() || m_token.isEmpty() || m_libraryRoot.isEmpty()) {
         setState(State::Failed, tr("boxsync.json needs \"urls\", \"token\" and \"library_root\"."));
         return false;
@@ -239,6 +246,45 @@ void BoxSync::saveState(qint64 lastRev) {
     obj.insert(QStringLiteral("last_rev"), lastRev);
     obj.insert(QStringLiteral("box"), m_baseUrl);
     file.write(QJsonDocument(obj).toJson());
+}
+
+QString boxsync::libraryRootOf(const QJsonObject& config) {
+    QString root = QDir::fromNativeSeparators(
+            config.value(QStringLiteral("library_root")).toString().trimmed());
+    while (root.endsWith('/')) {
+        root.chop(1);
+    }
+    return root;
+}
+
+QString boxsync::configuredLibraryRoot(const QString& settingsPath) {
+    QFile file(QDir(settingsPath).filePath(QStringLiteral("boxsync.json")));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return libraryRootOf(QJsonDocument::fromJson(file.readAll()).object());
+}
+
+QString boxsync::relpathOf(const QString& libraryRoot, const QString& location) {
+    if (libraryRoot.isEmpty() || location.isEmpty()) {
+        return {};
+    }
+    const QString root = QDir::cleanPath(QDir::fromNativeSeparators(libraryRoot)) + QChar('/');
+    const QString path = QDir::cleanPath(QDir::fromNativeSeparators(location));
+#ifdef Q_OS_WIN
+    const Qt::CaseSensitivity cs = Qt::CaseInsensitive;
+#else
+    const Qt::CaseSensitivity cs = Qt::CaseSensitive;
+#endif
+    if (!path.startsWith(root, cs)) {
+        return {};
+    }
+    const QString relpath = path.mid(root.size());
+    // Only what the box side would accept back as a path inside library_root.
+    if (localPathInside(libraryRoot, relpath).isEmpty()) {
+        return {};
+    }
+    return relpath;
 }
 
 QString boxsync::localPathInside(const QString& libraryRoot, const QString& relpath) {
@@ -294,6 +340,12 @@ void BoxSync::start() {
         return;
     }
     loadState();
+    m_pendingEditPaths.clear();
+    const QSet<QString> pending =
+            mixxx::trackedits::unsyncedLocations(m_pConfig->getSettingsPath());
+    for (const QString& location : pending) {
+        m_pendingEditPaths.insert(pendingKey(location));
+    }
     m_songs.clear();
     m_downloads.clear();
     m_applyIndex = 0;
@@ -406,6 +458,12 @@ void BoxSync::fetchChanges(qint64 since) {
 }
 
 bool BoxSync::applySongToLocalFile(const QJsonObject& song, const QString& localPath) {
+    if (m_pendingEditPaths.contains(pendingKey(localPath))) {
+        // CP152: tagged in Mixxx, not yet confirmed by the box - box values would
+        // overwrite the edit in the Mixxx row (the outbox keeps it either way).
+        kLogger.info() << "not pulling tags over pending Mixxx edits:" << localPath;
+        return false;
+    }
     const TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
             TrackRef::fromFilePath(localPath));
     if (!pTrack) {

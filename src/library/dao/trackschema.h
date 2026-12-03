@@ -62,6 +62,8 @@ const QString LIBRARYTABLE_SIMILARITY_RANK = QStringLiteral("similarity_rank");
 // andy-custom CP148: only in the "Lyrics" view (temporary table, never in mixxxdb).
 const QString LIBRARYTABLE_LYRICS_MATCH = QStringLiteral("lyrics_match");
 const QString LIBRARYTABLE_LYRICS_LINE = QStringLiteral("lyrics_line");
+// andy-custom CP152: "Unsynced" view only - the tag edits waiting for the box.
+const QString LIBRARYTABLE_UNSYNCED_EDIT = QStringLiteral("unsynced_edit");
 
 const QString TRACKLOCATIONSTABLE_ID = QStringLiteral("id");
 const QString TRACKLOCATIONSTABLE_LOCATION = QStringLiteral("location");

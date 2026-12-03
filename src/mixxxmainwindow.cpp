@@ -1120,6 +1120,11 @@ void MixxxMainWindow::connectMenuBar() {
                 m_pCoreServices->getLibrary().get(),
                 &Library::slotCreatePlaylist,
                 Qt::UniqueConnection);
+        connect(m_pMenuBar,
+                &WMainMenuBar::tagSelectedTracks,
+                m_pCoreServices->getLibrary().get(),
+                &Library::slotTagSelectedTracks,
+                Qt::UniqueConnection);
     }
 
 #ifdef __ENGINEPRIME__

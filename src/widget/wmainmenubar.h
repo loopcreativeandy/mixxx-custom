@@ -61,6 +61,8 @@ class WMainMenuBar : public QMenuBar {
 
   signals:
     void createCrate();
+    // andy-custom CP152: Ctrl+T tag box for the selected songs
+    void tagSelectedTracks();
     void createPlaylist();
     void loadTrackToDeck(int deck);
     void reloadSkin();

@@ -41,7 +41,6 @@
 #include "library/trackcollectionmanager.h"
 #include "library/trackmodel.h"
 #include "library/trackmodeliterator.h"
-#include "library/trackedits/trackeditlog.h"
 #include "library/trackprocessing.h"
 #include "library/trackset/crate/crate.h"
 #include "library/trackset/crate/cratefeaturehelper.h"
@@ -509,11 +508,13 @@ void WTrackMenu::createActions() {
                 this,
                 &WTrackMenu::slotExportMetadataIntoFileTags);
 
-        m_pRateOrTagForFilesAct = make_parented<QAction>(
-                tr("Rate / Tag for the Files..."), m_pMetadataMenu);
+        // andy-custom CP152: the Ctrl+T tag box (replaces the CP119 "Rate / Tag
+        // for the Files" dialog, Andy 2026-12-03).
+        m_pRateOrTagForFilesAct = make_parented<QAction>(tr("Tag..."), m_pMetadataMenu);
+        m_pRateOrTagForFilesAct->setShortcut(QKeySequence(tr("Ctrl+T")));
         m_pRateOrTagForFilesAct->setToolTip(
-                tr("Note a rating, energy or tags to add/remove; they are "
-                   "written into the files later, outside Mixxx"));
+                tr("Add / remove tags, rate, set the energy; sent to the box with "
+                   "the next box sync"));
         connect(m_pRateOrTagForFilesAct,
                 &QAction::triggered,
                 this,
@@ -2858,36 +2859,12 @@ void WTrackMenu::slotMarkAsUnplayed() {
 }
 
 void WTrackMenu::slotRateOrTagForFiles() {
+    // CP152: same tag box as Ctrl+T (Library::tagTracks).
     const TrackPointerList tracks = getTrackPointers();
-    if (tracks.isEmpty()) {
+    if (tracks.isEmpty() || !m_pLibrary) {
         return;
     }
-    const QString subject = tracks.size() == 1
-            ? tracks.first()->getInfo()
-            : tr("%n track(s)", "", tracks.size());
-    const QString comment = tracks.size() == 1 ? tracks.first()->getComment() : QString();
-    const auto edit = mixxx::trackedits::askForEdit(this,
-            subject,
-            comment,
-            mixxx::trackedits::loadTagList(m_pConfig->getSettingsPath()));
-    if (!edit) {
-        return;
-    }
-    const QDateTime now = QDateTime::currentDateTime();
-    QList<QJsonObject> lines;
-    for (const auto& pTrack : tracks) {
-        lines.append(mixxx::trackedits::toJson(*edit,
-                pTrack->getLocation(),
-                pTrack->getArtist(),
-                pTrack->getTitle(),
-                now));
-    }
-    const QString path = mixxx::trackedits::logFilePath(m_pConfig);
-    if (!mixxx::trackedits::appendLines(path, lines)) {
-        QMessageBox::warning(this,
-                tr("Rate / Tag for the Files"),
-                tr("Could not write %1").arg(QDir::toNativeSeparators(path)));
-    }
+    m_pLibrary->tagTracks(tracks, parentWidget() ? parentWidget() : this);
 }
 
 void WTrackMenu::propagatePlayedStateToRelatedTracks(

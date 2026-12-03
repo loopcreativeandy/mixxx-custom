@@ -100,6 +100,8 @@ class TrackModel {
         // andy-custom CP148: only mapped by LyricsTableModel.
         LyricsMatch = 35,
         LyricsLine = 36,
+        // andy-custom CP152: only mapped by UnsyncedTableModel.
+        UnsyncedEdit = 37,
 
         // IdMax terminates the list of columns, it must be always after the last item
         IdMax,

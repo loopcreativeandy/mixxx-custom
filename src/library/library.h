@@ -36,6 +36,7 @@ class SmartPlaylistFeature;
 class SimilarFeature;
 class LyricsFeature;
 class LyricsIndex;
+class UnsyncedFeature;
 class SimilarityIndex;
 class TrackCollectionManager;
 class WSearchLineEdit;
@@ -143,6 +144,10 @@ class Library: public QObject {
 #endif
 
     /// Andy's side pane: ask the pane (if the skin has one) to show a playlist.
+    /// andy-custom CP152: the tag box for `tracks`; on Save the edit goes into the
+    /// outbox (for the box) and into the Mixxx rows. True if something was saved.
+    bool tagTracks(const TrackPointerList& tracks, QWidget* pParent);
+
     void requestOpenPlaylistInSidePane(int playlistId) {
         emit openPlaylistInSidePane(playlistId);
     }
@@ -165,6 +170,11 @@ class Library: public QObject {
     void slotRefreshLibraryModels();
     void slotCreatePlaylist();
     void slotCreateCrate();
+    /// andy-custom CP152 (Ctrl+T): the tag box for the selected songs of the focused
+    /// track table.
+    void slotTagSelectedTracks();
+    /// andy-custom CP152: re-read the outbox ("Unsynced (N)"), e.g. after a box push.
+    void slotRefreshUnsynced();
     void onSkinLoadFinished();
     void slotSaveCurrentViewState() const;
     void slotRestoreCurrentViewState() const;
@@ -241,6 +251,7 @@ class Library: public QObject {
     SimilarFeature* m_pSimilarFeature;
     std::unique_ptr<SimilarityIndex> m_pSimilarityIndex;
     LyricsFeature* m_pLyricsFeature; // andy-custom CP148
+    UnsyncedFeature* m_pUnsyncedFeature = nullptr; // andy-custom CP152
     std::unique_ptr<LyricsIndex> m_pLyricsIndex;
     AnalysisFeature* m_pAnalysisFeature;
     BrowseFeature* m_pBrowseFeature;

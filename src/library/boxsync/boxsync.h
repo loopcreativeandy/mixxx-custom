@@ -4,6 +4,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -30,6 +31,19 @@ namespace boxsync {
 /// Rejected: names starting with '.' ("..", ".", hidden), dots-or-spaces-only
 /// and empty segments, a leading "/", backslashes, ':' (drive letters, NTFS streams).
 QString localPathInside(const QString& libraryRoot, const QString& relpath);
+
+/// CP152: library_root as written in a boxsync.json object: '/' separators, no
+/// trailing '/'. Empty if unset.
+QString libraryRootOf(const QJsonObject& config);
+
+/// CP152: library_root of <settingsPath>/boxsync.json, empty if the file is missing
+/// or has none. For outbox entries (tag edits made in Mixxx).
+QString configuredLibraryRoot(const QString& settingsPath);
+
+/// CP152: the box relpath of a local file: `location` relative to `libraryRoot`,
+/// '/' separators; empty if it is not strictly inside (or not a path
+/// localPathInside() would accept back). Case-insensitive prefix on Windows.
+QString relpathOf(const QString& libraryRoot, const QString& location);
 } // namespace boxsync
 
 /// andy-custom CP134 (IDEA-21): pull Andy's tags (and new songs) from the tag
@@ -158,6 +172,9 @@ class BoxSync : public QObject {
     QStringList m_urls;
     QByteArray m_token;
     QString m_libraryRoot;
+    // CP152: songs with tag edits still in the outbox (normalized paths): the pull
+    // leaves their Mixxx rows alone until the edits are pushed and confirmed.
+    QSet<QString> m_pendingEditPaths;
 
     // run state
     State m_state;

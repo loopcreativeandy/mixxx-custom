@@ -1,7 +1,9 @@
 #include "library/library.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QJsonObject>
 #include <QMessageBox>
 
 #include "control/controlobject.h"
@@ -37,6 +39,10 @@
 #include "library/trackset/similar/similarfeature.h"
 #include "library/lyrics/lyricsindex.h"
 #include "library/trackset/lyrics/lyricsfeature.h"
+#include "library/trackset/unsynced/unsyncedfeature.h"
+#include "library/boxsync/boxsync.h"
+#include "library/trackedits/dlgtagtracks.h"
+#include "library/trackedits/trackeditlog.h"
 #include "library/traktor/traktorfeature.h"
 #include "mixer/playermanager.h"
 #include "moc_library.cpp"
@@ -169,6 +175,10 @@ Library::Library(
     m_pLyricsIndex->setTrackCollectionManager(m_pTrackCollectionManager);
     m_pLyricsFeature = new LyricsFeature(this, m_pConfig, m_pLyricsIndex.get());
     addFeature(m_pLyricsFeature);
+
+    // andy-custom CP152: songs tagged in Mixxx (Ctrl+T) that the box hasn't confirmed.
+    m_pUnsyncedFeature = new UnsyncedFeature(this, m_pConfig);
+    addFeature(m_pUnsyncedFeature);
 
     m_pBrowseFeature = new BrowseFeature(
             this, m_pConfig, pRecordingManager);
@@ -664,6 +674,90 @@ void Library::slotRefreshLibraryModels() {
 
 void Library::slotCreatePlaylist() {
     m_pPlaylistFeature->slotCreatePlaylist();
+}
+
+void Library::slotTagSelectedTracks() {
+    // The track table that has focus (main library or the side pane), else the
+    // library's current one: Ctrl+T also works while the search box has focus.
+    WTrackTableView* pView = nullptr;
+    for (QWidget* pWidget = QApplication::focusWidget(); pWidget && !pView;
+            pWidget = pWidget->parentWidget()) {
+        pView = qobject_cast<WTrackTableView*>(pWidget);
+    }
+    if (!pView && m_pLibraryWidget) {
+        pView = m_pLibraryWidget->getCurrentTrackTableView();
+    }
+    if (!pView) {
+        return;
+    }
+    TrackPointerList tracks;
+    const QList<TrackId> ids = pView->getSelectedTrackIds();
+    for (const TrackId& id : ids) {
+        if (TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(id)) {
+            tracks.append(pTrack);
+        }
+    }
+    tagTracks(tracks, pView);
+}
+
+bool Library::tagTracks(const TrackPointerList& tracks, QWidget* pParent) {
+    if (tracks.isEmpty()) {
+        return false;
+    }
+    namespace te = mixxx::trackedits;
+    const QString settingsPath = m_pConfig->getSettingsPath();
+    QStringList comments;
+    for (const auto& pTrack : tracks) {
+        comments.append(pTrack->getComment());
+    }
+    const QString subject = tracks.size() == 1
+            ? tracks.first()->getInfo()
+            : tr("%n songs", "", static_cast<int>(tracks.size()));
+    const auto edit = te::DlgTagTracks::ask(
+            pParent, subject, comments, te::loadTagList(settingsPath));
+    if (!edit) {
+        return false;
+    }
+    // Outbox first (it is what reaches the box), then the Mixxx rows (so the tags
+    // show and are searchable right away). Never the file: only the box writes MP3s.
+    const QDateTime now = QDateTime::currentDateTime();
+    const QString date = now.toString(QStringLiteral("yyMMdd"));
+    const QString libraryRoot = boxsync::configuredLibraryRoot(settingsPath);
+    QList<QJsonObject> entries;
+    for (const auto& pTrack : tracks) {
+        entries.append(te::makeOutboxEntry(*edit,
+                pTrack->getLocation(),
+                boxsync::relpathOf(libraryRoot, pTrack->getLocation()),
+                pTrack->getArtist(),
+                pTrack->getTitle(),
+                pTrack->getComment(),
+                pTrack->getGrouping(),
+                now));
+    }
+    if (!te::appendToOutbox(settingsPath, entries)) {
+        QMessageBox::warning(pParent,
+                tr("Tag"),
+                tr("Could not write %1 - nothing was changed.")
+                        .arg(QDir::toNativeSeparators(te::outboxFilePath(settingsPath))));
+        return false;
+    }
+    for (const auto& pTrack : tracks) {
+        const QString comment = te::applyToComment(pTrack->getComment(), *edit, date);
+        const QString grouping = te::applyToGrouping(pTrack->getGrouping(), edit->energy);
+        if (comment != pTrack->getComment() || grouping != pTrack->getGrouping()) {
+            pTrack->setComment(comment);
+            pTrack->setGrouping(grouping);
+            m_pTrackCollectionManager->saveTrack(pTrack);
+        }
+    }
+    slotRefreshUnsynced();
+    return true;
+}
+
+void Library::slotRefreshUnsynced() {
+    if (m_pUnsyncedFeature) {
+        m_pUnsyncedFeature->refresh();
+    }
 }
 
 void Library::slotCreateCrate() {
