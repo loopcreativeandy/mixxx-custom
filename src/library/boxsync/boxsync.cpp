@@ -23,12 +23,15 @@
 #include <QNetworkRequest>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTimer>
 #include <QUrlQuery>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include "library/library_prefs.h"
@@ -36,6 +39,7 @@
 #include "library/trackedits/tagedit.h"
 #include "library/trackcollectionmanager.h"
 #include "moc_boxsync.cpp"
+#include "track/keyutils.h"
 #include "track/track.h"
 #include "track/trackref.h"
 #include "util/logger.h"
@@ -401,6 +405,94 @@ void boxsync::collectPushResults(const QJsonObject& answer,
     }
 }
 
+QList<boxsync::BpmKeyChange> boxsync::bpmKeyChanges(
+        const BpmKeyMap& baseline, const BpmKeyMap& current) {
+    QList<BpmKeyChange> out;
+    for (auto it = current.constBegin(); it != current.constEnd(); ++it) {
+        const BpmKey& now = it.value();
+        const auto base = baseline.constFind(it.key());
+        const bool known = base != baseline.constEnd();
+        BpmKeyChange change;
+        change.location = it.key();
+        change.value = now;
+        change.hasBpm = now.bpm > 0 && (!known || std::abs(base.value().bpm - now.bpm) > 0.001);
+        change.hasKey = !now.key.isEmpty() && (!known || base.value().key != now.key);
+        if (change.hasBpm || change.hasKey) {
+            out.append(change);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const BpmKeyChange& a, const BpmKeyChange& b) {
+        return a.location < b.location;
+    });
+    return out;
+}
+
+QString boxsync::bpmKeyBaselinePath(const QString& settingsPath) {
+    return QDir(settingsPath).filePath(QStringLiteral("track_edits/bpmkey_baseline.json"));
+}
+
+bool boxsync::readBpmKeyBaseline(const QString& settingsPath, BpmKeyMap* pMap) {
+    QFile file(bpmKeyBaselinePath(settingsPath));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        return false;
+    }
+    const QJsonObject songs = doc.object().value(QStringLiteral("songs")).toObject();
+    BpmKeyMap map;
+    for (auto it = songs.constBegin(); it != songs.constEnd(); ++it) {
+        const QJsonArray pair = it.value().toArray();
+        map.insert(it.key(), BpmKey{pair.at(0).toDouble(), pair.at(1).toString()});
+    }
+    *pMap = map;
+    return true;
+}
+
+bool boxsync::writeBpmKeyBaseline(const QString& settingsPath, const BpmKeyMap& map) {
+    const QString path = bpmKeyBaselinePath(settingsPath);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        return false;
+    }
+    QJsonObject songs;
+    for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
+        songs.insert(it.key(), QJsonArray{it.value().bpm, it.value().key});
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    file.write(QJsonDocument(QJsonObject{{QStringLiteral("songs"), songs}})
+                    .toJson(QJsonDocument::Compact));
+    return file.commit();
+}
+
+QJsonObject boxsync::makeBpmKeyEntry(const BpmKeyChange& change,
+        const QString& relpath,
+        const QString& artist,
+        const QString& title,
+        const QDateTime& time) {
+    // Same shape as a tag edit, without add / remove / base_*: the box only sets the
+    // fields that are there (Mixxx wins for BPM / key, Andy 2026-12-03).
+    QJsonObject entry;
+    entry[QStringLiteral("id")] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    entry[QStringLiteral("relpath")] = relpath;
+    entry[QStringLiteral("location")] = change.location;
+    entry[QStringLiteral("artist")] = artist;
+    entry[QStringLiteral("title")] = title;
+    entry[QStringLiteral("time")] = time.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"));
+    entry[QStringLiteral("source")] = QStringLiteral("mixxx");
+    if (change.hasBpm) {
+        entry[QStringLiteral("bpm")] = change.value.bpm;
+    }
+    if (change.hasKey) {
+        entry[QStringLiteral("key")] = change.value.key;
+    }
+    return entry;
+}
+
 void BoxSync::startAutomatic() {
     if (m_state == State::Idle || m_state == State::Done || m_state == State::Unreachable ||
             m_state == State::Failed) {
@@ -462,6 +554,9 @@ void BoxSync::start() {
     m_pushIndex = 0;
     m_push = boxsync::PushOutcome{};
     m_pushNoRelpath = 0;
+    m_bpmKeyQueued = 0;
+    m_bpmKeyBaselineCreated = false;
+    m_bpmKeyProblem.clear();
     m_pushArchived = 0;
     m_pushArchiveFailed = false;
     m_pullTags = true;
@@ -524,9 +619,85 @@ void BoxSync::tryNextUrl() {
     });
 }
 
+// ---------- CP154 BPM/key push (TAG_IN_MIXXX_PLAN step 4) ----------
+
+void BoxSync::queueBpmKeyChanges() {
+    const QString settingsPath = m_pConfig->getSettingsPath();
+    if (m_libraryRoot.isEmpty()) {
+        return; // no relpaths possible; the baseline stays, nothing is lost
+    }
+    boxsync::BpmKeyMap current;
+    QHash<QString, QPair<QString, QString>> artistTitle;
+    {
+        QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
+        if (!query.exec(QStringLiteral(
+                    "SELECT track_locations.location, library.bpm, library.key_id, "
+                    "library.artist, library.title FROM library "
+                    "JOIN track_locations ON track_locations.id = library.location "
+                    "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0"))) {
+            kLogger.warning() << "BPM/key query failed:" << query.lastError().text();
+            m_bpmKeyProblem = tr("could not read BPM/key from the library");
+            return;
+        }
+        while (query.next()) {
+            const QString location = query.value(0).toString();
+            const double bpm = query.value(1).toDouble();
+            const auto keyId = static_cast<mixxx::track::io::key::ChromaticKey>(
+                    query.value(2).toInt());
+            QString key;
+            if (keyId > mixxx::track::io::key::INVALID &&
+                    keyId <= mixxx::track::io::key::B_MINOR) {
+                key = KeyUtils::keyToString(keyId, KeyUtils::KeyNotation::ID3v2);
+            }
+            current.insert(location, boxsync::BpmKey{bpm > 0 ? bpm : 0, key});
+            artistTitle.insert(location, {query.value(3).toString(), query.value(4).toString()});
+        }
+    }
+    boxsync::BpmKeyMap baseline;
+    if (!boxsync::readBpmKeyBaseline(settingsPath, &baseline)) {
+        if (QFileInfo::exists(boxsync::bpmKeyBaselinePath(settingsPath))) {
+            // unreadable: don't guess, don't overwrite (Andy can look at it)
+            m_bpmKeyProblem = tr("the BPM/key baseline file is unreadable");
+            return;
+        }
+        // First run: what Mixxx has now is the starting point, nothing is sent.
+        m_bpmKeyBaselineCreated = boxsync::writeBpmKeyBaseline(settingsPath, current);
+        kLogger.info() << "BPM/key baseline created:" << current.size() << "songs";
+        return;
+    }
+    const QDateTime now = QDateTime::currentDateTime();
+    QList<QJsonObject> entries;
+    for (const boxsync::BpmKeyChange& change : boxsync::bpmKeyChanges(baseline, current)) {
+        const QString relpath = boxsync::relpathOf(m_libraryRoot, change.location);
+        if (relpath.isEmpty()) {
+            continue; // the box can't know a file outside library_root
+        }
+        const auto names = artistTitle.value(change.location);
+        entries.append(boxsync::makeBpmKeyEntry(change, relpath, names.first, names.second, now));
+    }
+    if (!entries.isEmpty() &&
+            !mixxx::trackedits::appendToOutbox(settingsPath, entries)) {
+        // baseline untouched: the same changes are found again next sync
+        m_bpmKeyProblem = tr("could not write BPM/key changes to the outbox");
+        return;
+    }
+    // The outbox owns them now. A failed baseline write only means they are
+    // queued again next time (the box takes the same value twice, a no-op).
+    // Songs outside library_root keep moving with the baseline too.
+    if (!boxsync::writeBpmKeyBaseline(settingsPath, current)) {
+        kLogger.warning() << "could not save the BPM/key baseline";
+    }
+    m_bpmKeyQueued = static_cast<int>(entries.size());
+    if (m_bpmKeyQueued > 0) {
+        kLogger.info() << "queued" << m_bpmKeyQueued << "BPM/key change(s)";
+        emit outboxChanged();
+    }
+}
+
 // ---------- CP153 push-first (TAG_IN_MIXXX_PLAN step 3) ----------
 
 void BoxSync::pushEdits() {
+    queueBpmKeyChanges();
     QStringList badLines;
     const QList<QJsonObject> outbox =
             mixxx::trackedits::readOutbox(m_pConfig->getSettingsPath(), &badLines);
@@ -1367,6 +1538,16 @@ void BoxSync::finish() {
     if (m_pushNoRelpath > 0) {
         parts << tr("%n edit(s) not sent: the file is outside library_root", "", m_pushNoRelpath);
     }
+    // CP154: BPM/key ride in the same outbox (counted in the lines above as well).
+    if (m_bpmKeyQueued > 0) {
+        parts << tr("%n song(s) with a new BPM/key from Mixxx sent along", "", m_bpmKeyQueued);
+    }
+    if (m_bpmKeyBaselineCreated) {
+        parts << tr("BPM/key: starting point saved, changes from now on go to the box");
+    }
+    if (!m_bpmKeyProblem.isEmpty()) {
+        parts << tr("BPM/key not sent: %1").arg(m_bpmKeyProblem);
+    }
     if (m_pushArchiveFailed) {
         parts << tr("could not move confirmed edits to the archive - they are re-sent next "
                     "sync (harmless)");
@@ -1432,7 +1613,8 @@ void BoxSync::finish() {
             m_failedDownloads == 0 && m_skippedExisting == 0 && m_declinedDownloads == 0 &&
             m_uploaded == 0 && m_uploadDuplicates == 0 && m_uploadExisting == 0 &&
             m_failedUploads == 0 && m_declinedUploads == 0 && m_sideFilesUpdated.isEmpty() &&
-            m_sideFilesParked.isEmpty() && m_failedSideFiles == 0 && !m_backupFailed;
+            m_sideFilesParked.isEmpty() && m_failedSideFiles == 0 && !m_backupFailed &&
+            m_bpmKeyProblem.isEmpty();
     const bool quiet = m_quiet;
     m_quiet = false;
     if (nothingChanged && quiet) {

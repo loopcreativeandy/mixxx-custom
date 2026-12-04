@@ -9,6 +9,7 @@
 #include <QPushButton>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QTest>
 #include <functional>
 
@@ -377,6 +378,123 @@ TEST_F(BoxSyncPushFlowTest, PullNotNowLoadsNothingAndAsksAgain) {
     EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
     EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/sidefiles")));
     EXPECT_EQ(0, savedLastRev()); // the same changes are offered next sync
+}
+
+// ---------- CP154 BPM/key (TAG_IN_MIXXX_PLAN step 4) ----------
+
+TEST(BoxSyncBpmKeyTest, ChangesOnlyWhatMixxxHasAndWhatMoved) {
+    boxsync::BpmKeyMap baseline{{"a", {97.53, "Am"}},
+            {"b", {120.0, "C"}},
+            {"c", {100.0, "Dm"}},
+            {"d", {90.0, "Em"}}};
+    boxsync::BpmKeyMap current{{"a", {97.5305, "Am"}}, // rounding noise only
+            {"b", {60.0, "C"}},                       // halved
+            {"c", {0, ""}},                            // cleared: never sent
+            {"d", {90.0, "Gm"}},                       // key only
+            {"e", {128.0, ""}}};                       // new song, BPM only
+    const auto changes = boxsync::bpmKeyChanges(baseline, current);
+    ASSERT_EQ(3, changes.size());
+    EXPECT_EQ(QStringLiteral("b"), changes[0].location);
+    EXPECT_TRUE(changes[0].hasBpm);
+    EXPECT_FALSE(changes[0].hasKey);
+    EXPECT_EQ(QStringLiteral("d"), changes[1].location);
+    EXPECT_FALSE(changes[1].hasBpm);
+    EXPECT_TRUE(changes[1].hasKey);
+    EXPECT_EQ(QStringLiteral("e"), changes[2].location);
+    EXPECT_TRUE(changes[2].hasBpm);
+    EXPECT_FALSE(changes[2].hasKey);
+}
+
+TEST(BoxSyncBpmKeyTest, BaselineRoundTripAndEntryShape) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    boxsync::BpmKeyMap map;
+    EXPECT_FALSE(boxsync::readBpmKeyBaseline(dir.path(), &map)); // first run
+    const boxsync::BpmKeyMap written{{"C:/m/a.mp3", {97.531234, "F#m"}}, {"C:/m/b.mp3", {0, ""}}};
+    ASSERT_TRUE(boxsync::writeBpmKeyBaseline(dir.path(), written));
+    ASSERT_TRUE(boxsync::readBpmKeyBaseline(dir.path(), &map));
+    ASSERT_EQ(2, map.size());
+    EXPECT_DOUBLE_EQ(97.531234, map.value("C:/m/a.mp3").bpm);
+    EXPECT_EQ(QStringLiteral("F#m"), map.value("C:/m/a.mp3").key);
+
+    boxsync::BpmKeyChange change{"C:/m/a.mp3", {97.531234, "F#m"}, true, false};
+    const QJsonObject entry = boxsync::makeBpmKeyEntry(change,
+            QStringLiteral("2026/a.mp3"),
+            QStringLiteral("Artist"),
+            QStringLiteral("Title"),
+            QDateTime::currentDateTime());
+    EXPECT_FALSE(entry.value(QStringLiteral("id")).toString().isEmpty());
+    EXPECT_FALSE(entry.contains(QStringLiteral("key"))); // only what changed
+    EXPECT_FALSE(entry.contains(QStringLiteral("add")));
+    const QJsonObject wire = boxsync::wireEntry(entry, QStringLiteral("C:/m"));
+    EXPECT_DOUBLE_EQ(97.531234, wire.value(QStringLiteral("bpm")).toDouble());
+    EXPECT_EQ(QStringLiteral("2026/a.mp3"), wire.value(QStringLiteral("relpath")).toString());
+    EXPECT_FALSE(wire.contains(QStringLiteral("location")));
+}
+
+TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
+    QList<QJsonArray> pushed;
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            const QJsonArray edits =
+                    QJsonDocument::fromJson(r.body).object().value(QStringLiteral("edits")).toArray();
+            pushed.append(edits);
+            QJsonArray results;
+            for (const auto& e : edits) {
+                results.append(QJsonObject{{"id", e.toObject().value(QStringLiteral("id"))},
+                        {"status", "confirmed"},
+                        {"comment", "Fusion!"},
+                        {"grouping", ""}});
+            }
+            return {200, QJsonObject{{"rev", 2}, {"results", results}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    {
+        // first sync with this build: snapshot only, nothing sent
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_TRUE(pushed.isEmpty());
+    EXPECT_TRUE(QFile::exists(boxsync::bpmKeyBaselinePath(settingsPath())));
+
+    m_trackA->trySetBpm(97.53);
+    m_trackA->setKey(mixxx::track::io::key::A_MINOR, mixxx::track::io::key::USER);
+    trackCollectionManager()->saveTrack(m_trackA);
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+        EXPECT_EQ(0, sync.unsyncedCount()); // confirmed → archived
+    }
+    ASSERT_EQ(1, pushed.size());
+    ASSERT_EQ(1, pushed[0].size()); // only song A
+    const QJsonObject sent = pushed[0][0].toObject();
+    EXPECT_EQ(QStringLiteral("2026/a.mp3"), sent.value(QStringLiteral("relpath")).toString());
+    EXPECT_NEAR(97.53, sent.value(QStringLiteral("bpm")).toDouble(), 0.001);
+    EXPECT_EQ(QStringLiteral("Am"), sent.value(QStringLiteral("key")).toString());
+    EXPECT_FALSE(sent.contains(QStringLiteral("add")));
+    EXPECT_FALSE(sent.contains(QStringLiteral("base_comment")));
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
+
+    // nothing changed since → nothing sent again
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_EQ(1, pushed.size());
 }
 
 } // namespace

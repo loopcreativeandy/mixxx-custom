@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -68,6 +69,42 @@ struct PushOutcome {
 void collectPushResults(const QJsonObject& answer,
         const QStringList& sentIds,
         PushOutcome* pOutcome);
+
+/// CP154 (TAG_IN_MIXXX_PLAN step 4, BPM/key Mixxx -> box, "Mixxx wins"): a song's
+/// BPM (0 = none) and key (ID3v2 text like the box: "Am", "C#m", "Bb"; empty = none).
+struct BpmKey {
+    double bpm = 0;
+    QString key;
+};
+using BpmKeyMap = QHash<QString, BpmKey>; // track location -> values
+
+/// What changed in Mixxx since the baseline, per location: hasBpm / hasKey say which
+/// field to send. A field counts only if Mixxx HAS a value now (a cleared BPM or key is
+/// never sent) and it differs from the baseline (BPM by more than 0.001; a song missing
+/// from the baseline = new, both fields). Sorted by location.
+struct BpmKeyChange {
+    QString location;
+    BpmKey value;
+    bool hasBpm = false;
+    bool hasKey = false;
+};
+QList<BpmKeyChange> bpmKeyChanges(const BpmKeyMap& baseline, const BpmKeyMap& current);
+
+/// <settings>/track_edits/bpmkey_baseline.json: the BPM/key of every song as last
+/// handed to the outbox. Missing file = first run: snapshot only, nothing is sent.
+QString bpmKeyBaselinePath(const QString& settingsPath);
+/// False if the file is missing or unreadable (*pMap untouched then).
+bool readBpmKeyBaseline(const QString& settingsPath, BpmKeyMap* pMap);
+/// Atomic (QSaveFile); false if not written.
+bool writeBpmKeyBaseline(const QString& settingsPath, const BpmKeyMap& map);
+
+/// One outbox entry carrying only the changed BPM and/or key (no tags), same shape as
+/// trackedits::makeOutboxEntry (uuid id, location / artist / title for Mixxx).
+QJsonObject makeBpmKeyEntry(const BpmKeyChange& change,
+        const QString& relpath,
+        const QString& artist,
+        const QString& title,
+        const QDateTime& time);
 } // namespace boxsync
 
 /// andy-custom CP134 (IDEA-21): pull Andy's tags (and new songs) from the tag
@@ -184,6 +221,7 @@ class BoxSync : public QObject {
     void saveState(qint64 lastRev);
     void tryNextUrl();
     // CP153 push-first: outbox -> box, per-id confirm, archive, Mixxx rows := box answer.
+    void queueBpmKeyChanges();
     void pushEdits();
     void pushNextBatch();
     void finishPush(const QString& error);
@@ -233,6 +271,9 @@ class BoxSync : public QObject {
     int m_pushIndex = 0;
     boxsync::PushOutcome m_push;
     int m_pushNoRelpath = 0;  // outside library_root: can't be sent
+    int m_bpmKeyQueued = 0;   // CP154: BPM/key changes added to the outbox this sync
+    bool m_bpmKeyBaselineCreated = false; // CP154: first run, snapshot only
+    QString m_bpmKeyProblem;  // CP154: why BPM/key changes could not be queued
     int m_pushArchived = 0;
     bool m_pushArchiveFailed = false;
     // CP153 pull choice
