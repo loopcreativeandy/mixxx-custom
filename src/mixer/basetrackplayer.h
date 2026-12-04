@@ -202,6 +202,14 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     double m_moveOwnVolumeBefore = 1.0;
     void finishMove(const QString& sourceGroup, bool loaded);
     void copyTempoAndKey(const QString& sourceGroup, const QString& targetGroup);
+    /// andy-custom (CP158) deck dropped onto a preview deck: requested by
+    /// PlayerManager::requestTempoFrom(), active until that load is done.
+    QString m_tempoFromActive;
+    /// The preview plays at a carried tempo/key -> the next plain load puts
+    /// it back to neutral (and restores keylock as it was before).
+    bool m_tempoCarried = false;
+    double m_keylockBeforeCarry = 0.0;
+    void applyTempoCarry();
     void swapMove(const QString& sourceGroup);
     void stopMoveSource(const QString& sourceGroup, const QString& me, double volume);
 

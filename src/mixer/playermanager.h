@@ -2,10 +2,12 @@
 
 #include <gtest/gtest_prod.h>
 
+#include <QElapsedTimer>
 #include <QList>
 #include <QMap>
 #include <QObject>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "analyzer/trackanalysisscheduler.h"
@@ -233,6 +235,28 @@ class PlayerManager : public PlayerManagerInterface {
     static void setNextCloneIsMove(bool move) {
         s_nextCloneIsMove = move;
     }
+    /// andy-custom (CP158): a deck dropped onto a preview deck - the next load
+    /// into targetGroup (within a few seconds) takes over the source deck's
+    /// tempo + key. The load goes through the library first (async), hence
+    /// the time limit instead of a plain flag.
+    static void requestTempoFrom(const QString& sourceGroup, const QString& targetGroup) {
+        s_tempoFromSource = sourceGroup;
+        s_tempoFromTarget = targetGroup;
+        s_tempoFromTimer.start();
+    }
+    /// Returns the source group if a request for targetGroup is pending (and
+    /// consumes it), else an empty string.
+    static QString takeTempoFrom(const QString& targetGroup) {
+        constexpr qint64 kTempoFromMaxAgeMs = 5000;
+        if (s_tempoFromTarget != targetGroup || !s_tempoFromTimer.isValid()) {
+            return QString();
+        }
+        const bool fresh = s_tempoFromTimer.elapsed() <= kTempoFromMaxAgeMs;
+        s_tempoFromTarget.clear();
+        s_tempoFromTimer.invalidate();
+        QString source = std::exchange(s_tempoFromSource, QString());
+        return fresh ? source : QString();
+    }
 
   public slots:
     // Slots for loading tracks into a Player, which is either a Sampler or a Deck
@@ -360,4 +384,7 @@ class PlayerManager : public PlayerManagerInterface {
     QList<Auxiliary*> m_auxiliaries;
     QMap<ChannelHandle, BaseTrackPlayer*> m_players;
     static inline bool s_nextCloneIsMove = false;
+    static inline QString s_tempoFromSource;
+    static inline QString s_tempoFromTarget;
+    static inline QElapsedTimer s_tempoFromTimer;
 };

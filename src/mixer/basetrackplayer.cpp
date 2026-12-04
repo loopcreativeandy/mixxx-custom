@@ -618,6 +618,7 @@ void BaseTrackPlayerImpl::slotLoadTrack(TrackPointer pNewTrack,
         finishMove(m_moveActiveFrom, false);
     }
     m_moveActiveFrom = std::exchange(m_moveRequestedFrom, QString());
+    m_tempoFromActive = PlayerManager::takeTempoFrom(getGroup());
     if (m_bLoadInPlace) {
         pEngineBuffer->setKeepTimePositionOnLoad(m_cloneTimeOffsetSeconds);
     } else {
@@ -656,6 +657,7 @@ void BaseTrackPlayerImpl::slotLoadFailed(TrackPointer pTrack, const QString& rea
     if (!m_moveActiveFrom.isEmpty()) {
         finishMove(std::exchange(m_moveActiveFrom, QString()), false);
     }
+    m_tempoFromActive.clear();
 
     // Alert user.
     // The QMessageBox blocks the event loop (and the GUI since it's modal dialog),
@@ -772,6 +774,7 @@ void BaseTrackPlayerImpl::slotTrackLoaded(TrackPointer pNewTrack,
                 ControlObject::set(ConfigKey(getGroup(), "sync_key"), 1.0);
                 ControlObject::set(ConfigKey(getGroup(), "sync_key"), 0.0);
             }
+            applyTempoCarry();
         } else {
             // perform a clone of the given channel
 
@@ -824,6 +827,9 @@ void BaseTrackPlayerImpl::slotTrackLoaded(TrackPointer pNewTrack,
     m_pChannelToCloneFrom = nullptr;
     m_bCloneInTimeDomain = false;
     m_bLoadInPlace = false;
+    if (pNewTrack == m_pLoadedTrack) {
+        m_tempoFromActive.clear(); // consumed by applyTempoCarry() (or no load)
+    }
     if (!m_moveActiveFrom.isEmpty() && pNewTrack && pNewTrack == m_pLoadedTrack) {
         finishMove(std::exchange(m_moveActiveFrom, QString()), true);
     }
@@ -923,6 +929,33 @@ void BaseTrackPlayerImpl::copyTempoAndKey(const QString& src, const QString& me)
     }
     copyControl(ConfigKey(src, "pitch_adjust"), ConfigKey(me, "pitch_adjust"));
     copyControl(ConfigKey(src, "pitch"), ConfigKey(me, "pitch"));
+}
+
+void BaseTrackPlayerImpl::applyTempoCarry() {
+    const QString me = getGroup();
+    if (!m_tempoFromActive.isEmpty()) {
+        const QString src = m_tempoFromActive;
+        if (!m_tempoCarried) {
+            m_keylockBeforeCarry = ControlObject::get(ConfigKey(me, "keylock"));
+        }
+        m_tempoCarried = true;
+        copyTempoAndKey(src, me);
+        // Same as the deck move: the key shift is applied against the tempo
+        // the engine last saw - re-check once after a buffer or two.
+        QTimer::singleShot(30, this, [src, me]() {
+            copyControl(ConfigKey(src, "pitch"), ConfigKey(me, "pitch"));
+        });
+        return;
+    }
+    if (!m_tempoCarried) {
+        return;
+    }
+    // A plain preview after a carried one: back to the file's own tempo/key.
+    m_tempoCarried = false;
+    ControlObject::set(ConfigKey(me, "rate_ratio"), 1.0);
+    ControlObject::set(ConfigKey(me, "pitch_adjust"), 0.0);
+    ControlObject::set(ConfigKey(me, "pitch"), 0.0);
+    ControlObject::set(ConfigKey(me, "keylock"), m_keylockBeforeCarry);
 }
 
 void BaseTrackPlayerImpl::finishMove(const QString& src, bool loaded) {

@@ -326,6 +326,17 @@ void DragAndDropHelper::handleTrackDropEvent(
                     *pEvent->mimeData(), group, true, false);
             if (!files.isEmpty()) {
                 pEvent->accept();
+                // andy-custom (CP158): a deck dropped onto a preview deck
+                // plays there at that deck's tempo + key. Shift+Ctrl = plain
+                // load (same escape as for deck-to-deck drops).
+                const auto modifiers = dropModifiers(*pEvent);
+                if (PlayerManager::isPreviewDeckGroup(group, nullptr) &&
+                        pEvent->mimeData()->hasText() &&
+                        PlayerManager::isDeckGroup(pEvent->mimeData()->text(), nullptr) &&
+                        !(modifiers.testFlag(Qt::ShiftModifier) &&
+                                modifiers.testFlag(Qt::ControlModifier))) {
+                    PlayerManager::requestTempoFrom(pEvent->mimeData()->text(), group);
+                }
                 target.emitTrackDropped(files.at(0).location(), group);
                 return;
             }
