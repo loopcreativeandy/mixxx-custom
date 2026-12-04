@@ -152,6 +152,11 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
                   false,
                   true,
                   0.0)),
+          m_pQuantizePhaseSyncOnly(std::make_unique<ControlPushButton>(
+                  ConfigKey(QStringLiteral("[Controls]"),
+                          QStringLiteral("quantize_phase_sync_only")),
+                  true,
+                  1.0)),
 
           m_pKeylockEngine(std::make_unique<ControlObject>(
                   ConfigKey(kAppGroup, QStringLiteral("keylock_engine")),
@@ -184,6 +189,7 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
     m_pPreviewBeatClick->setButtonMode(mixxx::control::ButtonMode::Toggle);
     // Same for Auto Headphones (AutoHeadphones watches this control).
     m_pAutoHeadphones->setButtonMode(mixxx::control::ButtonMode::Toggle);
+    m_pQuantizePhaseSyncOnly->setButtonMode(mixxx::control::ButtonMode::Toggle);
 
     pEffectsManager->registerInputChannel(m_mainHandle);
     pEffectsManager->registerInputChannel(m_headphoneHandle);

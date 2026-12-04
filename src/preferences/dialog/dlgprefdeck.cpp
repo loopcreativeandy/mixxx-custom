@@ -45,6 +45,9 @@ DlgPrefDeck::DlgPrefDeck(QWidget* parent, UserSettingsPointer pConfig)
                   kAppGroup, QStringLiteral("num_decks"), this)),
           m_pNumSamplers(make_parented<ControlProxy>(
                   kAppGroup, QStringLiteral("num_samplers"), this)),
+          m_pQuantizePhaseSyncOnly(make_parented<ControlProxy>(kControlsGroup,
+                  QStringLiteral("quantize_phase_sync_only"),
+                  this)),
           m_iNumConfiguredDecks(0),
           m_iNumConfiguredSamplers(0) {
     setupUi(this);
@@ -247,6 +250,13 @@ DlgPrefDeck::DlgPrefDeck(QWidget* parent, UserSettingsPointer pConfig)
             &ControlObject::valueChanged,
             this,
             &DlgPrefDeck::slotZoukModeControlChanged);
+
+    // andy-custom CP159: quantize lines up with other decks only when synced.
+    // Pending until Apply; a controller/skin toggling the CO updates the box.
+    checkBoxQuantizePhaseSyncOnly->setChecked(m_pQuantizePhaseSyncOnly->toBool());
+    m_pQuantizePhaseSyncOnly->connectValueChanged(this, [this](double value) {
+        checkBoxQuantizePhaseSyncOnly->setChecked(value > 0.0);
+    });
 
     m_bRateDownIncreasesSpeed = m_pConfig->getValue(
             ConfigKey(kControlsGroup, QStringLiteral("RateDir")), kDefaultRateDirectionInverted);
@@ -475,6 +485,8 @@ void DlgPrefDeck::slotUpdate() {
             ConfigKey(kControlsGroup, QStringLiteral("ZoukKeyMatchOnLoad")),
             kDefaultZoukKeyMatchOnLoad));
 
+    checkBoxQuantizePhaseSyncOnly->setChecked(m_pQuantizePhaseSyncOnly->toBool());
+
     double rateRange = m_rateRangeControls[0]->get();
     int index = ComboBoxRateRange->findData(static_cast<int>(rateRange * 100.0));
     if (index == -1) {
@@ -563,6 +575,8 @@ void DlgPrefDeck::slotResetToDefaults() {
 
     // Zouk mode off by default.
     checkBoxZoukKeyMatchOnLoad->setChecked(kDefaultZoukKeyMatchOnLoad);
+
+    checkBoxQuantizePhaseSyncOnly->setChecked(kDefaultQuantizePhaseSyncOnly);
 
     // Mixxx cue mode
     ComboBoxCueMode->setCurrentIndex(0);
@@ -762,6 +776,8 @@ void DlgPrefDeck::slotApply() {
     m_pConfig->setValue(ConfigKey(kControlsGroup, QStringLiteral("ZoukKeyMatchOnLoad")),
             m_bZoukKeyMatchOnLoad);
     m_pControlZoukMode->set(m_bZoukKeyMatchOnLoad ? 1.0 : 0.0);
+    m_pQuantizePhaseSyncOnly->set(
+            checkBoxQuantizePhaseSyncOnly->isChecked() ? 1.0 : 0.0);
 
     // Set rate range
     // Set the config value before setting the CO values in setRateRangeForAllDecks()

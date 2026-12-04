@@ -212,6 +212,27 @@ You can always drag-and-drop tracks on screen to clone a deck.</string>
         </property>
        </widget>
       </item>
+      <item row="8" column="0">
+       <widget class="QLabel" name="labelQuantizePhaseSyncOnly">
+        <property name="text">
+         <string>Quantize</string>
+        </property>
+        <property name="buddy">
+         <cstring>checkBoxQuantizePhaseSyncOnly</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="8" column="1" colspan="2">
+       <widget class="QCheckBox" name="checkBoxQuantizePhaseSyncOnly">
+        <property name="toolTip">
+         <string>On: a deck without sync never jumps to line up with another playing deck - pressing play starts exactly where it is, hotcues and beatjumps keep the deck's own beat. Synced decks still line up.
+Off = stock Mixxx: pressing play or a hotcue with quantize on also matches the beat of another playing deck, which can cut off the start of a song.</string>
+        </property>
+        <property name="text">
+         <string>Only line up with other decks when this deck is synced</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
@@ -690,6 +711,7 @@ You can always drag-and-drop tracks on screen to clone a deck.</string>
   <tabstop>comboBoxLoadWhenDeckPlaying</tabstop>
   <tabstop>checkBoxCloneDeckOnLoadDoubleTap</tabstop>
   <tabstop>checkBoxZoukKeyMatchOnLoad</tabstop>
+  <tabstop>checkBoxQuantizePhaseSyncOnly</tabstop>
   <tabstop>ComboBoxRateRange</tabstop>
   <tabstop>checkBoxInvertSpeedSlider</tabstop>
   <tabstop>checkBoxResetPitch</tabstop>

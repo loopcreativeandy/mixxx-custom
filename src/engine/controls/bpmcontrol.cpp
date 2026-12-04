@@ -58,6 +58,9 @@ BpmControl::BpmControl(const QString& group,
         : EngineControl(group, pConfig),
           m_reverseButton(group, QStringLiteral("reverse")),
           m_quantize(group, QStringLiteral("quantize")),
+          m_quantizePhaseSyncOnly(QStringLiteral("[Controls]"),
+                  QStringLiteral("quantize_phase_sync_only"),
+                  ControlFlag::AllowMissingOrInvalid),
           m_nextBeat(group, QStringLiteral("beat_next")),
           m_prevBeat(group, QStringLiteral("beat_prev")),
           m_loopEnabled(group, QStringLiteral("loop_enabled")),
@@ -918,7 +921,11 @@ mixxx::audio::FramePos BpmControl::getBeatMatchPosition(
         return thisPosition;
     }
 
-    EngineBuffer* pOtherEngineBuffer = pickSyncTarget();
+    // andy-custom CP159: an unsynced deck (setting on) never takes another
+    // deck's phase - it is its own reference (same as stock when no other
+    // deck plays), so a quantized hotcue/beatjump keeps its own beat fraction.
+    EngineBuffer* pOtherEngineBuffer =
+            phaseMatchOtherDecksAllowed() ? pickSyncTarget() : nullptr;
     if (kLogger.traceEnabled()) {
         if (pOtherEngineBuffer) {
             kLogger.trace() << "getBeatMatchPosition sync target"

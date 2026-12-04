@@ -18,6 +18,7 @@ class QWidget;
 namespace {
 constexpr bool kDefaultCloneDeckOnLoad = true;
 constexpr bool kDefaultZoukKeyMatchOnLoad = false;
+constexpr bool kDefaultQuantizePhaseSyncOnly = true; // andy-custom CP159
 }
 
 namespace TrackTime {
@@ -112,6 +113,9 @@ class DlgPrefDeck : public DlgPreferencePage, public Ui::DlgPrefDeckDlg  {
 
     const parented_ptr<ControlProxy> m_pNumDecks;
     const parented_ptr<ControlProxy> m_pNumSamplers;
+    // andy-custom CP159: [Controls],quantize_phase_sync_only (persistent CO
+    // owned by EngineMixer; the CO is the stored setting).
+    const parented_ptr<ControlProxy> m_pQuantizePhaseSyncOnly;
 
     QList<ControlProxy*> m_cueControls;
     QList<ControlProxy*> m_rateControls;

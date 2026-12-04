@@ -339,6 +339,11 @@ class EngineMixer : public QObject, public AudioSource {
     // Both are persistent, so the ConfigKey is the stored setting as well.
     std::unique_ptr<ControlPushButton> m_pPreviewBeatClick;
     std::unique_ptr<ControlPotmeter> m_pPreviewBeatClickGain;
+    // andy-custom CP159: [Controls],quantize_phase_sync_only (persistent,
+    // default on). With quantize, an UNSYNCED deck never snaps to another
+    // deck's beat on play / quantized seeks; it keeps its own phase.
+    // Read in BpmControl::phaseMatchOtherDecksAllowed().
+    std::unique_ptr<ControlPushButton> m_pQuantizePhaseSyncOnly;
     std::unique_ptr<ControlObject> m_pKeylockEngine;
 
     PflGainCalculator m_headphoneGain;

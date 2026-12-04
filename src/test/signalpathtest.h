@@ -86,6 +86,12 @@ class BaseSignalPathTest : public MixxxTest, SoundSourceProviderRegistration {
                 m_pEffectsManager.get(),
                 m_pChannelHandleFactory,
                 false);
+        // andy-custom CP159: the engine tests describe stock Mixxx quantize
+        // (unsynced decks phase-match a playing deck). Andy's default (1) is
+        // covered by QuantizePhaseSyncOnlyTest.
+        ControlObject::set(ConfigKey(QStringLiteral("[Controls]"),
+                                   QStringLiteral("quantize_phase_sync_only")),
+                0.0);
 
         m_pMixerDeck1 = std::make_unique<Deck>(nullptr,
                 m_pConfig,

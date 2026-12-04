@@ -889,7 +889,9 @@ void EngineBuffer::slotControlPlayRequest(double v) {
     bool verifiedPlay = updateIndicatorsAndModifyPlay(v > 0.0, oldPlay);
 
     if (!oldPlay && verifiedPlay) {
-        if (m_quantize.toBool()
+        // andy-custom CP159: an unsynced deck starts exactly where it is
+        // (no snap to another playing deck = no skipped first sounds).
+        if (m_quantize.toBool() && m_pBpmControl->phaseMatchOtherDecksAllowed()
 #ifdef __VINYLCONTROL__
                 && m_pVinylControlControl && !m_pVinylControlControl->isEnabled()
 #endif

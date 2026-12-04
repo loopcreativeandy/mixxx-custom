@@ -46,6 +46,13 @@ class BpmControl : public EngineControl {
             bool respectLoops,
             bool playing);
     double getPhaseOffset(mixxx::audio::FramePos thisPosition);
+    /// andy-custom CP159: may this deck line up with ANOTHER deck's beat
+    /// (quantized play start / seek)? False only when
+    /// [Controls],quantize_phase_sync_only is on and this deck is not synced;
+    /// then it keeps its own beat phase. Missing control (tests) = stock = true.
+    bool phaseMatchOtherDecksAllowed() const {
+        return !m_quantizePhaseSyncOnly.toBool() || isSynchronized();
+    }
     /// getBeatDistance is adjusted to include the user offset so it's
     /// transparent to other decks.
     double getBeatDistance(mixxx::audio::FramePos thisPosition) const;
@@ -134,6 +141,8 @@ class BpmControl : public EngineControl {
     PollingControlProxy m_reverseButton;
     std::unique_ptr<ControlProxy> m_pRateRatio;
     PollingControlProxy m_quantize;
+    // andy-custom CP159: global setting, created by EngineMixer.
+    PollingControlProxy m_quantizePhaseSyncOnly;
 
     // ControlObjects that come from QuantizeControl
     PollingControlProxy m_nextBeat;
