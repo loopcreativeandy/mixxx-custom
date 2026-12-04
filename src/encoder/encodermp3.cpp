@@ -265,7 +265,9 @@ int EncoderMp3::initEncoder(mixxx::audio::SampleRate sampleRate, QString* pUserE
     if (m_id3v2PaddingBytes > 0) {
         // LAME writes an ID3v2 tag (in front of the first frame) only once
         // a field is set; "encoded by" is harmless and always there.
-        id3tag_set_textinfo_latin1(m_lameFlags, "TSSE", "Mixxx");
+        // id3tag_set_fieldvalue, not id3tag_set_textinfo_latin1: the Windows
+        // LAME DLL (lame.def) does not export the latter -> link error (CP157).
+        id3tag_set_fieldvalue(m_lameFlags, "TSSE=Mixxx");
         id3tag_set_pad(m_lameFlags, m_id3v2PaddingBytes);
     }
 

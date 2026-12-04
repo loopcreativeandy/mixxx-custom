@@ -83,7 +83,10 @@ class FakeBox : public QObject {
             if (lower.startsWith("content-length:")) {
                 length = lower.mid(15).trimmed().toLongLong();
             }
-            if (line.trimmed() == "Authorization: Bearer " + kToken) {
+            // header names are case-insensitive; Qt 6.8 (CI buildenv) sends
+            // them lowercase ("authorization:"), newer Qt keeps the case (CP157)
+            if (lower.startsWith("authorization:") &&
+                    line.trimmed().mid(14).trimmed() == "Bearer " + kToken) {
                 authorized = true;
             }
         }
