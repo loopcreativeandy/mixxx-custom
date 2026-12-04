@@ -341,7 +341,9 @@ QJsonObject boxsync::wireEntry(const QJsonObject& outboxEntry, const QString& li
             QStringLiteral("base_comment"),
             QStringLiteral("base_grouping"),
             QStringLiteral("bpm"),
-            QStringLiteral("key")};
+            QStringLiteral("key"),
+            QStringLiteral("bpm_conf"),
+            QStringLiteral("key_conf")};
     if (outboxEntry.value(QStringLiteral("id")).toString().isEmpty()) {
         return {};
     }
@@ -417,6 +419,8 @@ QList<boxsync::BpmKeyChange> boxsync::bpmKeyChanges(
         change.value = now;
         change.hasBpm = now.bpm > 0 && (!known || std::abs(base.value().bpm - now.bpm) > 0.001);
         change.hasKey = !now.key.isEmpty() && (!known || base.value().key != now.key);
+        change.bpmHigh = change.hasBpm && known && base.value().bpm > 0;
+        change.keyHigh = change.hasKey && known && !base.value().key.isEmpty();
         if (change.hasBpm || change.hasKey) {
             out.append(change);
         }
@@ -486,9 +490,13 @@ QJsonObject boxsync::makeBpmKeyEntry(const BpmKeyChange& change,
     entry[QStringLiteral("source")] = QStringLiteral("mixxx");
     if (change.hasBpm) {
         entry[QStringLiteral("bpm")] = change.value.bpm;
+        entry[QStringLiteral("bpm_conf")] =
+                change.bpmHigh ? QStringLiteral("high") : QStringLiteral("low");
     }
     if (change.hasKey) {
         entry[QStringLiteral("key")] = change.value.key;
+        entry[QStringLiteral("key_conf")] =
+                change.keyHigh ? QStringLiteral("high") : QStringLiteral("low");
     }
     return entry;
 }
@@ -555,6 +563,7 @@ void BoxSync::start() {
     m_push = boxsync::PushOutcome{};
     m_pushNoRelpath = 0;
     m_bpmKeyQueued = 0;
+    m_bpmKeyAdjusted = 0;
     m_bpmKeyBaselineCreated = false;
     m_bpmKeyProblem.clear();
     m_pushArchived = 0;
@@ -688,6 +697,12 @@ void BoxSync::queueBpmKeyChanges() {
         kLogger.warning() << "could not save the BPM/key baseline";
     }
     m_bpmKeyQueued = static_cast<int>(entries.size());
+    m_bpmKeyAdjusted = static_cast<int>(std::count_if(entries.cbegin(),
+            entries.cend(),
+            [](const QJsonObject& e) {
+                return e.value(QStringLiteral("bpm_conf")).toString() == QStringLiteral("high") ||
+                        e.value(QStringLiteral("key_conf")).toString() == QStringLiteral("high");
+            }));
     if (m_bpmKeyQueued > 0) {
         kLogger.info() << "queued" << m_bpmKeyQueued << "BPM/key change(s)";
         emit outboxChanged();
@@ -1539,8 +1554,15 @@ void BoxSync::finish() {
         parts << tr("%n edit(s) not sent: the file is outside library_root", "", m_pushNoRelpath);
     }
     // CP154: BPM/key ride in the same outbox (counted in the lines above as well).
-    if (m_bpmKeyQueued > 0) {
-        parts << tr("%n song(s) with a new BPM/key from Mixxx sent along", "", m_bpmKeyQueued);
+    if (m_bpmKeyAdjusted > 0) {
+        parts << tr("%n song(s) with a BPM/key you changed sent along (box: database + MP3)",
+                "",
+                m_bpmKeyAdjusted);
+    }
+    if (m_bpmKeyQueued > m_bpmKeyAdjusted) {
+        parts << tr("%n Mixxx analysis value(s) sent along (box: database only, lower confidence)",
+                "",
+                m_bpmKeyQueued - m_bpmKeyAdjusted);
     }
     if (m_bpmKeyBaselineCreated) {
         parts << tr("BPM/key: starting point saved, changes from now on go to the box");

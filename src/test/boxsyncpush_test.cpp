@@ -396,13 +396,23 @@ TEST(BoxSyncBpmKeyTest, ChangesOnlyWhatMixxxHasAndWhatMoved) {
     ASSERT_EQ(3, changes.size());
     EXPECT_EQ(QStringLiteral("b"), changes[0].location);
     EXPECT_TRUE(changes[0].hasBpm);
+    EXPECT_TRUE(changes[0].bpmHigh); // had a value, now another one: Andy adjusted it
     EXPECT_FALSE(changes[0].hasKey);
     EXPECT_EQ(QStringLiteral("d"), changes[1].location);
     EXPECT_FALSE(changes[1].hasBpm);
     EXPECT_TRUE(changes[1].hasKey);
+    EXPECT_TRUE(changes[1].keyHigh);
     EXPECT_EQ(QStringLiteral("e"), changes[2].location);
     EXPECT_TRUE(changes[2].hasBpm);
+    EXPECT_FALSE(changes[2].bpmHigh); // new song = analysis
     EXPECT_FALSE(changes[2].hasKey);
+
+    // a field that was empty and now has a value = analysis too
+    const auto filled = boxsync::bpmKeyChanges(
+            boxsync::BpmKeyMap{{"f", {0, ""}}}, boxsync::BpmKeyMap{{"f", {100.0, "Am"}}});
+    ASSERT_EQ(1, filled.size());
+    EXPECT_FALSE(filled[0].bpmHigh);
+    EXPECT_FALSE(filled[0].keyHigh);
 }
 
 TEST(BoxSyncBpmKeyTest, BaselineRoundTripAndEntryShape) {
@@ -417,7 +427,7 @@ TEST(BoxSyncBpmKeyTest, BaselineRoundTripAndEntryShape) {
     EXPECT_DOUBLE_EQ(97.531234, map.value("C:/m/a.mp3").bpm);
     EXPECT_EQ(QStringLiteral("F#m"), map.value("C:/m/a.mp3").key);
 
-    boxsync::BpmKeyChange change{"C:/m/a.mp3", {97.531234, "F#m"}, true, false};
+    boxsync::BpmKeyChange change{"C:/m/a.mp3", {97.531234, "F#m"}, true, false, true, false};
     const QJsonObject entry = boxsync::makeBpmKeyEntry(change,
             QStringLiteral("2026/a.mp3"),
             QStringLiteral("Artist"),
@@ -428,6 +438,8 @@ TEST(BoxSyncBpmKeyTest, BaselineRoundTripAndEntryShape) {
     EXPECT_FALSE(entry.contains(QStringLiteral("add")));
     const QJsonObject wire = boxsync::wireEntry(entry, QStringLiteral("C:/m"));
     EXPECT_DOUBLE_EQ(97.531234, wire.value(QStringLiteral("bpm")).toDouble());
+    EXPECT_EQ(QStringLiteral("high"), wire.value(QStringLiteral("bpm_conf")).toString());
+    EXPECT_FALSE(wire.contains(QStringLiteral("key_conf")));
     EXPECT_EQ(QStringLiteral("2026/a.mp3"), wire.value(QStringLiteral("relpath")).toString());
     EXPECT_FALSE(wire.contains(QStringLiteral("location")));
 }
@@ -480,6 +492,9 @@ TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
     EXPECT_EQ(QStringLiteral("2026/a.mp3"), sent.value(QStringLiteral("relpath")).toString());
     EXPECT_NEAR(97.53, sent.value(QStringLiteral("bpm")).toDouble(), 0.001);
     EXPECT_EQ(QStringLiteral("Am"), sent.value(QStringLiteral("key")).toString());
+    // the test file has no BPM/key: these are new values = analysis, low confidence
+    EXPECT_EQ(QStringLiteral("low"), sent.value(QStringLiteral("bpm_conf")).toString());
+    EXPECT_EQ(QStringLiteral("low"), sent.value(QStringLiteral("key_conf")).toString());
     EXPECT_FALSE(sent.contains(QStringLiteral("add")));
     EXPECT_FALSE(sent.contains(QStringLiteral("base_comment")));
     EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
@@ -495,6 +510,24 @@ TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
         QTest::qWait(100);
     }
     EXPECT_EQ(1, pushed.size());
+
+    // Andy halves it: had a value, now another = high confidence, BPM only
+    m_trackA->trySetBpm(97.53 / 2);
+    trackCollectionManager()->saveTrack(m_trackA);
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    ASSERT_EQ(2, pushed.size());
+    ASSERT_EQ(1, pushed[1].size());
+    const QJsonObject halved = pushed[1][0].toObject();
+    EXPECT_EQ(QStringLiteral("high"), halved.value(QStringLiteral("bpm_conf")).toString());
+    EXPECT_FALSE(halved.contains(QStringLiteral("key")));
 }
 
 } // namespace

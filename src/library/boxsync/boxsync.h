@@ -82,11 +82,17 @@ using BpmKeyMap = QHash<QString, BpmKey>; // track location -> values
 /// field to send. A field counts only if Mixxx HAS a value now (a cleared BPM or key is
 /// never sent) and it differs from the baseline (BPM by more than 0.001; a song missing
 /// from the baseline = new, both fields). Sorted by location.
+/// CP155 confidence (Andy 2026-12-04): a field that HAD a value in the baseline and now
+/// has a different one = Andy adjusted it ("high": the box writes DB + MP3). A value
+/// that is new (song new, or the field was empty) = Mixxx's analysis ("low": the box
+/// keeps it in its DB only, as bpm_auto / key_auto, never in the MP3).
 struct BpmKeyChange {
     QString location;
     BpmKey value;
     bool hasBpm = false;
     bool hasKey = false;
+    bool bpmHigh = false;
+    bool keyHigh = false;
 };
 QList<BpmKeyChange> bpmKeyChanges(const BpmKeyMap& baseline, const BpmKeyMap& current);
 
@@ -272,6 +278,7 @@ class BoxSync : public QObject {
     boxsync::PushOutcome m_push;
     int m_pushNoRelpath = 0;  // outside library_root: can't be sent
     int m_bpmKeyQueued = 0;   // CP154: BPM/key changes added to the outbox this sync
+    int m_bpmKeyAdjusted = 0; // CP155: of those, changed by Andy (high confidence)
     bool m_bpmKeyBaselineCreated = false; // CP154: first run, snapshot only
     QString m_bpmKeyProblem;  // CP154: why BPM/key changes could not be queued
     int m_pushArchived = 0;
