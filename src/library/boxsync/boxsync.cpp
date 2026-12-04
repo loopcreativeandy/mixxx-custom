@@ -10,6 +10,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHash>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -23,6 +24,7 @@
 #include <QNetworkRequest>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -30,6 +32,7 @@
 #include <QUrlQuery>
 #include <QUuid>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -39,8 +42,10 @@
 #include "library/trackedits/tagedit.h"
 #include "library/trackcollectionmanager.h"
 #include "moc_boxsync.cpp"
+#include "sources/metadatasourcetaglib.h"
 #include "track/keyutils.h"
 #include "track/track.h"
+#include "track/trackmetadata.h"
 #include "track/trackref.h"
 #include "util/logger.h"
 
@@ -501,6 +506,179 @@ QJsonObject boxsync::makeBpmKeyEntry(const BpmKeyChange& change,
     return entry;
 }
 
+// ---------- CP156 laptop MP3 scan (TAG_IN_MIXXX_PLAN step 5) ----------
+
+QString boxsync::laptopFilesPath(const QString& settingsPath) {
+    return QDir(settingsPath).filePath(QStringLiteral("track_edits/laptop_files.json"));
+}
+
+bool boxsync::readLaptopFiles(const QString& settingsPath, LaptopFileMap* pMap) {
+    QFile file(laptopFilesPath(settingsPath));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject()) {
+        return false;
+    }
+    const QJsonObject files = doc.object().value(QStringLiteral("files")).toObject();
+    LaptopFileMap map;
+    for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
+        const QJsonArray row = it.value().toArray();
+        LaptopFile state;
+        state.size = row.at(0).toInteger(-1);
+        state.mtimeMs = row.at(1).toInteger(0);
+        state.comment = row.at(2).toString();
+        state.grouping = row.at(3).toString();
+        map.insert(it.key(), state);
+    }
+    *pMap = map;
+    return true;
+}
+
+bool boxsync::writeLaptopFiles(const QString& settingsPath, const LaptopFileMap& map) {
+    const QString path = laptopFilesPath(settingsPath);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        return false;
+    }
+    QJsonObject files;
+    for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
+        files.insert(it.key(),
+                QJsonArray{it.value().size,
+                        it.value().mtimeMs,
+                        it.value().comment,
+                        it.value().grouping});
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    file.write(QJsonDocument(QJsonObject{{QStringLiteral("files"), files}})
+                    .toJson(QJsonDocument::Compact));
+    return file.commit();
+}
+
+QJsonObject boxsync::laptopFileEntry(const QString& relpath,
+        const QString& location,
+        const LaptopFile& before,
+        const LaptopFile& now,
+        const QString& artist,
+        const QString& title,
+        const QDateTime& time) {
+    // tag_normalize.DATED_TIER_RE: a dated rating goes in "rates" (one per day on the box)
+    static const QRegularExpression kDatedTier(QStringLiteral("^([SABCD])\\1{2}(\\d{6})$"));
+    const QStringList oldTags = mixxx::trackedits::handTags(before.comment);
+    const QStringList newTags = mixxx::trackedits::handTags(now.comment);
+    QStringList add;
+    QJsonObject rates;
+    for (const QString& tag : newTags) {
+        if (oldTags.contains(tag)) {
+            continue;
+        }
+        const QRegularExpressionMatch dated = kDatedTier.match(tag);
+        if (dated.hasMatch()) {
+            rates.insert(dated.captured(2), dated.captured(1));
+        } else {
+            add << tag;
+        }
+    }
+    QStringList remove;
+    for (const QString& tag : oldTags) {
+        if (!newTags.contains(tag)) {
+            remove << tag;
+        }
+    }
+    const QString oldEnergy = mixxx::trackedits::handEnergy(before.grouping);
+    const QString newEnergy = mixxx::trackedits::handEnergy(now.grouping);
+    const bool energyChanged = oldEnergy != newEnergy;
+    if (add.isEmpty() && remove.isEmpty() && rates.isEmpty() && !energyChanged) {
+        return {};
+    }
+    QJsonObject entry;
+    entry[QStringLiteral("id")] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    entry[QStringLiteral("relpath")] = relpath;
+    entry[QStringLiteral("location")] = location;
+    entry[QStringLiteral("artist")] = artist;
+    entry[QStringLiteral("title")] = title;
+    entry[QStringLiteral("time")] = time.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"));
+    entry[QStringLiteral("source")] = QStringLiteral("laptop-file");
+    entry[QStringLiteral("add")] = QJsonArray::fromStringList(add);
+    entry[QStringLiteral("remove")] = QJsonArray::fromStringList(remove);
+    if (!rates.isEmpty()) {
+        entry[QStringLiteral("rates")] = rates;
+    }
+    if (energyChanged) {
+        entry[QStringLiteral("energy")] = newEnergy; // "" = his energy code was removed
+    }
+    entry[QStringLiteral("base_comment")] = before.comment;
+    entry[QStringLiteral("base_grouping")] = before.grouping;
+    return entry;
+}
+
+boxsync::LaptopScan boxsync::scanLaptopFiles(const QString& libraryRoot,
+        const LaptopFileMap& cache,
+        bool remember,
+        const QDateTime& time) {
+    LaptopScan scan;
+    const QString root = QDir::cleanPath(libraryRoot);
+    if (root.isEmpty() || !QDir(root).exists()) {
+        return scan;
+    }
+    QDirIterator it(root, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        if (!path.endsWith(QStringLiteral(".mp3"), Qt::CaseInsensitive)) {
+            continue;
+        }
+        const QString relpath = relpathOf(root, path);
+        if (relpath.isEmpty()) {
+            continue; // the box couldn't take it anyway
+        }
+        ++scan.filesSeen;
+        const QFileInfo info(path);
+        const qint64 size = info.size();
+        const qint64 mtimeMs = info.lastModified().toMSecsSinceEpoch();
+        const auto cached = cache.constFind(relpath);
+        const bool known = cached != cache.constEnd();
+        if (known && cached.value().size == size && cached.value().mtimeMs == mtimeMs) {
+            scan.files.insert(relpath, cached.value());
+            continue;
+        }
+        mixxx::TrackMetadata metadata;
+        const auto imported =
+                mixxx::MetadataSourceTagLib(path, QStringLiteral("mp3"))
+                        .importTrackMetadataAndCoverImage(&metadata, nullptr, false);
+        if (imported.first != mixxx::MetadataSource::ImportResult::Succeeded) {
+            ++scan.unreadable;
+            if (known) {
+                scan.files.insert(relpath, cached.value()); // try again next scan
+            }
+            continue;
+        }
+        ++scan.filesRead;
+        LaptopFile now;
+        now.size = size;
+        now.mtimeMs = mtimeMs;
+        now.comment = metadata.getTrackInfo().getComment();
+        now.grouping = metadata.getTrackInfo().getGrouping();
+        if (known && !remember) {
+            const QJsonObject entry = laptopFileEntry(relpath,
+                    path,
+                    cached.value(),
+                    now,
+                    metadata.getTrackInfo().getArtist(),
+                    metadata.getTrackInfo().getTitle(),
+                    time);
+            if (!entry.isEmpty()) {
+                scan.entries.append(entry);
+            }
+        }
+        scan.files.insert(relpath, now);
+    }
+    return scan;
+}
+
 void BoxSync::startAutomatic() {
     if (m_state == State::Idle || m_state == State::Done || m_state == State::Unreachable ||
             m_state == State::Failed) {
@@ -566,6 +744,10 @@ void BoxSync::start() {
     m_bpmKeyAdjusted = 0;
     m_bpmKeyBaselineCreated = false;
     m_bpmKeyProblem.clear();
+    m_laptopQueued = 0;
+    m_laptopRemembered = -1;
+    m_laptopUnreadable = 0;
+    m_laptopProblem.clear();
     m_pushArchived = 0;
     m_pushArchiveFailed = false;
     m_pullTags = true;
@@ -615,7 +797,7 @@ void BoxSync::tryNextUrl() {
         if (pReply->error() == QNetworkReply::NoError && status == 200) {
             m_baseUrl = base;
             kLogger.info() << "box reachable at url #" << m_urlIndex + 1;
-            pushEdits(); // CP153: Mixxx edits go up first, then the pull question
+            scanLaptopFilesThenPush(); // CP156 scan, CP153: edits go up first, then the pull question
             return;
         }
         if (status == 401) {
@@ -626,6 +808,74 @@ void BoxSync::tryNextUrl() {
         ++m_urlIndex;
         tryNextUrl();
     });
+}
+
+// ---------- CP156 laptop MP3 scan (TAG_IN_MIXXX_PLAN step 5) ----------
+
+void BoxSync::scanLaptopFilesThenPush() {
+    const QString settingsPath = m_pConfig->getSettingsPath();
+    if (m_libraryRoot.isEmpty()) {
+        pushEdits();
+        return;
+    }
+    boxsync::LaptopFileMap cache;
+    bool remember = false;
+    if (!boxsync::readLaptopFiles(settingsPath, &cache)) {
+        if (QFileInfo::exists(boxsync::laptopFilesPath(settingsPath))) {
+            // unreadable: don't guess, don't overwrite (Andy can look at it)
+            m_laptopProblem = tr("the laptop file list (laptop_files.json) is unreadable");
+            pushEdits();
+            return;
+        }
+        remember = true; // first scan: only remember what the files hold now
+    }
+    setState(State::Pushing,
+            remember ? tr("First look at the MP3s on this computer (reads every file once)…")
+                     : tr("Checking the MP3s on this computer for tag changes…"));
+    auto* pWatcher = new QFutureWatcher<boxsync::LaptopScan>(this);
+    connect(pWatcher,
+            &QFutureWatcher<boxsync::LaptopScan>::finished,
+            this,
+            [this, pWatcher, remember] {
+                pWatcher->deleteLater();
+                onLaptopScanDone(pWatcher->result(), remember);
+            });
+    const QString root = m_libraryRoot;
+    const QDateTime now = QDateTime::currentDateTime();
+    // Copies only: the worker never touches BoxSync or the Mixxx library.
+    pWatcher->setFuture(QtConcurrent::run([root, cache, remember, now] {
+        return boxsync::scanLaptopFiles(root, cache, remember, now);
+    }));
+}
+
+void BoxSync::onLaptopScanDone(const boxsync::LaptopScan& scan, bool remember) {
+    const QString settingsPath = m_pConfig->getSettingsPath();
+    m_laptopUnreadable = scan.unreadable;
+    kLogger.info() << "laptop scan:" << scan.filesSeen << "MP3s," << scan.filesRead << "read,"
+                   << scan.entries.size() << "changed," << scan.unreadable << "unreadable"
+                   << (remember ? "(first scan)" : "");
+    if (!scan.entries.isEmpty() &&
+            !mixxx::trackedits::appendToOutbox(settingsPath, scan.entries)) {
+        // the list stays as it was: the same changes are found again next sync
+        m_laptopProblem = tr("could not write laptop file changes to the outbox");
+        pushEdits();
+        return;
+    }
+    // The outbox owns the changes now. A failed list write only means they are
+    // queued again next time (the box takes the same add/remove twice: a no-op).
+    if (!boxsync::writeLaptopFiles(settingsPath, scan.files)) {
+        kLogger.warning() << "could not save the laptop file list";
+        if (remember) {
+            m_laptopProblem = tr("could not save the laptop file list");
+        }
+    } else if (remember) {
+        m_laptopRemembered = scan.filesSeen;
+    }
+    m_laptopQueued = static_cast<int>(scan.entries.size());
+    if (m_laptopQueued > 0) {
+        emit outboxChanged();
+    }
+    pushEdits();
 }
 
 // ---------- CP154 BPM/key push (TAG_IN_MIXXX_PLAN step 4) ----------
@@ -1570,6 +1820,24 @@ void BoxSync::finish() {
     if (!m_bpmKeyProblem.isEmpty()) {
         parts << tr("BPM/key not sent: %1").arg(m_bpmKeyProblem);
     }
+    // CP156: laptop MP3s (their edits are counted in the lines above as well).
+    if (m_laptopQueued > 0) {
+        parts << tr("%n MP3(s) retagged on this computer: their tag changes went along", "",
+                m_laptopQueued);
+    }
+    if (m_laptopRemembered >= 0) {
+        parts << tr("laptop MP3s: %n file(s) remembered, tag changes made on this computer "
+                    "from now on go to the box",
+                "",
+                m_laptopRemembered);
+    }
+    if (m_laptopUnreadable > 0) {
+        parts << tr("%n MP3(s) on this computer could not be read, tried again next sync", "",
+                m_laptopUnreadable);
+    }
+    if (!m_laptopProblem.isEmpty()) {
+        parts << tr("laptop MP3 changes not sent: %1").arg(m_laptopProblem);
+    }
     if (m_pushArchiveFailed) {
         parts << tr("could not move confirmed edits to the archive - they are re-sent next "
                     "sync (harmless)");
@@ -1636,7 +1904,7 @@ void BoxSync::finish() {
             m_uploaded == 0 && m_uploadDuplicates == 0 && m_uploadExisting == 0 &&
             m_failedUploads == 0 && m_declinedUploads == 0 && m_sideFilesUpdated.isEmpty() &&
             m_sideFilesParked.isEmpty() && m_failedSideFiles == 0 && !m_backupFailed &&
-            m_bpmKeyProblem.isEmpty();
+            m_bpmKeyProblem.isEmpty() && m_laptopProblem.isEmpty();
     const bool quiet = m_quiet;
     m_quiet = false;
     if (nothingChanged && quiet) {

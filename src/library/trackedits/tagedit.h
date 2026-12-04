@@ -70,6 +70,10 @@ bool isKnownTag(const QString& tag, const QStringList& tagList);
 /// ignored; allowed distance 1 for short words, 2 from 6 letters on.
 QString didYouMean(const QString& tag, const QStringList& tagList);
 
+/// The hand energy digit of a GROUPING value ("77777 high energy" -> "7"), empty if
+/// none (tag_edits.hand_energy).
+QString handEnergy(const QString& grouping);
+
 /// The comment after the edit (local preview of tag_edits.new_comment).
 /// `date` = yyMMdd for a dated rating.
 QString applyToComment(const QString& comment, const TagEdit& edit, const QString& date);

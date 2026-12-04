@@ -15,8 +15,10 @@
 
 #include "library/boxsync/boxsync.h"
 #include "library/trackedits/tagedit.h"
+#include "sources/metadatasourcetaglib.h"
 #include "test/librarytest.h"
 #include "track/track.h"
+#include "track/trackmetadata.h"
 
 // andy-custom CP153 (TAG_IN_MIXXX_PLAN step 3): Ctrl+B pushes the outbox first, then asks
 // what to load from the box. The real BoxSync against a tiny fake box on localhost.
@@ -528,6 +530,161 @@ TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
     const QJsonObject halved = pushed[1][0].toObject();
     EXPECT_EQ(QStringLiteral("high"), halved.value(QStringLiteral("bpm_conf")).toString());
     EXPECT_FALSE(halved.contains(QStringLiteral("key")));
+}
+
+// ---------- CP156 laptop MP3 scan (step 5) ----------
+
+TEST(BoxSyncLaptopFileTest, DiffsTheFilesOwnTagsOnly) {
+    boxsync::LaptopFile before;
+    before.comment = QStringLiteral("AAAAA, Fusion!, Pop!, clawybright42, AndySTTT");
+    before.grouping = QStringLiteral("77777 high energy");
+    boxsync::LaptopFile now = before;
+    const QDateTime time(QDate(2026, 12, 4), QTime(1, 50));
+
+    // only reordered / machine field changed / AndyS token gone -> nothing to send
+    now.comment = QStringLiteral("Pop!, AAAAA, Fusion!, clawybright55");
+    EXPECT_TRUE(boxsync::laptopFileEntry(
+            QStringLiteral("2026/a.mp3"), QStringLiteral("/l/2026/a.mp3"), before, now, {}, {}, time)
+                    .isEmpty());
+
+    // a tagger run: +Sad!, -Pop!, a dated rating, energy 7 -> 5
+    now.comment = QStringLiteral("AAAAA, Fusion!, Sad!, BBB261204, clawybright42");
+    now.grouping = QStringLiteral("55555 midlevel energy");
+    const QJsonObject entry = boxsync::laptopFileEntry(QStringLiteral("2026/a.mp3"),
+            QStringLiteral("/l/2026/a.mp3"),
+            before,
+            now,
+            QStringLiteral("Artist"),
+            QStringLiteral("Title"),
+            time);
+    ASSERT_FALSE(entry.isEmpty());
+    EXPECT_EQ(QJsonArray{QStringLiteral("Sad!")}, entry.value(QStringLiteral("add")).toArray());
+    EXPECT_EQ(QJsonArray{QStringLiteral("Pop!")}, entry.value(QStringLiteral("remove")).toArray());
+    EXPECT_EQ(QStringLiteral("B"),
+            entry.value(QStringLiteral("rates")).toObject().value(QStringLiteral("261204")).toString());
+    EXPECT_EQ(QStringLiteral("5"), entry.value(QStringLiteral("energy")).toString());
+    EXPECT_EQ(QStringLiteral("laptop-file"), entry.value(QStringLiteral("source")).toString());
+    EXPECT_EQ(before.comment, entry.value(QStringLiteral("base_comment")).toString());
+    EXPECT_FALSE(entry.contains(QStringLiteral("bpm")));
+    // the box gets only its own keys
+    const QJsonObject wire = boxsync::wireEntry(entry, QStringLiteral("/l"));
+    EXPECT_FALSE(wire.contains(QStringLiteral("source")));
+    EXPECT_FALSE(wire.contains(QStringLiteral("location")));
+    EXPECT_EQ(QStringLiteral("2026/a.mp3"), wire.value(QStringLiteral("relpath")).toString());
+
+    // energy code removed on the laptop -> "" (the box removes it too)
+    now = before;
+    now.grouping = QString();
+    const QJsonObject cleared = boxsync::laptopFileEntry(
+            QStringLiteral("2026/a.mp3"), QStringLiteral("/l/2026/a.mp3"), before, now, {}, {}, time);
+    ASSERT_TRUE(cleared.contains(QStringLiteral("energy")));
+    EXPECT_EQ(QString(), cleared.value(QStringLiteral("energy")).toString());
+    EXPECT_TRUE(cleared.value(QStringLiteral("add")).toArray().isEmpty());
+}
+
+TEST(BoxSyncLaptopFileTest, ListRoundTrip) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    boxsync::LaptopFileMap map;
+    map.insert(QStringLiteral("2026/a.mp3"),
+            boxsync::LaptopFile{12345678901LL,
+                    1764800000123LL,
+                    QStringLiteral("Fusion!, \U0001F99E x"),
+                    QStringLiteral("77777 high energy")});
+    boxsync::LaptopFileMap back;
+    EXPECT_FALSE(boxsync::readLaptopFiles(dir.path(), &back));
+    ASSERT_TRUE(boxsync::writeLaptopFiles(dir.path(), map));
+    ASSERT_TRUE(boxsync::readLaptopFiles(dir.path(), &back));
+    ASSERT_EQ(1, back.size());
+    const boxsync::LaptopFile& a = back.value(QStringLiteral("2026/a.mp3"));
+    EXPECT_EQ(12345678901LL, a.size);
+    EXPECT_EQ(1764800000123LL, a.mtimeMs);
+    EXPECT_EQ(QStringLiteral("Fusion!, \U0001F99E x"), a.comment);
+    EXPECT_EQ(QStringLiteral("77777 high energy"), a.grouping);
+}
+
+namespace {
+void writeFileTags(const QString& path, const QString& comment, const QString& grouping) {
+    mixxx::TrackMetadata metadata;
+    metadata.refTrackInfo().setTitle(QStringLiteral("Title"));
+    metadata.refTrackInfo().setComment(comment);
+    metadata.refTrackInfo().setGrouping(grouping);
+    const auto exported = mixxx::MetadataSourceTagLib(path, QStringLiteral("mp3"))
+                                  .exportTrackMetadata(metadata);
+    ASSERT_EQ(mixxx::MetadataSource::ExportResult::Succeeded, exported.first);
+}
+} // namespace
+
+TEST_F(BoxSyncPushFlowTest, LaptopScanRemembersFirstThenSendsFileTagChanges) {
+    QList<QJsonArray> pushed;
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            const QJsonArray edits =
+                    QJsonDocument::fromJson(r.body).object().value(QStringLiteral("edits")).toArray();
+            pushed.append(edits);
+            QJsonArray results;
+            for (const auto& e : edits) {
+                results.append(QJsonObject{{"id", e.toObject().value(QStringLiteral("id"))},
+                        {"status", "confirmed"},
+                        {"comment", "Fusion!, Pop!"},
+                        {"grouping", "77777 high energy"}});
+            }
+            return {200, QJsonObject{{"rev", 2}, {"results", results}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    writeFileTags(m_pathA, QStringLiteral("Fusion!"), QString());
+    writeFileTags(m_pathB, QStringLiteral("Fusion!"), QString());
+    {
+        // first sync with this build: the files are only remembered
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_TRUE(pushed.isEmpty());
+    boxsync::LaptopFileMap files;
+    ASSERT_TRUE(boxsync::readLaptopFiles(settingsPath(), &files));
+    EXPECT_EQ(2, files.size());
+    EXPECT_EQ(QStringLiteral("Fusion!"), files.value(QStringLiteral("2026/a.mp3")).comment);
+
+    // a tagger on the laptop changes song A's file
+    QTest::qWait(20); // a different mtime even on coarse clocks
+    writeFileTags(m_pathA, QStringLiteral("Fusion!, Pop!"), QStringLiteral("77777 high energy"));
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+        EXPECT_EQ(0, sync.unsyncedCount()); // confirmed -> archived
+    }
+    ASSERT_EQ(1, pushed.size());
+    ASSERT_EQ(1, pushed[0].size()); // only song A
+    const QJsonObject sent = pushed[0][0].toObject();
+    EXPECT_EQ(QStringLiteral("2026/a.mp3"), sent.value(QStringLiteral("relpath")).toString());
+    EXPECT_EQ(QJsonArray{QStringLiteral("Pop!")}, sent.value(QStringLiteral("add")).toArray());
+    EXPECT_TRUE(sent.value(QStringLiteral("remove")).toArray().isEmpty());
+    EXPECT_EQ(QStringLiteral("7"), sent.value(QStringLiteral("energy")).toString());
+    EXPECT_FALSE(sent.contains(QStringLiteral("source")));
+    // the Mixxx row took the box's answer
+    EXPECT_EQ(QStringLiteral("Fusion!, Pop!"), m_trackA->getComment());
+    EXPECT_EQ(QStringLiteral("77777 high energy"), m_trackA->getGrouping());
+
+    // nothing changed since -> nothing sent again
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_EQ(1, pushed.size());
 }
 
 } // namespace

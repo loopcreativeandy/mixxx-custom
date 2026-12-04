@@ -311,6 +311,11 @@ QString applyToGrouping(const QString& grouping, const QString& energy) {
     return rest.isEmpty() ? code : code + QChar(' ') + rest;
 }
 
+QString handEnergy(const QString& grouping) {
+    const QRegularExpressionMatch match = kHandEnergyRe.match(grouping);
+    return match.hasMatch() ? match.captured(1) : QString();
+}
+
 QJsonObject makeOutboxEntry(const TagEdit& edit,
         const QString& location,
         const QString& relpath,

@@ -111,6 +111,57 @@ QJsonObject makeBpmKeyEntry(const BpmKeyChange& change,
         const QString& artist,
         const QString& title,
         const QDateTime& time);
+
+/// CP156 (TAG_IN_MIXXX_PLAN step 5, laptop MP3 scan): an MP3 under library_root as
+/// last seen on this computer - size + mtime to spot a change, and the FILE's own
+/// comment / grouping at that time (what a tagger run on the laptop is diffed against).
+struct LaptopFile {
+    qint64 size = -1;
+    qint64 mtimeMs = 0;
+    QString comment;
+    QString grouping;
+};
+using LaptopFileMap = QHash<QString, LaptopFile>; // relpath -> state
+
+/// <settings>/track_edits/laptop_files.json. Missing = first scan: remember only.
+QString laptopFilesPath(const QString& settingsPath);
+/// False if missing or unreadable (*pMap untouched then).
+bool readLaptopFiles(const QString& settingsPath, LaptopFileMap* pMap);
+/// Atomic (QSaveFile); false if not written.
+bool writeLaptopFiles(const QString& settingsPath, const LaptopFileMap& map);
+
+/// The outbox entry for a file whose tags changed ON THIS COMPUTER (e.g. a tagger
+/// run), from ITS old tags to ITS new tags - never against the box or the Mixxx row
+/// (a laptop copy is older than a box-rewritten file; diffing those would undo box
+/// edits). Hand tags only (machine fields and the AndyS token are ignored): new ones
+/// -> add (a dated rating LLLyymmdd -> rates), gone ones -> remove; the hand energy
+/// code in GROUPING changed -> energy ("" = removed). No BPM / key (Mixxx is the BPM
+/// source). source "laptop-file", base_comment / base_grouping = the old file values.
+/// Empty object if nothing of that changed (e.g. only reordered, or other frames).
+QJsonObject laptopFileEntry(const QString& relpath,
+        const QString& location,
+        const LaptopFile& before,
+        const LaptopFile& now,
+        const QString& artist,
+        const QString& title,
+        const QDateTime& time);
+
+/// Result of one scan of library_root (runs in a worker thread: touches no Mixxx state).
+struct LaptopScan {
+    LaptopFileMap files;        // the new cache (all MP3s found)
+    QList<QJsonObject> entries; // outbox entries for files changed on this computer
+    int filesSeen = 0;
+    int filesRead = 0;          // tags (re-)read: new or size/mtime moved
+    int unreadable = 0;         // tags could not be read: old state kept, tried again
+};
+/// Walks `libraryRoot` (*.mp3, case-insensitive), stats every file and reads the tags
+/// only of files that are new or whose size / mtime moved. With `remember` (first scan,
+/// no cache yet) nothing is diffed. A file without a cache entry (new download, new
+/// recording) is only remembered.
+LaptopScan scanLaptopFiles(const QString& libraryRoot,
+        const LaptopFileMap& cache,
+        bool remember,
+        const QDateTime& time);
 } // namespace boxsync
 
 /// andy-custom CP134 (IDEA-21): pull Andy's tags (and new songs) from the tag
@@ -228,6 +279,9 @@ class BoxSync : public QObject {
     void tryNextUrl();
     // CP153 push-first: outbox -> box, per-id confirm, archive, Mixxx rows := box answer.
     void queueBpmKeyChanges();
+    // CP156: laptop MP3 scan (worker thread), then queueBpmKeyChanges + push.
+    void scanLaptopFilesThenPush();
+    void onLaptopScanDone(const boxsync::LaptopScan& scan, bool remember);
     void pushEdits();
     void pushNextBatch();
     void finishPush(const QString& error);
@@ -281,6 +335,10 @@ class BoxSync : public QObject {
     int m_bpmKeyAdjusted = 0; // CP155: of those, changed by Andy (high confidence)
     bool m_bpmKeyBaselineCreated = false; // CP154: first run, snapshot only
     QString m_bpmKeyProblem;  // CP154: why BPM/key changes could not be queued
+    int m_laptopQueued = 0;          // CP156: laptop file tag changes added to the outbox
+    int m_laptopRemembered = -1;     // CP156: first scan: files remembered (-1 = not a first scan)
+    int m_laptopUnreadable = 0;      // CP156: MP3s whose tags could not be read
+    QString m_laptopProblem;         // CP156: why laptop changes could not be queued
     int m_pushArchived = 0;
     bool m_pushArchiveFailed = false;
     // CP153 pull choice
