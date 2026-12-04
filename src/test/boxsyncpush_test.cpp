@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPushButton>
+#include <QUrlQuery>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -40,8 +41,11 @@ class FakeBox : public QObject {
   public:
     using Handler = std::function<QPair<int, QJsonObject>(const Request&)>;
 
-    explicit FakeBox(Handler handler)
-            : m_handler(std::move(handler)) {
+    /// helloKey: the token this server "knows" for the CP161 hello proof (an
+    /// impostor uses another one).
+    explicit FakeBox(Handler handler, QByteArray helloKey = kToken)
+            : m_handler(std::move(handler)),
+              m_helloKey(std::move(helloKey)) {
         m_server.listen(QHostAddress::LocalHost, 0);
         connect(&m_server, &QTcpServer::newConnection, this, [this] {
             while (QTcpSocket* pSocket = m_server.nextPendingConnection()) {
@@ -66,6 +70,14 @@ class FakeBox : public QObject {
     QList<Request> requests() const {
         return m_requests;
     }
+    /// CP161: /api/hello requests (not in paths()).
+    int hellos() const {
+        return m_hellos;
+    }
+    /// CP161: any request at all carried an Authorization header.
+    bool sawToken() const {
+        return m_sawToken;
+    }
 
   private:
     void onData(QTcpSocket* pSocket) {
@@ -85,9 +97,9 @@ class FakeBox : public QObject {
             }
             // header names are case-insensitive; Qt 6.8 (CI buildenv) sends
             // them lowercase ("authorization:"), newer Qt keeps the case (CP157)
-            if (lower.startsWith("authorization:") &&
-                    line.trimmed().mid(14).trimmed() == "Bearer " + kToken) {
-                authorized = true;
+            if (lower.startsWith("authorization:")) {
+                m_sawToken = true;
+                authorized = line.trimmed().mid(14).trimmed() == "Bearer " + kToken;
             }
         }
         if (buffer.size() < headerEnd + 4 + length) {
@@ -98,10 +110,27 @@ class FakeBox : public QObject {
                 QString::fromUtf8(first.value(1)).section(QChar('?'), 0, 0),
                 buffer.mid(headerEnd + 4, length)};
         m_buffers.remove(pSocket);
+        if (request.path == QStringLiteral("/api/hello")) {
+            // CP161: the box proves it knows the token, no token needed here
+            ++m_hellos;
+            const QByteArray nonce =
+                    QUrlQuery(QUrl(QString::fromUtf8(first.value(1))))
+                            .queryItemValue(QStringLiteral("n"))
+                            .toLatin1();
+            answer(pSocket,
+                    200,
+                    QJsonObject{{"proof",
+                            QString::fromLatin1(boxsync::helloProof(m_helloKey, nonce))}});
+            return;
+        }
         m_requests.append(request);
         const auto [status, json] = authorized
                 ? m_handler(request)
                 : QPair<int, QJsonObject>{401, QJsonObject{{"error", "token"}}};
+        answer(pSocket, status, json);
+    }
+
+    static void answer(QTcpSocket* pSocket, int status, const QJsonObject& json) {
         const QByteArray body = QJsonDocument(json).toJson(QJsonDocument::Compact);
         pSocket->write("HTTP/1.1 " + QByteArray::number(status) +
                 " X\r\nContent-Type: application/json\r\nContent-Length: " +
@@ -110,6 +139,9 @@ class FakeBox : public QObject {
     }
 
     Handler m_handler;
+    QByteArray m_helloKey;
+    int m_hellos = 0;
+    bool m_sawToken = false;
     QTcpServer m_server;
     QHash<QTcpSocket*, QByteArray> m_buffers;
     QList<Request> m_requests;
@@ -309,6 +341,34 @@ TEST_F(BoxSyncPushFlowTest, PushConfirmsArchivesAndTakesTheBoxValues) {
     EXPECT_EQ(1, sync.unsyncedCount());
 }
 
+// CP161 (pre-gig review 2026-12-04, public Wi-Fi): a server that can't prove it
+// knows the token - another device at the box's address on a venue network -
+// gets no token, no edits and no DB backup; the edits stay for the real box.
+TEST_F(BoxSyncPushFlowTest, ImpostorBoxNeverGetsTheToken) {
+    const QStringList ids = writeOutbox();
+    FakeBox box(defaultAnswer, QByteArrayLiteral("not-the-real-token"));
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(200);
+    EXPECT_EQ(1, box.hellos());
+    EXPECT_TRUE(box.paths().isEmpty()) << box.paths().join(QChar(' ')).toStdString();
+    EXPECT_FALSE(box.sawToken());
+    EXPECT_EQ(ids, outboxIds());
+}
+
+TEST(BoxSyncHelloTest, ProofIsHmacSha256OfTheNonce) {
+    // python: hmac.new(b"tok", b"tagdb-hello:00ff", hashlib.sha256).hexdigest()
+    // (= what the box server's /api/hello answers)
+    const QByteArray proof = boxsync::helloProof("tok", "00ff");
+    EXPECT_EQ(QByteArrayLiteral(
+                      "71595ce9440d0bf6756fba1ae6836f2090434ebc330adc1eb04ac189881a4134"),
+            proof);
+    EXPECT_NE(proof, boxsync::helloProof("tok2", "00ff"));
+    EXPECT_NE(proof, boxsync::helloProof("tok", "00fe"));
+}
+
 TEST_F(BoxSyncPushFlowTest, FailedPushStopsBeforeThePull) {
     const QStringList ids = writeOutbox();
     FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
@@ -323,6 +383,7 @@ TEST_F(BoxSyncPushFlowTest, FailedPushStopsBeforeThePull) {
     ASSERT_TRUE(waitForEnd());
     QTest::qWait(200);
     EXPECT_EQ(QStringList({QStringLiteral("/api/info"), QStringLiteral("/api/edits")}), box.paths());
+    EXPECT_EQ(1, box.hellos()); // CP161: proof first, once
     EXPECT_EQ(ids, outboxIds()); // nothing lost, nothing archived
     EXPECT_FALSE(QFile::exists(te::archiveFilePath(settingsPath(), QDate::currentDate())));
     EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());

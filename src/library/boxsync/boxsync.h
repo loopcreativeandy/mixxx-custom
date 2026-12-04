@@ -39,6 +39,12 @@ QString localPathInside(const QString& libraryRoot, const QString& relpath);
 /// trailing '/'. Empty if unset.
 QString libraryRootOf(const QJsonObject& config);
 
+/// CP161 (pre-gig review 2026-12-04, public Wi-Fi): what the box must answer to
+/// GET /api/hello?n=<nonceHex> = hex HMAC-SHA256(token, "tagdb-hello:" + nonceHex).
+/// Mixxx sends the token only to a URL whose server gave this proof, so a device
+/// answering at the box's LAN address or name on a venue network never sees it.
+QByteArray helloProof(const QByteArray& token, const QByteArray& nonceHex);
+
 /// CP152: library_root of <settingsPath>/boxsync.json, empty if the file is missing
 /// or has none. For outbox entries (tag edits made in Mixxx).
 QString configuredLibraryRoot(const QString& settingsPath);
@@ -277,6 +283,8 @@ class BoxSync : public QObject {
     void loadState();
     void saveState(qint64 lastRev);
     void tryNextUrl();
+    // CP161: only after the hello proof - the first request that carries the token.
+    void requestInfo(const QString& base);
     // CP153 push-first: outbox -> box, per-id confirm, archive, Mixxx rows := box answer.
     void queueBpmKeyChanges();
     // CP156: laptop MP3 scan (worker thread), then queueBpmKeyChanges + push.
@@ -351,6 +359,9 @@ class BoxSync : public QObject {
     QString m_message;
     int m_urlIndex;
     bool m_sawUnauthorized;
+    // CP161: something answered at a box URL but gave no / a wrong hello proof
+    bool m_sawUnproven = false;
+    QByteArray m_helloNonce;
     bool m_quiet = false; // automatic sync: dialog hidden until there is something to show
     QString m_baseUrl;
     qint64 m_lastRev;

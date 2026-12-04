@@ -19,11 +19,13 @@
 #include <QKeySequence>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageAuthenticationCode>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSqlError>
@@ -180,6 +182,9 @@ BoxSync::BoxSync(TrackCollectionManager* pTrackCollectionManager,
           m_uploadExisting(0),
           m_failedUploads(0),
           m_declinedUploads(0) {
+    // CP161 (pre-gig review): never follow a redirect - every request carries
+    // the token, and the box itself never redirects.
+    m_pNetwork->setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
     if (isConfigured()) {
         // CP145: side files parked by the last sync (file was locked then).
         QTimer::singleShot(0, this, [this] {
@@ -266,6 +271,11 @@ void BoxSync::saveState(qint64 lastRev) {
     obj.insert(QStringLiteral("last_rev"), lastRev);
     obj.insert(QStringLiteral("box"), m_baseUrl);
     file.write(QJsonDocument(obj).toJson());
+}
+
+QByteArray boxsync::helloProof(const QByteArray& token, const QByteArray& nonceHex) {
+    const QByteArray message = QByteArrayLiteral("tagdb-hello:") + nonceHex;
+    return QMessageAuthenticationCode::hash(message, token, QCryptographicHash::Sha256).toHex();
 }
 
 QString boxsync::libraryRootOf(const QJsonObject& config) {
@@ -759,6 +769,7 @@ void BoxSync::start() {
     m_minFailedRev = std::numeric_limits<qint64>::max();
     m_urlIndex = 0;
     m_sawUnauthorized = false;
+    m_sawUnproven = false;
     m_baseUrl.clear();
     m_quiet = quiet;
     if (!m_quiet) {
@@ -771,6 +782,14 @@ void BoxSync::tryNextUrl() {
     if (m_urlIndex >= m_urls.size()) {
         if (m_sawUnauthorized) {
             setState(State::Failed, tr("The box rejected the token in boxsync.json."));
+            return;
+        }
+        if (m_sawUnproven) {
+            setState(State::Failed,
+                    tr("A server answered at a box address but could not prove it "
+                       "is your box, so nothing was sent. Either the token in "
+                       "boxsync.json is wrong, the box server is too old (no "
+                       "/api/hello), or it is another device on this network."));
             return;
         }
         // Andy: try once, then wait for the "Sync with box now" button.
@@ -787,6 +806,52 @@ void BoxSync::tryNextUrl() {
     }
     const QString base = m_urls.at(m_urlIndex);
     setState(State::Connecting, tr("Connecting to the box (%1 of %2)…").arg(m_urlIndex + 1).arg(m_urls.size()));
+    // CP161 (pre-gig review 2026-12-04, public Wi-Fi): the server proves first
+    // that it knows the token (HMAC of a fresh random nonce, no token sent);
+    // only then does the token go out. A device answering at the box's LAN
+    // address or name on a venue network gets nothing - no token, no edits,
+    // no DB backup - and can't feed tags or side files into the library.
+    quint32 random[8];
+    QRandomGenerator::system()->fillRange(random);
+    m_helloNonce = QByteArray(reinterpret_cast<const char*>(random), sizeof(random)).toHex();
+    QUrl helloUrl(base + QStringLiteral("/api/hello"));
+    helloUrl.setQuery(QStringLiteral("n=") + QString::fromLatin1(m_helloNonce));
+    QNetworkRequest request(helloUrl);
+    request.setTransferTimeout(kConnectTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::downloadProgress, pReply, [pReply](qint64 received, qint64) {
+        if (received > 4096) {
+            pReply->abort(); // a proof is ~80 bytes - don't buffer junk
+        }
+    });
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, base] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QByteArray proof;
+        if (pReply->error() == QNetworkReply::NoError && status == 200) {
+            proof = QJsonDocument::fromJson(pReply->readAll())
+                            .object()
+                            .value(QStringLiteral("proof"))
+                            .toString()
+                            .toLatin1();
+        }
+        if (!proof.isEmpty() && proof == boxsync::helloProof(m_token, m_helloNonce)) {
+            requestInfo(base);
+            return;
+        }
+        if (status > 0) {
+            // an HTTP server answered there without the proof: other token,
+            // an old box server, or not the box at all
+            m_sawUnproven = true;
+        }
+        kLogger.info() << "url #" << m_urlIndex + 1
+                       << "gave no box proof:" << status << pReply->errorString();
+        ++m_urlIndex;
+        tryNextUrl();
+    });
+}
+
+void BoxSync::requestInfo(const QString& base) {
     QNetworkRequest request(QUrl(base + QStringLiteral("/api/info")));
     request.setRawHeader("Authorization", "Bearer " + m_token);
     request.setTransferTimeout(kConnectTimeoutMs);
