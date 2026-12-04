@@ -78,18 +78,22 @@ TagRoom tagRoom(const QString& audioLocation, const TagLib::String& value) {
 }
 
 bool saveTag(const QString& audioLocation, const TagLib::String& value) {
-    TagLib::FileRef file(TAGLIB_FILENAME_FROM_QSTRING(audioLocation));
-    if (file.isNull()) {
-        return false;
-    }
-    TagLib::PropertyMap properties = file.file()->properties();
-    properties.replace(kTagKey, TagLib::StringList(value));
-    const TagLib::PropertyMap rejected = file.file()->setProperties(properties);
-    if (rejected.contains(kTagKey)) {
-        return false;
-    }
-    if (!file.save()) {
-        return false;
+    {
+        TagLib::FileRef file(TAGLIB_FILENAME_FROM_QSTRING(audioLocation));
+        if (file.isNull()) {
+            return false;
+        }
+        TagLib::PropertyMap properties = file.file()->properties();
+        properties.replace(kTagKey, TagLib::StringList(value));
+        const TagLib::PropertyMap rejected = file.file()->setProperties(properties);
+        if (rejected.contains(kTagKey)) {
+            return false;
+        }
+        if (!file.save()) {
+            return false;
+        }
+        // Closed here: TagLib 1.x on Windows opens files sharing READ only,
+        // so a second open while this writer is still open fails.
     }
     // Some tag types take any key on set but drop it on save; trust only
     // what reads back.
