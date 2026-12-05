@@ -6,6 +6,7 @@
 #include "control/controlobject.h"
 #include "moc_wcuemenupopup.cpp"
 #include "track/antiloop.h"
+#include "track/bargrid.h"
 #include "track/track.h"
 
 void CueTypePushButton::mousePressEvent(QMouseEvent* e) {
@@ -97,11 +98,49 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
             this,
             &WCueMenuPopup::slotAntiLoopToggled);
 
+    // andy-custom IDEA-29 step 3: marker toggles for plain hotcues
+    // (red + label symbol like anti-loops; the pad still jumps there).
+    const struct {
+        mixxx::bargrid::MarkerKind kind;
+        QString objectName;
+        QString tooltip;
+    } markerButtons[3] = {
+            {mixxx::bargrid::MarkerKind::One,
+                    QStringLiteral("CueOneMarkerButton"),
+                    tr("ONE marker: this hotcue is a ONE (downbeat) of the bar grid") +
+                            "\n\n" +
+                            tr("As long as the hotcue exists it is a ONE; moving it moves the "
+                               "ONE. Several ONE markers = bars restart at each of them.")},
+            {mixxx::bargrid::MarkerKind::KeyChange,
+                    QStringLiteral("CueKeyChangeMarkerButton"),
+                    tr("Key-change marker: the key changes here") + "\n\n" +
+                            tr("Shows the key-change warning for this song.")},
+            {mixxx::bargrid::MarkerKind::TempoChange,
+                    QStringLiteral("CueTempoChangeMarkerButton"),
+                    tr("Tempo-change marker: the tempo changes here") + "\n\n" +
+                            tr("Shows the tempo-change warning for this song.")},
+    };
+    for (int i = 0; i < 3; ++i) {
+        const auto kind = markerButtons[i].kind;
+        auto& pButton = m_pMarkerButtons[i];
+        pButton = std::make_unique<QPushButton>(mixxx::bargrid::markerOf(kind), this);
+        pButton->setFixedSize(30, 22);
+        pButton->setToolTip(markerButtons[i].tooltip);
+        pButton->setObjectName(markerButtons[i].objectName);
+        pButton->setCheckable(true);
+        connect(pButton.get(), &QPushButton::clicked, this, [this, kind]() {
+            slotMarkerClicked(static_cast<int>(kind));
+        });
+    }
+
     QHBoxLayout* pLabelLayout = new QHBoxLayout();
     pLabelLayout->addWidget(m_pCueNumber.get());
     pLabelLayout->addStretch(1);
     pLabelLayout->addWidget(m_pCuePosition.get());
     pLabelLayout->addWidget(m_pAntiLoopCue.get()); // andy-custom CP146
+    for (const auto& pButton : m_pMarkerButtons) {
+        pLabelLayout->addWidget(pButton.get()); // andy-custom IDEA-29
+    }
 
     QVBoxLayout* pLeftLayout = new QVBoxLayout();
     pLeftLayout->addLayout(pLabelLayout);
@@ -178,12 +217,22 @@ void WCueMenuPopup::slotUpdate() {
 
         // andy-custom CP142: the anti-loop marker is not part of the
         // editable label; the toggle button shows it instead.
-        m_pEditLabel->setText(andyantiloop::plainLabel(m_pCue->getLabel()));
+        // IDEA-29: same for the ONE / key-change / tempo-change markers.
+        m_pEditLabel->setText(mixxx::bargrid::plainLabel(
+                andyantiloop::plainLabel(m_pCue->getLabel())));
         m_pColorPicker->setSelectedColor(m_pCue->getColor());
         m_pSavedLoopCue->setChecked(m_pCue->getType() == mixxx::CueType::Loop);
         // CP146: only saved loops can be anti-loops; hidden otherwise.
         m_pAntiLoopCue->setVisible(m_pCue->getType() == mixxx::CueType::Loop);
         m_pAntiLoopCue->setChecked(andyantiloop::isAntiLoop(*m_pCue));
+        // IDEA-29: only plain hotcues can be markers.
+        const bool plainHotcue = m_pCue->getType() == mixxx::CueType::HotCue;
+        const auto currentKind = mixxx::bargrid::markerKindOf(m_pCue->getLabel());
+        for (int i = 0; i < 3; ++i) {
+            m_pMarkerButtons[i]->setVisible(plainHotcue);
+            m_pMarkerButtons[i]->setChecked(
+                    static_cast<int>(currentKind) == i + 1);
+        }
     } else {
         m_pTrack.reset();
         m_pCue.reset();
@@ -198,8 +247,13 @@ void WCueMenuPopup::slotEditLabel() {
     VERIFY_OR_DEBUG_ASSERT(m_pCue != nullptr) {
         return;
     }
+    const auto markerKind = mixxx::bargrid::markerKindOf(m_pCue->getLabel());
     if (andyantiloop::isAntiLoop(*m_pCue)) {
         m_pCue->setLabel(andyantiloop::markedLabel(m_pEditLabel->text().trimmed()));
+    } else if (markerKind != mixxx::bargrid::MarkerKind::None) {
+        // andy-custom IDEA-29: keep the marker symbol in front.
+        m_pCue->setLabel(mixxx::bargrid::markedLabel(
+                markerKind, m_pEditLabel->text().trimmed()));
     } else {
         m_pCue->setLabel(m_pEditLabel->text());
     }
@@ -221,6 +275,33 @@ void WCueMenuPopup::slotAntiLoopToggled() {
         m_pCue->setColor(defaultLoopColor());
     }
     slotUpdate();
+}
+
+void WCueMenuPopup::slotMarkerClicked(int kind) {
+    VERIFY_OR_DEBUG_ASSERT(m_pCue != nullptr) {
+        return;
+    }
+    const auto clicked = static_cast<mixxx::bargrid::MarkerKind>(kind);
+    const auto current = mixxx::bargrid::markerKindOf(m_pCue->getLabel());
+    // Clicking the active marker removes the flag; another one replaces it.
+    const auto target = clicked == current ? mixxx::bargrid::MarkerKind::None : clicked;
+    mixxx::bargrid::setMarker(m_pCue.get(), target, defaultHotcueColor());
+    slotUpdate();
+}
+
+mixxx::RgbColor WCueMenuPopup::defaultHotcueColor() const {
+    const ColorPalette palette = m_colorPaletteSettings.getHotcueColorPalette();
+    if (m_pAndyConfig && m_pCue &&
+            m_pAndyConfig->getValue(ConfigKey("[Controls]", "auto_hotcue_colors"), false)) {
+        return palette.colorForHotcueIndex(m_pCue->getHotCue());
+    }
+    const int index = m_pAndyConfig
+            ? m_pAndyConfig->getValue(ConfigKey("[Controls]", "HotcueDefaultColorIndex"), -1)
+            : -1;
+    if (index < 0 || index >= palette.size()) {
+        return palette.defaultColor();
+    }
+    return palette.at(index);
 }
 
 mixxx::RgbColor WCueMenuPopup::defaultLoopColor() const {
@@ -292,6 +373,8 @@ void WCueMenuPopup::slotSavedLoopCueAuto() {
             }
             m_pCue->setEndPosition(position);
         }
+        // andy-custom IDEA-29: a saved loop can't be a ONE / key / tempo marker.
+        mixxx::bargrid::setMarker(m_pCue.get(), mixxx::bargrid::MarkerKind::None, defaultLoopColor());
         m_pCue->setType(mixxx::CueType::Loop);
     }
     slotUpdate();
@@ -320,6 +403,8 @@ void WCueMenuPopup::slotSavedLoopCueManual() {
     if (position <= m_pCue->getPosition()) {
         return;
     }
+    // andy-custom IDEA-29: a saved loop can't be a ONE / key / tempo marker.
+    mixxx::bargrid::setMarker(m_pCue.get(), mixxx::bargrid::MarkerKind::None, defaultLoopColor());
     m_pCue->setEndPosition(position);
     m_pCue->setType(mixxx::CueType::Loop);
     slotUpdate();

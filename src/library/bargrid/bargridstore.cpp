@@ -4,6 +4,8 @@
 #include <QJsonDocument>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <functional>
+#include <optional>
 
 #include "moc_bargridstore.cpp"
 #include "track/track.h"
@@ -215,6 +217,94 @@ TrackBars barsForTrack(const Track& track) {
     const Store* pStore = Store::instance();
     const Row* pRow = pStore ? pStore->row(track.getId()) : nullptr;
     return computeBars(pRow, track.getCuePoints(), track.getComment(), track.getBeats());
+}
+
+namespace {
+
+using RowEdit = std::function<std::optional<Row>(const Row* pRow, const TrackBars& bars)>;
+
+/// Store thread only.
+bool applyEdit(const TrackPointer& pTrack, const RowEdit& edit) {
+    Store* pStore = Store::instance();
+    if (!pStore || !pTrack || !pTrack->getId().isValid()) {
+        return false;
+    }
+    const Row* pRow = pStore->row(pTrack->getId());
+    const TrackBars bars = computeBars(
+            pRow, pTrack->getCuePoints(), pTrack->getComment(), pTrack->getBeats());
+    const std::optional<Row> row = edit(pRow, bars);
+    if (!row) {
+        return false;
+    }
+    return pStore->setRow(pTrack->getId(), *row);
+}
+
+void postEdit(const TrackPointer& pTrack, RowEdit edit, const char* what) {
+    Store* pStore = Store::instance();
+    if (!pStore || !pTrack) {
+        return;
+    }
+    // Always queued: callers hold engine/cue mutexes.
+    QMetaObject::invokeMethod(
+            pStore,
+            [pTrack, edit = std::move(edit), what]() {
+                if (applyEdit(pTrack, edit)) {
+                    kLogger.info() << what << pTrack->getId();
+                }
+            },
+            Qt::QueuedConnection);
+}
+
+} // namespace
+
+void noteCueSet(const TrackPointer& pTrack, audio::FramePos position) {
+    postEdit(
+            pTrack,
+            [position](const Row* pRow, const TrackBars& bars) {
+                return rowAfterCueSet(pRow, bars.resolved, position);
+            },
+            "soft ONE from the first cue, track");
+}
+
+void noteGridAligned(const TrackPointer& pTrack, audio::FramePos position) {
+    postEdit(
+            pTrack,
+            [position](const Row* pRow, const TrackBars& bars) {
+                return rowAfterGridAligned(pRow, bars.resolved, position);
+            },
+            "ONE from align beat grid here, track");
+}
+
+bool setOneAt(const TrackPointer& pTrack, audio::FramePos position) {
+    if (!pTrack) {
+        return false;
+    }
+    const BeatsPointer pBeats = pTrack->getBeats();
+    if (!pBeats || !position.isValid()) {
+        return false;
+    }
+    return applyEdit(pTrack, [&](const Row* pRow, const TrackBars& bars) -> std::optional<Row> {
+        return rowWithOneSet(pRow, bars.resolved, *pBeats, position);
+    });
+}
+
+bool removeOneAt(const TrackPointer& pTrack, audio::FramePos position) {
+    if (!pTrack) {
+        return false;
+    }
+    const BeatsPointer pBeats = pTrack->getBeats();
+    if (!pBeats || !position.isValid()) {
+        return false;
+    }
+    return applyEdit(pTrack, [&](const Row* pRow, const TrackBars&) {
+        return rowWithOneRemoved(pRow, *pBeats, position);
+    });
+}
+
+bool setNoOnes(const TrackPointer& pTrack, bool noOnes) {
+    return applyEdit(pTrack, [noOnes](const Row* pRow, const TrackBars&) -> std::optional<Row> {
+        return rowWithMode(pRow, noOnes ? Mode::NoOnes : Mode::Bars);
+    });
 }
 
 const TrackBars& BarsCache::get(const TrackPointer& pTrack) {

@@ -200,6 +200,7 @@ class WTrackMenu : public QMenu {
     // andy-custom CP162 (IDEA-27)
     void slotApproveBpm();
     void slotRemoveBpmApproval();
+    void slotToggleNoOnes(); // andy-custom IDEA-29 step 3
     void slotScaleBpm(mixxx::Beats::BpmScale scale);
     void slotUndoBeatsChange();
     void slotTranslateBeatsHalf();
@@ -393,6 +394,7 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pBpmUnlockAction;
     parented_ptr<QAction> m_pBpmApproveAction;       // andy-custom CP162
     parented_ptr<QAction> m_pBpmRemoveApprovalAction; // andy-custom CP162
+    parented_ptr<QAction> m_pNoOnesAction; // andy-custom IDEA-29: "Not 4/4 (no ONEs)"
     parented_ptr<QAction> m_pBpmDoubleAction;
     parented_ptr<QAction> m_pBpmHalveAction;
     parented_ptr<QAction> m_pBpmTwoThirdsAction;

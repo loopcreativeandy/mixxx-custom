@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QString>
+#include <optional>
 #include <vector>
 
 #include "audio/frame.h"
@@ -47,6 +48,14 @@ inline constexpr mixxx::RgbColor kMarkerColor = mixxx::RgbColor(0xC50A08);
 
 MarkerKind markerKindOf(const QString& label);
 QString markerOf(MarkerKind kind);
+/// The label without its marker symbol (what the user edits).
+QString plainLabel(const QString& label);
+/// `plain` with the marker of `kind` in front (None → plain).
+QString markedLabel(MarkerKind kind, const QString& plain);
+/// Flags a plain hotcue as a marker (label symbol + red) or removes the flag
+/// (kind None). Returns false (and changes nothing) for loops / main cue etc.
+/// `unflaggedColor` = the colour an un-flagged red cue gets back.
+bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor);
 
 /// One row of `andy_bar_grid` (see library/bargrid/bargridstore.h).
 struct Row {
@@ -121,6 +130,47 @@ class BarCounter {
   private:
     std::vector<long long> m_ones;
 };
+
+// ---- step 3 (IDEA-29): how the ONEs get set. Pure row edits; the Store
+// applies them (library/bargrid/bargridstore.h). nullopt = nothing to change.
+
+/// Quick way 1: a cue was just set at `position` (main cue or a hotcue). If the
+/// track has no ONE yet besides the grid's first beat (source FirstBeat), the
+/// cue becomes a SOFT ONE (assumed, not approved). `resolved` = after the cue was set.
+std::optional<Row> rowAfterCueSet(const Row* pRow,
+        const Resolved& resolved,
+        audio::FramePos position);
+
+/// Quick way 2: "align beat grid here" (beats_translate_curpos) at `position`.
+/// Without explicit ONEs the aligned beat becomes the ONE (explicit, not approved;
+/// replaces a soft ONE and beats the hotcue-1 default). Explicit ONEs are kept as
+/// they are. Mode NoOnes: nothing.
+std::optional<Row> rowAfterGridAligned(const Row* pRow,
+        const Resolved& resolved,
+        audio::FramePos position);
+
+/// Waveform "Set the ONE here": the beat nearest `position` becomes an explicit
+/// ONE. The first explicit ONE keeps an assumed hotcue-1 / soft ONE as explicit
+/// too, so setting a second ONE mid-song doesn't drop the first one. Switches a
+/// NoOnes track back to bars. Unapproves nothing by itself (the fingerprint does).
+Row rowWithOneSet(const Row* pRow,
+        const Resolved& resolved,
+        const Beats& beats,
+        audio::FramePos position);
+
+/// Waveform "Remove this ONE": drops the explicit table ONE on the beat nearest
+/// `position`. nullopt when there is none there (ONE-marker hotcues are removed
+/// via their cue, defaults can't be removed).
+std::optional<Row> rowWithOneRemoved(const Row* pRow,
+        const Beats& beats,
+        audio::FramePos position);
+
+/// True when the beat nearest `position` is a ONE in `counter`.
+bool isOneAt(const Beats& beats, const BarCounter& counter, audio::FramePos position);
+
+/// Beats menu "Not 4/4 (no ONEs)": the row with mode `noOnes`. Keeps the ONEs
+/// (switching back restores them).
+Row rowWithMode(const Row* pRow, Mode mode);
 
 /// Fingerprint of the grid + its ONEs: beat markers, last marker + BPM, mode and the
 /// ONE beat indices. Stored at approval; any later change → no longer approved.

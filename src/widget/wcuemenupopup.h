@@ -77,6 +77,9 @@ class WCueMenuPopup : public QWidget {
     void slotChangeCueColor(mixxx::RgbColor::optional_t color);
     /// andy-custom CP142: toggle a saved loop between loop and anti-loop.
     void slotAntiLoopToggled();
+    /// andy-custom IDEA-29 step 3: flag a plain hotcue as ONE / key-change /
+    /// tempo-change marker (clicking the active one removes the flag).
+    void slotMarkerClicked(int kind);
 
   private:
     ColorPaletteSettings m_colorPaletteSettings;
@@ -94,6 +97,10 @@ class WCueMenuPopup : public QWidget {
     std::unique_ptr<QPushButton> m_pDeleteCue;
     std::unique_ptr<CueTypePushButton> m_pSavedLoopCue;
     std::unique_ptr<QPushButton> m_pAntiLoopCue; // andy-custom CP142
+    // andy-custom IDEA-29 step 3: marker toggles (index = bargrid::MarkerKind - 1)
+    std::unique_ptr<QPushButton> m_pMarkerButtons[3];
+    /// The color an un-flagged marker cue gets back.
+    mixxx::RgbColor defaultHotcueColor() const;
     UserSettingsPointer m_pAndyConfig; // andy-custom CP146: loop color on un-mark
     /// andy-custom CP146: the color a new saved loop in this slot would get.
     mixxx::RgbColor defaultLoopColor() const;

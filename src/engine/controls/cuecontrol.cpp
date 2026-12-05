@@ -6,6 +6,7 @@
 #include "engine/enginebuffer.h"
 #include "mixer/playermanager.h"
 #include "engine/controls/loopingcontrol.h"
+#include "library/bargrid/bargridstore.h"
 #include "moc_cuecontrol.cpp"
 #include "track/antiloop.h"
 #include "preferences/colorpalettesettings.h"
@@ -987,6 +988,11 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
     // Note: createAndAddCue() emits cuesUpdated() connected to loadCuesFromTrack()
     // updating pControl with the created Cue.
 
+    // andy-custom IDEA-29 step 3: the first cue on a song without ONEs = soft ONE.
+    if (cueType == mixxx::CueType::HotCue) {
+        mixxx::bargrid::noteCueSet(m_pLoadedTrack, cueStartPosition);
+    }
+
     if (cueType == mixxx::CueType::Loop) {
         setCurrentSavedLoopControlAndActivate(pControl);
     }
@@ -1368,6 +1374,8 @@ void CueControl::cueSet(double value) {
     // this can be done outside the locking scope
     if (pLoadedTrack) {
         pLoadedTrack->setMainCuePosition(position);
+        // andy-custom IDEA-29 step 3: first cue on a song without ONEs = soft ONE.
+        mixxx::bargrid::noteCueSet(pLoadedTrack, position);
     }
 }
 

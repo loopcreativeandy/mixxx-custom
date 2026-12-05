@@ -86,6 +86,20 @@ TrackBars computeBars(const Row* pRow,
 /// Same for a live track, row from Store::instance() (none when there is no store).
 TrackBars barsForTrack(const Track& track);
 
+// ---- step 3: setting ONEs (row edits from track/bargrid.h applied to the Store).
+
+/// Quick ways, safe from any thread (engine controls): queued to the Store's thread.
+/// A cue (main cue / plain hotcue) was set at `position` → soft ONE if the track has none.
+void noteCueSet(const TrackPointer& pTrack, audio::FramePos position);
+/// "Align beat grid here" at `position` → that beat is the ONE unless explicit ONEs exist.
+void noteGridAligned(const TrackPointer& pTrack, audio::FramePos position);
+
+/// UI (main thread). false = nothing changed (no store / no beats / nothing there).
+bool setOneAt(const TrackPointer& pTrack, audio::FramePos position);
+bool removeOneAt(const TrackPointer& pTrack, audio::FramePos position);
+/// Beats menu "Not 4/4 (no ONEs)".
+bool setNoOnes(const TrackPointer& pTrack, bool noOnes);
+
 /// Per-widget cache for the waveform renderers (they ask every frame): recomputes
 /// only when the track, its beats, its cues, its comment or the store changed.
 class BarsCache {

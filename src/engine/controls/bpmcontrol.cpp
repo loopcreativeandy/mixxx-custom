@@ -7,6 +7,7 @@
 #include "engine/effects/groupfeaturestate.h"
 #include "engine/enginebuffer.h"
 #include "moc_bpmcontrol.cpp"
+#include "library/bargrid/bargridstore.h"
 #include "track/beatutils.h"
 #include "track/track.h"
 #include "util/duration.h"
@@ -1209,7 +1210,11 @@ void BpmControl::slotBeatsTranslate(double v) {
         const mixxx::audio::FrameDiff_t frameOffset = currentPosition - closestBeat;
         const auto translatedBeats = pBeats->tryTranslate(frameOffset);
         if (translatedBeats) {
-            pTrack->trySetBeats(*translatedBeats);
+            // andy-custom IDEA-29 step 3: the aligned beat also becomes the ONE
+            // (unless explicit ONEs exist).
+            if (pTrack->trySetBeats(*translatedBeats)) {
+                mixxx::bargrid::noteGridAligned(pTrack, currentPosition);
+            }
         }
     }
 }

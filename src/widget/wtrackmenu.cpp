@@ -47,6 +47,7 @@
 #include "library/trackset/crate/cratesummary.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
+#include "library/bargrid/bargridstore.h"
 #include "moc_wtrackmenu.cpp"
 #include "preferences/colorpalettesettings.h"
 #include "preferences/configobject.h"
@@ -626,6 +627,13 @@ void WTrackMenu::createActions() {
                 &QAction::triggered,
                 this,
                 &WTrackMenu::slotRemoveBpmApproval);
+        // andy-custom IDEA-29 step 3: plain grid without ONEs (waltz etc.)
+        m_pNoOnesAction = make_parented<QAction>(tr("Not 4/4 (no ONEs)"), m_pBPMMenu);
+        m_pNoOnesAction->setCheckable(true);
+        m_pNoOnesAction->setToolTip(
+                tr("Plain beat grid without ONEs (downbeats), e.g. for a waltz. "
+                   "Songs tagged Waltz / Waltzy / beatWaltz start like this."));
+        connect(m_pNoOnesAction, &QAction::triggered, this, &WTrackMenu::slotToggleNoOnes);
 
         //BPM edit actions
         m_pBpmDoubleAction = make_parented<QAction>(tr("Double BPM"), m_pBPMMenu);
@@ -801,6 +809,10 @@ void WTrackMenu::setupActions() {
         if (m_pLibrary) {
             m_pBPMMenu->addAction(m_pBpmApproveAction);
             m_pBPMMenu->addAction(m_pBpmRemoveApprovalAction);
+            m_pBPMMenu->addSeparator();
+        }
+        if (mixxx::bargrid::Store::instance()) {
+            m_pBPMMenu->addAction(m_pNoOnesAction); // andy-custom IDEA-29
             m_pBPMMenu->addSeparator();
         }
         m_pBPMMenu->addAction(m_pBpmHalveAction);
@@ -1320,6 +1332,13 @@ void WTrackMenu::updateMenus() {
             m_pBpmThreeHalvesAction->setEnabled(!anyBpmLocked);
             m_pBpmResetAction->setEnabled(!anyBpmLocked);
             m_pBpmUndoAction->setEnabled(!anyBpmLocked && canUndoBeatsChange());
+            // andy-custom IDEA-29: checked = the (first) track has no ONEs.
+            if (mixxx::bargrid::Store::instance()) {
+                const TrackPointer pFirst = getFirstTrackPointer();
+                m_pNoOnesAction->setChecked(pFirst &&
+                        mixxx::bargrid::barsForTrack(*pFirst).resolved.mode ==
+                                mixxx::bargrid::Mode::NoOnes);
+            }
 
             // Append scaled BPM preview for single selection
             // TODO ... and multiple tracks with same BPM.
@@ -2577,6 +2596,15 @@ void WTrackMenu::slotApproveBpm() {
 void WTrackMenu::slotRemoveBpmApproval() {
     if (m_pLibrary) {
         m_pLibrary->approveBpm(getTrackPointers(), false, parentWidget() ? parentWidget() : this);
+    }
+}
+
+void WTrackMenu::slotToggleNoOnes() {
+    // andy-custom IDEA-29 step 3: QAction already flipped its check state =
+    // the target for every selected track.
+    const bool noOnes = m_pNoOnesAction->isChecked();
+    for (const TrackPointer& pTrack : getTrackPointers()) {
+        mixxx::bargrid::setNoOnes(pTrack, noOnes);
     }
 }
 

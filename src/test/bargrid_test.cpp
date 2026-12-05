@@ -374,3 +374,176 @@ TEST(BarGridTest, ThinningKeepsRealBars) {
     plan.stride = 1;
     EXPECT_EQ(Line::Beat, plan.line(3));
 }
+
+// ---- step 3 (IDEA-29): setting ONEs ----
+
+TEST(BarGridTest, MarkerLabelsAndFlagging) {
+    EXPECT_EQ(QStringLiteral("Drop"), plainLabel(kOneMarker + QStringLiteral(" Drop")));
+    EXPECT_EQ(QStringLiteral("Drop"), plainLabel(QStringLiteral("Drop")));
+    EXPECT_EQ(kKeyChangeMarker, markedLabel(MarkerKind::KeyChange, QString()));
+    EXPECT_EQ(kTempoChangeMarker + QStringLiteral(" Bridge"),
+            markedLabel(MarkerKind::TempoChange, QStringLiteral("Bridge")));
+    EXPECT_EQ(QStringLiteral("x"), markedLabel(MarkerKind::None, QStringLiteral("x")));
+
+    const CuePointer pCue = cue(2, beatPos(8), QStringLiteral("Drop"));
+    ASSERT_TRUE(setMarker(pCue.get(), MarkerKind::One, RgbColor(0x0000FF)));
+    EXPECT_EQ(kOneMarker + QStringLiteral(" Drop"), pCue->getLabel());
+    EXPECT_EQ(kMarkerColor, pCue->getColor());
+    // switching kind replaces the symbol, no double markers
+    ASSERT_TRUE(setMarker(pCue.get(), MarkerKind::KeyChange, RgbColor(0x0000FF)));
+    EXPECT_EQ(kKeyChangeMarker + QStringLiteral(" Drop"), pCue->getLabel());
+    // un-flag: label back, red replaced by the given colour
+    ASSERT_TRUE(setMarker(pCue.get(), MarkerKind::None, RgbColor(0x0000FF)));
+    EXPECT_EQ(QStringLiteral("Drop"), pCue->getLabel());
+    EXPECT_EQ(RgbColor(0x0000FF), pCue->getColor());
+
+    // loops can't be markers
+    const CuePointer pLoop = cue(3, beatPos(8), QStringLiteral("L"), CueType::Loop);
+    EXPECT_FALSE(setMarker(pLoop.get(), MarkerKind::One, RgbColor(0x0000FF)));
+    EXPECT_EQ(QStringLiteral("L"), pLoop->getLabel());
+    // ... and a loop that still carries the symbol doesn't count as a ONE
+    const Resolved r = resolve(nullptr,
+            {cue(3, beatPos(8), kOneMarker, CueType::Loop)},
+            QString(),
+            grid());
+    EXPECT_EQ(Source::FirstBeat, r.source);
+}
+
+TEST(BarGridTest, FirstCueBecomesSoftOne) {
+    const BeatsPointer pBeats = grid();
+    // nothing set → the cue (main cue / hotcue 3) becomes a soft ONE
+    Resolved r = resolve(nullptr, {cue(2, beatPos(6))}, QString(), pBeats);
+    auto row = rowAfterCueSet(nullptr, r, audio::FramePos(beatPos(6)));
+    ASSERT_TRUE(row.has_value());
+    EXPECT_TRUE(row->onesSoft);
+    EXPECT_FALSE(row->approved);
+    EXPECT_EQ(QList<double>{beatPos(6)}, row->ones);
+    r = resolve(&*row, {cue(2, beatPos(6))}, QString(), pBeats);
+    EXPECT_EQ(Source::Soft, r.source);
+
+    // a second cue later doesn't move it (source is Soft now)
+    EXPECT_FALSE(rowAfterCueSet(&*row, r, audio::FramePos(beatPos(9))).has_value());
+    // hotcue 1 set → it is the default already, nothing stored
+    r = resolve(nullptr, {cue(0, beatPos(4))}, QString(), pBeats);
+    EXPECT_FALSE(rowAfterCueSet(nullptr, r, audio::FramePos(beatPos(4))).has_value());
+    // explicit ONEs / waltz → nothing
+    Row explicitRow;
+    explicitRow.ones = {beatPos(12)};
+    r = resolve(&explicitRow, {}, QString(), pBeats);
+    EXPECT_FALSE(rowAfterCueSet(&explicitRow, r, audio::FramePos(beatPos(3))).has_value());
+    r = resolve(nullptr, {}, QStringLiteral("Zouk, Waltz"), pBeats);
+    EXPECT_FALSE(rowAfterCueSet(nullptr, r, audio::FramePos(beatPos(3))).has_value());
+    // no beats → nothing
+    r = resolve(nullptr, {}, QString(), BeatsPointer());
+    EXPECT_FALSE(rowAfterCueSet(nullptr, r, audio::FramePos(beatPos(3))).has_value());
+}
+
+TEST(BarGridTest, AlignGridHereSetsTheOne) {
+    const BeatsPointer pBeats = grid();
+    // no ONE yet → explicit ONE at the aligned beat
+    Resolved r = resolve(nullptr, {}, QString(), pBeats);
+    auto row = rowAfterGridAligned(nullptr, r, audio::FramePos(beatPos(10)));
+    ASSERT_TRUE(row.has_value());
+    EXPECT_FALSE(row->onesSoft);
+    EXPECT_EQ(QList<double>{beatPos(10)}, row->ones);
+
+    // beats the hotcue-1 default and replaces a soft ONE (keeps the approval flag)
+    Row soft;
+    soft.ones = {beatPos(2)};
+    soft.onesSoft = true;
+    soft.approved = true;
+    r = resolve(&soft, {cue(0, beatPos(5))}, QString(), pBeats);
+    ASSERT_EQ(Source::Hotcue1, r.source);
+    row = rowAfterGridAligned(&soft, r, audio::FramePos(beatPos(10)));
+    ASSERT_TRUE(row.has_value());
+    EXPECT_FALSE(row->onesSoft);
+    EXPECT_TRUE(row->approved); // the fingerprint decides, not this edit
+    r = resolve(&*row, {cue(0, beatPos(5))}, QString(), pBeats);
+    EXPECT_EQ(Source::Explicit, r.source);
+    EXPECT_DOUBLE_EQ(beatPos(10), r.ones.first().value());
+
+    // explicit ONEs (table or ONE marker) stay as they are; Not 4/4 → nothing
+    r = resolve(nullptr, {cue(4, beatPos(20), kOneMarker)}, QString(), pBeats);
+    EXPECT_FALSE(rowAfterGridAligned(nullptr, r, audio::FramePos(beatPos(10))).has_value());
+    Row noOnes;
+    noOnes.mode = Mode::NoOnes;
+    r = resolve(&noOnes, {}, QString(), pBeats);
+    EXPECT_FALSE(rowAfterGridAligned(&noOnes, r, audio::FramePos(beatPos(10))).has_value());
+}
+
+TEST(BarGridTest, SetTheOneHere) {
+    const BeatsPointer pBeats = grid();
+    // hotcue 1 is the assumed ONE; setting a second ONE mid-song keeps it
+    Resolved r = resolve(nullptr, {cue(0, beatPos(4))}, QString(), pBeats);
+    // click a bit off the beat → snaps to beat 18
+    Row row = rowWithOneSet(nullptr, r, *pBeats, audio::FramePos(beatPos(18) + 3000));
+    EXPECT_FALSE(row.onesSoft);
+    EXPECT_EQ((QList<double>{beatPos(4), beatPos(18)}), row.ones);
+    r = resolve(&row, {cue(0, beatPos(4))}, QString(), pBeats);
+    EXPECT_EQ(Source::Explicit, r.source);
+    BarCounter counter = BarCounter::fromResolved(*pBeats, r);
+    EXPECT_EQ((std::vector<long long>{4, 18}), counter.ones());
+    EXPECT_TRUE(counter.isIrregular()); // 14 beats = 3.5 bars
+    EXPECT_TRUE(isOneAt(*pBeats, counter, audio::FramePos(beatPos(22))));
+    EXPECT_FALSE(isOneAt(*pBeats, counter, audio::FramePos(beatPos(20))));
+
+    // the same beat twice → no duplicate
+    const Row again = rowWithOneSet(&row, r, *pBeats, audio::FramePos(beatPos(18) - 2000));
+    EXPECT_EQ(row.ones, again.ones);
+
+    // the grid's first beat (fallback) is NOT kept - it was never his
+    r = resolve(nullptr, {}, QString(), pBeats);
+    row = rowWithOneSet(nullptr, r, *pBeats, audio::FramePos(beatPos(9)));
+    EXPECT_EQ(QList<double>{beatPos(9)}, row.ones);
+
+    // a soft ONE is kept as explicit
+    Row soft;
+    soft.ones = {beatPos(2)};
+    soft.onesSoft = true;
+    r = resolve(&soft, {}, QString(), pBeats);
+    row = rowWithOneSet(&soft, r, *pBeats, audio::FramePos(beatPos(9)));
+    EXPECT_FALSE(row.onesSoft);
+    EXPECT_EQ((QList<double>{beatPos(2), beatPos(9)}), row.ones);
+
+    // Not 4/4 → back to bars
+    Row noOnes;
+    noOnes.mode = Mode::NoOnes;
+    r = resolve(&noOnes, {}, QString(), pBeats);
+    row = rowWithOneSet(&noOnes, r, *pBeats, audio::FramePos(beatPos(9)));
+    EXPECT_EQ(Mode::Bars, row.mode);
+    EXPECT_EQ(QList<double>{beatPos(9)}, row.ones);
+}
+
+TEST(BarGridTest, RemoveThisOne) {
+    const BeatsPointer pBeats = grid();
+    Row row;
+    row.ones = {beatPos(4), beatPos(18)};
+    auto removed = rowWithOneRemoved(&row, *pBeats, audio::FramePos(beatPos(18) + 5000));
+    ASSERT_TRUE(removed.has_value());
+    EXPECT_EQ(QList<double>{beatPos(4)}, removed->ones);
+    // no table ONE on that beat → nothing
+    EXPECT_FALSE(rowWithOneRemoved(&row, *pBeats, audio::FramePos(beatPos(8))).has_value());
+    // soft / no row → nothing (defaults can't be removed)
+    Row soft;
+    soft.ones = {beatPos(4)};
+    soft.onesSoft = true;
+    EXPECT_FALSE(rowWithOneRemoved(&soft, *pBeats, audio::FramePos(beatPos(4))).has_value());
+    EXPECT_FALSE(rowWithOneRemoved(nullptr, *pBeats, audio::FramePos(beatPos(4))).has_value());
+}
+
+TEST(BarGridTest, NotFourFourToggleKeepsTheOnes) {
+    Row row;
+    row.ones = {beatPos(4)};
+    row.approved = true;
+    const Row off = rowWithMode(&row, Mode::NoOnes);
+    EXPECT_EQ(Mode::NoOnes, off.mode);
+    EXPECT_EQ(row.ones, off.ones);
+    const Row on = rowWithMode(&off, Mode::Bars);
+    EXPECT_EQ(Mode::Bars, on.mode);
+    EXPECT_EQ(row.ones, on.ones);
+    // no row on a waltz-tagged song: a Bars row overrides the tag
+    const Row overrideTag = rowWithMode(nullptr, Mode::Bars);
+    const Resolved r = resolve(&overrideTag, {}, QStringLiteral("Waltz"), grid());
+    EXPECT_EQ(Mode::Bars, r.mode);
+    EXPECT_EQ(Source::FirstBeat, r.source);
+}

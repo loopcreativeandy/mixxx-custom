@@ -79,6 +79,10 @@ class WWaveformViewer : public WWidget, public TrackDropTarget {
     parented_ptr<ControlProxy> m_pPassthroughEnabled;
     bool m_bScratching;
     bool m_bBending;
+    // andy-custom IDEA-29 step 3: right-click without drag while paused
+    // (and not on a cue mark) opens the bar-grid menu ("Set the ONE here").
+    bool m_bRightClickMenuCandidate = false;
+    void showBarGridMenu(const QPoint& widgetPos, const QPoint& globalPos);
     QPoint m_mouseAnchor;
     parented_ptr<WCueMenuPopup> m_pCueMenuPopup;
     WaveformMarkPointer m_pHoveredMark;

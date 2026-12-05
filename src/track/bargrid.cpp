@@ -58,6 +58,37 @@ QString markerOf(MarkerKind kind) {
     return QString();
 }
 
+QString plainLabel(const QString& label) {
+    const MarkerKind kind = markerKindOf(label);
+    if (kind == MarkerKind::None) {
+        return label;
+    }
+    return label.mid(markerOf(kind).size()).trimmed();
+}
+
+QString markedLabel(MarkerKind kind, const QString& plain) {
+    if (kind == MarkerKind::None) {
+        return plain;
+    }
+    const QString marker = markerOf(kind);
+    return plain.isEmpty() ? marker : marker + QChar(' ') + plain;
+}
+
+bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
+    if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
+        return false;
+    }
+    const QString plain = plainLabel(pCue->getLabel());
+    pCue->setLabel(markedLabel(kind, plain));
+    if (kind != MarkerKind::None) {
+        pCue->setColor(kMarkerColor);
+    } else if (pCue->getColor() == kMarkerColor) {
+        // Un-flagged: a red plain cue would still look like a marker.
+        pCue->setColor(unflaggedColor);
+    }
+    return true;
+}
+
 bool hasNoOnesTag(const QString& comment) {
     static const QString kBeatWaltz = QString::fromUtf8("\xF0\x9F\xA6\x9E" "beatWaltz");
     const QStringList tokens = comment.split(QLatin1Char(','));
@@ -103,7 +134,8 @@ Resolved resolve(const Row* pRow,
         if (!position.isValid()) {
             continue;
         }
-        if (markerKindOf(pCue->getLabel()) == MarkerKind::One) {
+        if (pCue->getType() == mixxx::CueType::HotCue &&
+                markerKindOf(pCue->getLabel()) == MarkerKind::One) {
             result.ones.append(position);
         } else if (pCue->getHotCue() == mixxx::kFirstHotCueIndex && !isFlaggedCue(*pCue)) {
             hotcue1 = position;
@@ -185,6 +217,104 @@ bool BarCounter::isIrregular() const {
         }
     }
     return false;
+}
+
+std::optional<Row> rowAfterCueSet(const Row* pRow,
+        const Resolved& resolved,
+        audio::FramePos position) {
+    if (resolved.mode != Mode::Bars || resolved.source != Source::FirstBeat ||
+            !position.isValid()) {
+        return std::nullopt;
+    }
+    Row row = pRow ? *pRow : Row();
+    row.mode = Mode::Bars;
+    row.ones = {position.value()};
+    row.onesSoft = true;
+    return row;
+}
+
+std::optional<Row> rowAfterGridAligned(const Row* pRow,
+        const Resolved& resolved,
+        audio::FramePos position) {
+    if (resolved.mode != Mode::Bars || resolved.source == Source::Explicit ||
+            !position.isValid()) {
+        return std::nullopt;
+    }
+    Row row = pRow ? *pRow : Row();
+    row.mode = Mode::Bars;
+    row.ones = {position.value()};
+    row.onesSoft = false;
+    return row;
+}
+
+Row rowWithOneSet(const Row* pRow,
+        const Resolved& resolved,
+        const Beats& beats,
+        audio::FramePos position) {
+    Row row = pRow ? *pRow : Row();
+    QList<double> ones;
+    if (pRow && !pRow->onesSoft) {
+        ones = pRow->ones;
+    }
+    // Keep an assumed ONE he set himself (hotcue 1 / first cue) as explicit too.
+    if (resolved.mode == Mode::Bars &&
+            (resolved.source == Source::Hotcue1 || resolved.source == Source::Soft)) {
+        for (const audio::FramePos& one : resolved.ones) {
+            ones.append(one.value());
+        }
+    }
+    const audio::FramePos snapped = beats.findClosestBeat(position);
+    ones.append(snapped.isValid() ? snapped.value() : position.value());
+
+    // One ONE per beat.
+    QList<double> unique;
+    std::vector<long long> seen;
+    for (double frame : ones) {
+        const long long index = beatIndexOf(beats, audio::FramePos(frame));
+        if (std::find(seen.begin(), seen.end(), index) != seen.end()) {
+            continue;
+        }
+        seen.push_back(index);
+        unique.append(frame);
+    }
+    std::sort(unique.begin(), unique.end());
+    row.ones = unique;
+    row.onesSoft = false;
+    row.mode = Mode::Bars;
+    return row;
+}
+
+std::optional<Row> rowWithOneRemoved(const Row* pRow,
+        const Beats& beats,
+        audio::FramePos position) {
+    if (!pRow || pRow->onesSoft || pRow->ones.isEmpty()) {
+        return std::nullopt;
+    }
+    const long long target = beatIndexOf(beats, position);
+    Row row = *pRow;
+    row.ones.clear();
+    for (double frame : pRow->ones) {
+        if (beatIndexOf(beats, audio::FramePos(frame)) != target) {
+            row.ones.append(frame);
+        }
+    }
+    if (row.ones.size() == pRow->ones.size()) {
+        return std::nullopt;
+    }
+    return row;
+}
+
+bool isOneAt(const Beats& beats, const BarCounter& counter, audio::FramePos position) {
+    if (counter.isEmpty() || !position.isValid()) {
+        return false;
+    }
+    return counter.at(beatIndexOf(beats, position)).isOne();
+}
+
+Row rowWithMode(const Row* pRow, Mode mode) {
+    Row row = pRow ? *pRow : Row();
+    row.mode = mode;
+    return row;
 }
 
 QString fingerprint(const Beats& beats, const Resolved& resolved, const BarCounter& counter) {

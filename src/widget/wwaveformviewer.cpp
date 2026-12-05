@@ -2,8 +2,11 @@
 
 #include <QDragEnterEvent>
 #include <QEvent>
+#include <QMenu>
 
 #include "control/controlproxy.h"
+#include "library/bargrid/bargridstore.h"
+#include "track/track.h"
 #include "moc_wwaveformviewer.cpp"
 #include "util/dnd.h"
 #include "util/math.h"
@@ -118,6 +121,8 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
             }
             m_pWheel->setParameter(0.5);
             m_bBending = true;
+            // andy-custom IDEA-29: menu on release if the mouse didn't move.
+            m_bRightClickMenuCandidate = !isPlaying();
         }
     }
 
@@ -145,6 +150,9 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
         QPoint diff = event->pos() - m_mouseAnchor;
         int diffValue = m_waveformWidget->getOrientation() == Qt::Horizontal ?
                     diff.x() : diff.y();
+        if (diff.manhattanLength() > 4) {
+            m_bRightClickMenuCandidate = false; // a drag = pitch bend, no menu
+        }
         // Start at the middle of [0.0, 1.0], and emit values based on how far
         // the mouse has traveled horizontally. Note, for legacy (MIDI) reasons,
         // this is tuned to 127.
@@ -177,11 +185,14 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
     }
 }
 
-void WWaveformViewer::mouseReleaseEvent(QMouseEvent* /*event*/) {
+void WWaveformViewer::mouseReleaseEvent(QMouseEvent* event) {
     if (m_bScratching) {
         m_pScratchPositionEnable->set(0.0);
         m_bScratching = false;
     }
+    const bool showMenu = m_bBending && m_bRightClickMenuCandidate &&
+            event->button() == Qt::RightButton && !isPlaying();
+    m_bRightClickMenuCandidate = false;
     if (m_bBending) {
         m_pWheel->setParameter(0.5);
         m_bBending = false;
@@ -190,6 +201,62 @@ void WWaveformViewer::mouseReleaseEvent(QMouseEvent* /*event*/) {
 
     // Set the cursor back to an arrow.
     setCursor(Qt::ArrowCursor);
+
+    if (showMenu) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        showBarGridMenu(event->pos(), event->globalPosition().toPoint());
+#else
+        showBarGridMenu(event->pos(), event->globalPos());
+#endif
+    }
+}
+
+void WWaveformViewer::showBarGridMenu(const QPoint& widgetPos, const QPoint& globalPos) {
+    // andy-custom IDEA-29 step 3: "Set the ONE here" / "Remove this ONE".
+    if (!m_waveformWidget || !mixxx::bargrid::Store::instance()) {
+        return;
+    }
+    const TrackPointer pTrack = m_waveformWidget->getTrackInfo();
+    if (!pTrack) {
+        return;
+    }
+    const mixxx::BeatsPointer pBeats = pTrack->getBeats();
+    if (!pBeats) {
+        return;
+    }
+    // Inverse of WaveformWidgetRenderer::transformSamplePositionInRendererWorld.
+    const int pixel = m_waveformWidget->getOrientation() == Qt::Horizontal
+            ? widgetPos.x()
+            : widgetPos.y();
+    const double samplePos = pixel * 2.0 * m_waveformWidget->getAudioSamplePerPixel() +
+            m_waveformWidget->getFirstDisplayedPosition() *
+                    m_waveformWidget->getTrackSamples();
+    const auto position = mixxx::audio::FramePos::fromEngineSamplePos(samplePos);
+    if (!position.isValid() || samplePos < 0 ||
+            samplePos > m_waveformWidget->getTrackSamples()) {
+        return;
+    }
+
+    const mixxx::bargrid::TrackBars bars = mixxx::bargrid::barsForTrack(*pTrack);
+    const mixxx::bargrid::Row* pRow =
+            mixxx::bargrid::Store::instance()->row(pTrack->getId());
+    const bool canRemove = mixxx::bargrid::rowWithOneRemoved(pRow, *pBeats, position)
+                                   .has_value();
+
+    QMenu menu(this);
+    QAction* pSet = menu.addAction(
+            bars.resolved.mode == mixxx::bargrid::Mode::NoOnes
+                    ? tr("Set the ONE here (back to 4/4)")
+                    : tr("Set the ONE here"));
+    pSet->setEnabled(!canRemove);
+    QAction* pRemove = menu.addAction(tr("Remove this ONE"));
+    pRemove->setEnabled(canRemove);
+    QAction* pChosen = menu.exec(globalPos);
+    if (pChosen == pSet) {
+        mixxx::bargrid::setOneAt(pTrack, position);
+    } else if (pChosen == pRemove) {
+        mixxx::bargrid::removeOneAt(pTrack, position);
+    }
 }
 
 void WWaveformViewer::wheelEvent(QWheelEvent* event) {
