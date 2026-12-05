@@ -41,6 +41,7 @@
 #include "library/trackset/lyrics/lyricsfeature.h"
 #include "library/trackset/unsynced/unsyncedfeature.h"
 #include "library/boxsync/boxsync.h"
+#include "library/bpmapproval/bpmapproval.h"
 #include "library/trackedits/dlgtagtracks.h"
 #include "library/trackedits/trackeditlog.h"
 #include "library/traktor/traktorfeature.h"
@@ -109,6 +110,10 @@ Library::Library(
             &TrackCollectionManager::libraryScanFinished,
             this,
             &Library::slotRefreshLibraryModels);
+
+    // andy-custom CP162 (IDEA-27): approved-BPM table + cache (own table, created here).
+    m_pBpmApproval = new mixxx::bpmapproval::Store(
+            m_pTrackCollectionManager->internalCollection()->database(), this);
 
     // TODO(rryan) -- turn this construction / adding of features into a static
     // method or something -- CreateDefaultLibrary
@@ -752,6 +757,59 @@ bool Library::tagTracks(const TrackPointerList& tracks, QWidget* pParent) {
     }
     slotRefreshUnsynced();
     return true;
+}
+
+int Library::approveBpm(const TrackPointerList& tracks, bool approve, QWidget* pParent) {
+    QHash<TrackId, double> bpms;
+    TrackPointerList withBpm;
+    for (const auto& pTrack : tracks) {
+        const double bpm = pTrack ? pTrack->getBpm() : 0;
+        if (pTrack && pTrack->getId().isValid() && bpm > 0) {
+            bpms.insert(pTrack->getId(), bpm);
+            withBpm.append(pTrack);
+        }
+    }
+    if (bpms.isEmpty() || !m_pBpmApproval) {
+        return 0;
+    }
+    const QString settingsPath = m_pConfig->getSettingsPath();
+    if (approve) {
+        // Outbox first: approving = "this is MY BPM" → high (box bpm + MP3, rounded).
+        const QDateTime now = QDateTime::currentDateTime();
+        const QString libraryRoot = boxsync::configuredLibraryRoot(settingsPath);
+        QList<QJsonObject> entries;
+        for (const auto& pTrack : std::as_const(withBpm)) {
+            const QString relpath = boxsync::relpathOf(libraryRoot, pTrack->getLocation());
+            if (relpath.isEmpty()) {
+                continue; // outside library_root: the box can't know it
+            }
+            entries.append(boxsync::makeApprovedBpmEntry(pTrack->getLocation(),
+                    relpath,
+                    pTrack->getBpm(),
+                    pTrack->getArtist(),
+                    pTrack->getTitle(),
+                    now));
+        }
+        if (!entries.isEmpty() &&
+                !mixxx::trackedits::appendToOutbox(settingsPath, entries)) {
+            QMessageBox::warning(pParent,
+                    tr("Approve BPM"),
+                    tr("Could not write %1 - nothing was changed.")
+                            .arg(QDir::toNativeSeparators(
+                                    mixxx::trackedits::outboxFilePath(settingsPath))));
+            return 0;
+        }
+    }
+    if (!m_pBpmApproval->setApproved(bpms, approve)) {
+        QMessageBox::warning(pParent,
+                approve ? tr("Approve BPM") : tr("Remove BPM approval"),
+                tr("Could not save the BPM approval in the library database."));
+        return 0;
+    }
+    if (approve) {
+        slotRefreshUnsynced();
+    }
+    return static_cast<int>(bpms.size());
 }
 
 void Library::slotRefreshUnsynced() {

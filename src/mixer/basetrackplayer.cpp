@@ -8,6 +8,7 @@
 
 #include "control/controlencoder.h"
 #include "control/controlobject.h"
+#include "library/bpmapproval/bpmapproval.h"
 #include "engine/channels/enginedeck.h"
 #include "engine/controls/enginecontrol.h"
 #include "engine/defs_keylock.h"
@@ -270,6 +271,9 @@ BaseTrackPlayerImpl::BaseTrackPlayerImpl(
 
     // BPM and key of the current song
     m_pFileBPM = std::make_unique<ControlObject>(ConfigKey(getGroup(), "file_bpm"));
+    m_pBpmApproved = std::make_unique<ControlObject>(ConfigKey(getGroup(), "andy_bpm_approved"));
+    m_pBpmApproved->setReadOnly();
+    m_pBpmApproved->forceSet(-1);
     m_pVisualBpm = std::make_unique<ControlObject>(ConfigKey(getGroup(), "visual_bpm"));
     m_pKey = make_parented<ControlProxy>(getGroup(), "file_key", this);
     m_pVisualKey = std::make_unique<ControlObject>(ConfigKey(getGroup(), "visual_key"));
@@ -536,6 +540,7 @@ void BaseTrackPlayerImpl::connectLoadedTrack() {
                 if (pTrack) {
                     m_pFileBPM->set(pTrack->getBpm());
                 }
+                slotUpdateBpmApproved();
             });
 
     connect(m_pLoadedTrack.get(),
@@ -571,6 +576,25 @@ void BaseTrackPlayerImpl::connectLoadedTrack() {
             &Track::ratingUpdated,
             this,
             &BaseTrackPlayerImpl::trackRatingChanged);
+}
+
+void BaseTrackPlayerImpl::slotUpdateBpmApproved() {
+    namespace ba = mixxx::bpmapproval;
+    ba::Store* pStore = ba::Store::instance();
+    double value = -1;
+    if (pStore) {
+        // the store is made by Library after the players exist: connect on first use
+        connect(pStore,
+                &ba::Store::changed,
+                this,
+                &BaseTrackPlayerImpl::slotUpdateBpmApproved,
+                Qt::UniqueConnection);
+        const TrackPointer pTrack = m_pLoadedTrack;
+        if (pTrack && pTrack->getBpm() > 0) {
+            value = pStore->isApproved(pTrack->getId(), pTrack->getBpm()) ? 1 : 0;
+        }
+    }
+    m_pBpmApproved->forceSet(value);
 }
 
 void BaseTrackPlayerImpl::disconnectLoadedTrack() {
@@ -692,6 +716,7 @@ void BaseTrackPlayerImpl::slotTrackLoaded(TrackPointer pNewTrack,
         m_pLoopInPoint->set(kNoTrigger);
         m_pLoopOutPoint->set(kNoTrigger);
         m_pLoadedTrack.reset();
+        slotUpdateBpmApproved();
         emit playerEmpty();
         emit trackRatingChanged(0);
     } else if (pNewTrack && pNewTrack == m_pLoadedTrack) {
@@ -706,6 +731,7 @@ void BaseTrackPlayerImpl::slotTrackLoaded(TrackPointer pNewTrack,
         // Update the BPM and duration values that are stored in ControlObjects
         m_pDuration->set(m_pLoadedTrack->getDuration());
         m_pFileBPM->set(m_pLoadedTrack->getBpm());
+        slotUpdateBpmApproved();
         m_pKey->set(m_pLoadedTrack->getKey());
         slotSetTrackColor(m_pLoadedTrack->getColor());
 

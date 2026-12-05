@@ -616,6 +616,16 @@ void WTrackMenu::createActions() {
         m_pBpmUnlockAction = make_parented<QAction>(tr("Unlock BPM"), m_pBPMMenu);
         connect(m_pBpmLockAction, &QAction::triggered, this, &WTrackMenu::slotLockBpm);
         connect(m_pBpmUnlockAction, &QAction::triggered, this, &WTrackMenu::slotUnlockBpm);
+        // andy-custom CP162 (IDEA-27): "this BPM is mine" - independent of the lock
+        // (the lock also freezes the beat grid).
+        m_pBpmApproveAction = make_parented<QAction>(tr("Approve BPM"), m_pBPMMenu);
+        m_pBpmRemoveApprovalAction =
+                make_parented<QAction>(tr("Remove BPM approval"), m_pBPMMenu);
+        connect(m_pBpmApproveAction, &QAction::triggered, this, &WTrackMenu::slotApproveBpm);
+        connect(m_pBpmRemoveApprovalAction,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotRemoveBpmApproval);
 
         //BPM edit actions
         m_pBpmDoubleAction = make_parented<QAction>(tr("Double BPM"), m_pBPMMenu);
@@ -788,6 +798,11 @@ void WTrackMenu::setupActions() {
     addSeparator();
 
     if (featureIsEnabled(Feature::BPM)) {
+        if (m_pLibrary) {
+            m_pBPMMenu->addAction(m_pBpmApproveAction);
+            m_pBPMMenu->addAction(m_pBpmRemoveApprovalAction);
+            m_pBPMMenu->addSeparator();
+        }
         m_pBPMMenu->addAction(m_pBpmHalveAction);
         m_pBPMMenu->addAction(m_pBpmTwoThirdsAction);
         m_pBPMMenu->addAction(m_pBpmThreeFourthsAction);
@@ -2551,6 +2566,18 @@ void WTrackMenu::slotReanalyzeWithVariableTempo() {
 
 void WTrackMenu::slotLockBpm() {
     lockBpm(true);
+}
+
+void WTrackMenu::slotApproveBpm() {
+    if (m_pLibrary) {
+        m_pLibrary->approveBpm(getTrackPointers(), true, parentWidget() ? parentWidget() : this);
+    }
+}
+
+void WTrackMenu::slotRemoveBpmApproval() {
+    if (m_pLibrary) {
+        m_pLibrary->approveBpm(getTrackPointers(), false, parentWidget() ? parentWidget() : this);
+    }
 }
 
 void WTrackMenu::slotUnlockBpm() {

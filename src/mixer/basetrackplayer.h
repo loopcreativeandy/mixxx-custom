@@ -151,6 +151,7 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     void slotPlayToggled(double);
 
   private slots:
+    void slotUpdateBpmApproved(); // andy-custom CP162
     void slotCloneChannel(EngineChannel* pChannel);
     void slotCloneFromDeck(double deck);
     void slotCloneFromSampler(double sampler);
@@ -250,6 +251,9 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     // TODO() these COs are reconnected during runtime
     // This may lock the engine
     std::unique_ptr<ControlObject> m_pFileBPM;
+    // andy-custom CP162 (IDEA-27): 1 = the loaded track's BPM is approved, 0 = not,
+    // -1 = no track / no BPM. Skin BPM displays dim themselves on 0.
+    std::unique_ptr<ControlObject> m_pBpmApproved;
     std::unique_ptr<ControlObject> m_pVisualBpm;
     parented_ptr<ControlProxy> m_pKey;
     std::unique_ptr<ControlObject> m_pVisualKey;

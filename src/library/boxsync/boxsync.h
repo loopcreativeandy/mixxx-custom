@@ -118,6 +118,15 @@ QJsonObject makeBpmKeyEntry(const BpmKeyChange& change,
         const QString& title,
         const QDateTime& time);
 
+/// CP162 (IDEA-27): "Approve BPM" in the track menu = this BPM is Andy's → a HIGH
+/// BPM entry (box: database + MP3, rounded there) even though the value didn't change.
+QJsonObject makeApprovedBpmEntry(const QString& location,
+        const QString& relpath,
+        double bpm,
+        const QString& artist,
+        const QString& title,
+        const QDateTime& time);
+
 /// CP156 (TAG_IN_MIXXX_PLAN step 5, laptop MP3 scan): an MP3 under library_root as
 /// last seen on this computer - size + mtime to spot a change, and the FILE's own
 /// comment / grouping at that time (what a tagger run on the laptop is diffed against).
@@ -287,6 +296,9 @@ class BoxSync : public QObject {
     void requestInfo(const QString& base);
     // CP153 push-first: outbox -> box, per-id confirm, archive, Mixxx rows := box answer.
     void queueBpmKeyChanges();
+    // CP162 (IDEA-27): GET /api/bpms → approve BPMs that match Andy's box BPM, then fetchChanges
+    void fetchBoxBpms();
+    void approveFromBox(const QHash<QString, double>& boxHighBpms);
     // CP156: laptop MP3 scan (worker thread), then queueBpmKeyChanges + push.
     void scanLaptopFilesThenPush();
     void onLaptopScanDone(const boxsync::LaptopScan& scan, bool remember);
@@ -343,6 +355,10 @@ class BoxSync : public QObject {
     int m_bpmKeyAdjusted = 0; // CP155: of those, changed by Andy (high confidence)
     bool m_bpmKeyBaselineCreated = false; // CP154: first run, snapshot only
     QString m_bpmKeyProblem;  // CP154: why BPM/key changes could not be queued
+    int m_bpmApprovedOwn = 0;  // CP162: BPMs Andy changed in Mixxx → approved at this sync
+    int m_bpmApprovedAuto = 0; // CP162: BPMs approved because they match the box
+    QStringList m_bpmMismatches; // CP162: box has Andy's BPM, Mixxx's differs
+    QString m_bpmApprovalProblem; // CP162: why the box BPMs could not be compared
     int m_laptopQueued = 0;          // CP156: laptop file tag changes added to the outbox
     int m_laptopRemembered = -1;     // CP156: first scan: files remembered (-1 = not a first scan)
     int m_laptopUnreadable = 0;      // CP156: MP3s whose tags could not be read

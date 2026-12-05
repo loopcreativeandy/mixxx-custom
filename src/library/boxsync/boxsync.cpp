@@ -39,6 +39,7 @@
 #include <cmath>
 #include <limits>
 
+#include "library/bpmapproval/bpmapproval.h"
 #include "library/library_prefs.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
@@ -516,6 +517,20 @@ QJsonObject boxsync::makeBpmKeyEntry(const BpmKeyChange& change,
     return entry;
 }
 
+QJsonObject boxsync::makeApprovedBpmEntry(const QString& location,
+        const QString& relpath,
+        double bpm,
+        const QString& artist,
+        const QString& title,
+        const QDateTime& time) {
+    BpmKeyChange change;
+    change.location = location;
+    change.value.bpm = bpm;
+    change.hasBpm = true;
+    change.bpmHigh = true;
+    return makeBpmKeyEntry(change, relpath, artist, title, time);
+}
+
 // ---------- CP156 laptop MP3 scan (TAG_IN_MIXXX_PLAN step 5) ----------
 
 QString boxsync::laptopFilesPath(const QString& settingsPath) {
@@ -754,6 +769,10 @@ void BoxSync::start() {
     m_bpmKeyAdjusted = 0;
     m_bpmKeyBaselineCreated = false;
     m_bpmKeyProblem.clear();
+    m_bpmApprovedOwn = 0;
+    m_bpmApprovedAuto = 0;
+    m_bpmMismatches.clear();
+    m_bpmApprovalProblem.clear();
     m_laptopQueued = 0;
     m_laptopRemembered = -1;
     m_laptopUnreadable = 0;
@@ -952,11 +971,12 @@ void BoxSync::queueBpmKeyChanges() {
     }
     boxsync::BpmKeyMap current;
     QHash<QString, QPair<QString, QString>> artistTitle;
+    QHash<QString, TrackId> trackIds; // CP162
     {
         QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
         if (!query.exec(QStringLiteral(
                     "SELECT track_locations.location, library.bpm, library.key_id, "
-                    "library.artist, library.title FROM library "
+                    "library.artist, library.title, library.id FROM library "
                     "JOIN track_locations ON track_locations.id = library.location "
                     "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0"))) {
             kLogger.warning() << "BPM/key query failed:" << query.lastError().text();
@@ -975,6 +995,7 @@ void BoxSync::queueBpmKeyChanges() {
             }
             current.insert(location, boxsync::BpmKey{bpm > 0 ? bpm : 0, key});
             artistTitle.insert(location, {query.value(3).toString(), query.value(4).toString()});
+            trackIds.insert(location, TrackId(query.value(5)));
         }
     }
     boxsync::BpmKeyMap baseline;
@@ -991,6 +1012,7 @@ void BoxSync::queueBpmKeyChanges() {
     }
     const QDateTime now = QDateTime::currentDateTime();
     QList<QJsonObject> entries;
+    QHash<TrackId, double> ownBpms; // CP162: Andy changed it → his BPM → approved
     for (const boxsync::BpmKeyChange& change : boxsync::bpmKeyChanges(baseline, current)) {
         const QString relpath = boxsync::relpathOf(m_libraryRoot, change.location);
         if (relpath.isEmpty()) {
@@ -998,6 +1020,12 @@ void BoxSync::queueBpmKeyChanges() {
         }
         const auto names = artistTitle.value(change.location);
         entries.append(boxsync::makeBpmKeyEntry(change, relpath, names.first, names.second, now));
+        if (change.hasBpm && change.bpmHigh) {
+            const TrackId id = trackIds.value(change.location);
+            if (id.isValid()) {
+                ownBpms.insert(id, change.value.bpm);
+            }
+        }
     }
     if (!entries.isEmpty() &&
             !mixxx::trackedits::appendToOutbox(settingsPath, entries)) {
@@ -1010,6 +1038,10 @@ void BoxSync::queueBpmKeyChanges() {
     // Songs outside library_root keep moving with the baseline too.
     if (!boxsync::writeBpmKeyBaseline(settingsPath, current)) {
         kLogger.warning() << "could not save the BPM/key baseline";
+    }
+    if (auto* pStore = mixxx::bpmapproval::Store::instance();
+            pStore && !ownBpms.isEmpty() && pStore->setApproved(ownBpms, true)) {
+        m_bpmApprovedOwn = static_cast<int>(ownBpms.size());
     }
     m_bpmKeyQueued = static_cast<int>(entries.size());
     m_bpmKeyAdjusted = static_cast<int>(std::count_if(entries.cbegin(),
@@ -1044,7 +1076,7 @@ void BoxSync::pushEdits() {
         m_pushQueue.append(wire);
     }
     if (m_pushQueue.isEmpty()) {
-        fetchChanges(m_lastRev);
+        fetchBoxBpms();
         return;
     }
     kLogger.info() << "pushing" << m_pushQueue.size() << "tag edit(s) to the box";
@@ -1176,7 +1208,89 @@ void BoxSync::finishPush(const QString& error) {
         showDialog();
         return;
     }
-    fetchChanges(m_lastRev);
+    fetchBoxBpms();
+}
+
+// ---------- CP162 approved BPM (IDEA-27) ----------
+
+void BoxSync::fetchBoxBpms() {
+    if (!mixxx::bpmapproval::Store::instance() || m_libraryRoot.isEmpty()) {
+        fetchChanges(m_lastRev);
+        return;
+    }
+    setState(State::Fetching, tr("Comparing BPMs with the box…"));
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/bpms")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply] {
+        pReply->deleteLater();
+        if (pReply->error() != QNetworkReply::NoError) {
+            // An older box server has no /api/bpms: compared next time, the sync goes on.
+            m_bpmApprovalProblem = pReply->errorString();
+            kLogger.warning() << "box BPMs not compared:" << m_bpmApprovalProblem;
+        } else {
+            QHash<QString, double> box;
+            const QJsonObject bpms = QJsonDocument::fromJson(pReply->readAll())
+                                             .object()
+                                             .value(QStringLiteral("bpms"))
+                                             .toObject();
+            for (auto it = bpms.constBegin(); it != bpms.constEnd(); ++it) {
+                box.insert(it.key(), it.value().toDouble());
+            }
+            approveFromBox(box);
+        }
+        fetchChanges(m_lastRev);
+    });
+}
+
+void BoxSync::approveFromBox(const QHash<QString, double>& boxHighBpms) {
+    namespace ba = mixxx::bpmapproval;
+    ba::Store* pStore = ba::Store::instance();
+    if (!pStore || boxHighBpms.isEmpty()) {
+        return;
+    }
+    QList<ba::TrackBpm> tracks;
+    QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
+    if (!query.exec(QStringLiteral(
+                "SELECT library.id, track_locations.location, library.bpm, "
+                "library.artist, library.title FROM library "
+                "JOIN track_locations ON track_locations.id = library.location "
+                "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0 "
+                "AND library.bpm > 0"))) {
+        m_bpmApprovalProblem = query.lastError().text();
+        return;
+    }
+    while (query.next()) {
+        const QString artist = query.value(3).toString();
+        const QString title = query.value(4).toString();
+        tracks.append(ba::TrackBpm{TrackId(query.value(0)),
+                boxsync::relpathOf(m_libraryRoot, query.value(1).toString()),
+                query.value(2).toDouble(),
+                artist.isEmpty() ? title : artist + QStringLiteral(" - ") + title});
+    }
+    // Mixxx's own value is stored - its BPM is never changed here (Andy 2026-12-05).
+    const ba::AutoApproveResult result = ba::autoApprove(tracks, boxHighBpms, pStore->entries());
+    if (!result.approve.isEmpty()) {
+        if (pStore->setApproved(result.approve, true)) {
+            m_bpmApprovedAuto = static_cast<int>(result.approve.size());
+        } else {
+            m_bpmApprovalProblem = tr("could not save the approvals");
+        }
+    }
+    m_bpmMismatches = result.mismatches;
+    // The full list to work through (the summary shows the first lines).
+    QSaveFile file(QDir(m_pConfig->getSettingsPath())
+                    .filePath(QStringLiteral("track_edits/bpm_mismatches.txt")));
+    if (QDir().mkpath(QFileInfo(file.fileName()).absolutePath()) &&
+            file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        file.write(m_bpmMismatches.join(QChar('\n')).toUtf8());
+        file.write("\n");
+        file.commit();
+    }
+    kLogger.info() << "BPM approval vs box:" << m_bpmApprovedAuto << "approved,"
+                   << result.alreadyApproved << "already," << result.keptRemoved
+                   << "removed by hand," << m_bpmMismatches.size() << "differ";
 }
 
 void BoxSync::fetchChanges(qint64 since) {
@@ -1885,6 +1999,22 @@ void BoxSync::finish() {
     if (!m_bpmKeyProblem.isEmpty()) {
         parts << tr("BPM/key not sent: %1").arg(m_bpmKeyProblem);
     }
+    // CP162 (IDEA-27): approved BPMs (normal colour; unapproved ones are grey).
+    if (m_bpmApprovedOwn > 0) {
+        parts << tr("%n BPM(s) you changed are now approved", "", m_bpmApprovedOwn);
+    }
+    if (m_bpmApprovedAuto > 0) {
+        parts << tr("%n BPM(s) approved: they match your BPM on the box", "", m_bpmApprovedAuto);
+    }
+    if (!m_bpmMismatches.isEmpty()) {
+        parts << tr("%n song(s) where your box BPM differs from Mixxx's - not approved "
+                    "(list below and in track_edits/bpm_mismatches.txt)",
+                "",
+                static_cast<int>(m_bpmMismatches.size()));
+    }
+    if (!m_bpmApprovalProblem.isEmpty()) {
+        parts << tr("BPM approval not compared with the box: %1").arg(m_bpmApprovalProblem);
+    }
     // CP156: laptop MP3s (their edits are counted in the lines above as well).
     if (m_laptopQueued > 0) {
         parts << tr("%n MP3(s) retagged on this computer: their tag changes went along", "",
@@ -2085,6 +2215,9 @@ void BoxSync::updateSummaryDetail() {
             lines << QStringLiteral("✖ ") + songName(id) + QStringLiteral(": ") +
                             tr("not confirmed (%1)").arg(m_push.problems.value(id));
         }
+    }
+    for (const QString& mismatch : std::as_const(m_bpmMismatches)) {
+        lines << QStringLiteral("≠ BPM ") + mismatch; // CP162
     }
     const int total = static_cast<int>(lines.size());
     if (total > kMaxListedLines) {

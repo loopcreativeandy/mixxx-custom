@@ -1,9 +1,11 @@
 #include "skin/legacy/legacyskinparser.h"
 
 #include <QDir>
+#include <QGraphicsOpacityEffect>
 #include <QGridLayout>
 #include <QRegularExpression>
 #include <QLabel>
+#include <QPointer>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QVBoxLayout>
@@ -12,6 +14,7 @@
 #include <memory>
 
 #include "control/controlobject.h"
+#include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
 #include "controllers/controllerlearningeventfilter.h"
 #include "controllers/controllermanager.h"
@@ -2538,6 +2541,53 @@ void LegacySkinParser::setupWidget(const QDomNode& node,
     }
 }
 
+namespace {
+
+// andy-custom CP162 (IDEA-27): a deck / sampler / preview BPM display dims itself while
+// the loaded track's BPM is not approved ([Group],andy_bpm_approved == 0). An opacity
+// effect works in every skin and colour scheme without touching the skins' QSS.
+void attachBpmApprovalDimmer(WBaseWidget* pWidget, const ConfigKey& displayedKey) {
+    if (displayedKey.item != QLatin1String("visual_bpm") &&
+            displayedKey.item != QLatin1String("bpm") &&
+            displayedKey.item != QLatin1String("file_bpm")) {
+        return;
+    }
+    QWidget* pQWidget = pWidget->toQWidget();
+    if (!qobject_cast<WLabel*>(pQWidget) ||
+            pQWidget->property("andyBpmDimmer").toBool()) {
+        return; // only text displays, once
+    }
+    const ConfigKey approvedKey(displayedKey.group, QStringLiteral("andy_bpm_approved"));
+    if (!ControlObject::exists(approvedKey)) {
+        return; // not a track player (e.g. a master/clock BPM)
+    }
+    pQWidget->setProperty("andyBpmDimmer", true);
+    auto* pProxy = new ControlProxy(approvedKey, pQWidget);
+    QPointer<QWidget> pGuard(pQWidget);
+    auto apply = [pGuard](double value) {
+        if (!pGuard) {
+            return;
+        }
+        auto* pEffect = qobject_cast<QGraphicsOpacityEffect*>(pGuard->graphicsEffect());
+        const bool ours = pEffect &&
+                pEffect->objectName() == QLatin1String("AndyBpmNotApproved");
+        if (value == 0) {
+            if (!pGuard->graphicsEffect()) {
+                auto* pDim = new QGraphicsOpacityEffect(pGuard);
+                pDim->setObjectName(QStringLiteral("AndyBpmNotApproved"));
+                pDim->setOpacity(0.45);
+                pGuard->setGraphicsEffect(pDim);
+            }
+        } else if (ours) {
+            pGuard->setGraphicsEffect(nullptr);
+        }
+    };
+    pProxy->connectValueChanged(pQWidget, apply);
+    apply(pProxy->get());
+}
+
+} // namespace
+
 void LegacySkinParser::setupConnections(const QDomNode& node, WBaseWidget* pWidget) {
     for (QDomNode con = m_pContext->selectNode(node, "Connection");
             !con.isNull();
@@ -2548,6 +2598,7 @@ void LegacySkinParser::setupConnections(const QDomNode& node, WBaseWidget* pWidg
         if (control == nullptr) {
             continue;
         }
+        attachBpmApprovalDimmer(pWidget, control->getKey());
 
         std::unique_ptr<ValueTransformer> pTransformer = nullptr;
         QDomElement transform = m_pContext->selectElement(con, "Transform");

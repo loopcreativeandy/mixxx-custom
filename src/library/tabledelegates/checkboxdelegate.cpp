@@ -17,6 +17,10 @@ CheckboxDelegate::CheckboxDelegate(QTableView* pTableView, const QString& checkb
     // shows the checkbox unstyled. Not sure why -- but this fixes it.
     m_pCheckBox->ensurePolished();
     m_pCheckBox->hide();
+    m_pDimCheckBox = new QCheckBox(m_pTableView);
+    m_pDimCheckBox->setObjectName(checkboxName);
+    m_pDimCheckBox->ensurePolished();
+    m_pDimCheckBox->hide();
 }
 
 void CheckboxDelegate::paintItem(QPainter* painter,
@@ -69,16 +73,32 @@ void CheckboxDelegate::paintItem(QPainter* painter,
         textColor = option.palette.text().color();
     }
 
-    if (textColor.isValid() && textColor != m_cachedTextColor) {
-        m_cachedTextColor = textColor;
-        m_pCheckBox->setStyleSheet(QStringLiteral(
+    QCheckBox* pCheckBox = m_pCheckBox;
+    QColor* pCachedColor = &m_cachedTextColor;
+    if (textColor.isValid() && dimItemText(index)) {
+        // andy-custom CP162: halfway to the row background - darker grey on dark
+        // skins, lighter on light ones, readable when selected too.
+        const QColor background = (option.state & QStyle::State_Selected)
+                ? option.palette.highlight().color()
+                : option.palette.base().color();
+        textColor = QColor::fromRgbF(
+                static_cast<float>(textColor.redF() * 0.45 + background.redF() * 0.55),
+                static_cast<float>(textColor.greenF() * 0.45 + background.greenF() * 0.55),
+                static_cast<float>(textColor.blueF() * 0.45 + background.blueF() * 0.55));
+        pCheckBox = m_pDimCheckBox;
+        pCachedColor = &m_cachedDimTextColor;
+    }
+
+    if (textColor.isValid() && textColor != *pCachedColor) {
+        *pCachedColor = textColor;
+        pCheckBox->setStyleSheet(QStringLiteral(
                 "#%1::item { color: %2; }")
-                                           .arg(m_checkboxName,
-                                                   textColor.name(QColor::HexRgb)));
+                                         .arg(m_checkboxName,
+                                                 textColor.name(QColor::HexRgb)));
     }
 
     QStyle* style = m_pTableView->style();
     if (style != nullptr) {
-        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, m_pCheckBox);
+        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, pCheckBox);
     }
 }

@@ -197,6 +197,9 @@ class WTrackMenu : public QMenu {
     // BPM
     void slotLockBpm();
     void slotUnlockBpm();
+    // andy-custom CP162 (IDEA-27)
+    void slotApproveBpm();
+    void slotRemoveBpmApproval();
     void slotScaleBpm(mixxx::Beats::BpmScale scale);
     void slotUndoBeatsChange();
     void slotTranslateBeatsHalf();
@@ -388,6 +391,8 @@ class WTrackMenu : public QMenu {
     // BPM feature
     parented_ptr<QAction> m_pBpmLockAction;
     parented_ptr<QAction> m_pBpmUnlockAction;
+    parented_ptr<QAction> m_pBpmApproveAction;       // andy-custom CP162
+    parented_ptr<QAction> m_pBpmRemoveApprovalAction; // andy-custom CP162
     parented_ptr<QAction> m_pBpmDoubleAction;
     parented_ptr<QAction> m_pBpmHalveAction;
     parented_ptr<QAction> m_pBpmTwoThirdsAction;

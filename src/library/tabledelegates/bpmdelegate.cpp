@@ -3,6 +3,10 @@
 #include <QDoubleSpinBox>
 #include <QItemEditorCreatorBase>
 #include <QItemEditorFactory>
+#include <QTableView>
+
+#include "library/bpmapproval/bpmapproval.h"
+#include "library/trackmodel.h"
 
 #include "moc_bpmdelegate.cpp"
 
@@ -41,4 +45,28 @@ BPMDelegate::BPMDelegate(QTableView* pTableView)
     m_pFactory->registerEditor(QVariant::Double, new BpmEditorCreator());
 #endif
     setItemEditorFactory(m_pFactory);
+    // andy-custom CP162: repaint when an approval changes (menu, Ctrl+B).
+    if (auto* pStore = mixxx::bpmapproval::Store::instance()) {
+        connect(pStore, &mixxx::bpmapproval::Store::changed, this, [this] {
+            if (m_pTableView) {
+                m_pTableView->viewport()->update();
+            }
+        });
+    }
+}
+
+bool BPMDelegate::dimItemText(const QModelIndex& index) const {
+    const auto* pStore = mixxx::bpmapproval::Store::instance();
+    if (!pStore) {
+        return false;
+    }
+    const double bpm = index.data(Qt::EditRole).toDouble();
+    if (!(bpm > 0)) {
+        return false; // no BPM: as always
+    }
+    const auto* pTrackModel = dynamic_cast<const TrackModel*>(index.model());
+    if (!pTrackModel) {
+        return false;
+    }
+    return !pStore->isApproved(pTrackModel->getTrackId(index), bpm);
 }

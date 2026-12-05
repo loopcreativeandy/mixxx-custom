@@ -37,6 +37,9 @@ class SimilarFeature;
 class LyricsFeature;
 class LyricsIndex;
 class UnsyncedFeature;
+namespace mixxx::bpmapproval {
+class Store;
+}
 class SimilarityIndex;
 class TrackCollectionManager;
 class WSearchLineEdit;
@@ -147,6 +150,11 @@ class Library: public QObject {
     /// andy-custom CP152: the tag box for `tracks`; on Save the edit goes into the
     /// outbox (for the box) and into the Mixxx rows. True if something was saved.
     bool tagTracks(const TrackPointerList& tracks, QWidget* pParent);
+    /// andy-custom CP162 (IDEA-27): track menu BPM → Approve BPM / Remove BPM approval.
+    /// Approve stores Mixxx's current BPM as approved and queues a HIGH outbox entry
+    /// (next Ctrl+B → box bpm + MP3); remove only greys it (nothing for the box).
+    /// Tracks without a BPM are skipped. Returns the number of tracks changed.
+    int approveBpm(const TrackPointerList& tracks, bool approve, QWidget* pParent);
 
     void requestOpenPlaylistInSidePane(int playlistId) {
         emit openPlaylistInSidePane(playlistId);
@@ -254,6 +262,7 @@ class Library: public QObject {
     std::unique_ptr<SimilarityIndex> m_pSimilarityIndex;
     LyricsFeature* m_pLyricsFeature; // andy-custom CP148
     UnsyncedFeature* m_pUnsyncedFeature = nullptr; // andy-custom CP152
+    mixxx::bpmapproval::Store* m_pBpmApproval = nullptr; // andy-custom CP162, child QObject
     std::unique_ptr<LyricsIndex> m_pLyricsIndex;
     AnalysisFeature* m_pAnalysisFeature;
     BrowseFeature* m_pBrowseFeature;

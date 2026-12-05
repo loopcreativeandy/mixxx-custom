@@ -1453,6 +1453,7 @@ add_library(
   src/library/trackedits/trackeditlog.cpp
   src/library/trackedits/tagedit.cpp
   src/library/trackedits/dlgtagtracks.cpp
+  src/library/bpmapproval/bpmapproval.cpp
   src/library/similarity/similarityindex.cpp
   src/library/sidecar/sidecarpathmatcher.cpp
   src/library/lyrics/lyricsindex.cpp
@@ -2877,6 +2878,7 @@ if(BUILD_TESTING)
     src/test/crowdratingsession_test.cpp
     src/test/trackeditlog_test.cpp
     src/test/tagedit_test.cpp
+    src/test/bpmapproval_test.cpp
     src/test/wsearchlineedit_test.cpp
     src/test/wwidgetstack_test.cpp
     src/util/moc_included_test.cpp

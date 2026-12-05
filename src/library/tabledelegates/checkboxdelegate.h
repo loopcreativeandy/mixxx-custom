@@ -14,8 +14,20 @@ class CheckboxDelegate : public TableItemDelegate {
             const QStyleOptionViewItem& option,
             const QModelIndex& index) const override;
 
+  protected:
+    /// andy-custom CP162: true → this cell's text is drawn dimmed (IDEA-27: a BPM
+    /// Andy hasn't approved).
+    virtual bool dimItemText(const QModelIndex& index) const {
+        Q_UNUSED(index);
+        return false;
+    }
+
   private:
     QCheckBox* m_pCheckBox;
     const QString m_checkboxName;
     mutable QColor m_cachedTextColor;
+    // A second hidden checkbox for dimmed cells: each keeps its own stylesheet, so
+    // alternating rows don't re-set a stylesheet on every paint.
+    QCheckBox* m_pDimCheckBox = nullptr;
+    mutable QColor m_cachedDimTextColor;
 };
