@@ -436,6 +436,40 @@ bool hasTempoChangeTag(const QString& comment) {
     return hasChangeToken(comment, QLatin1String("tempochange"));
 }
 
+bool parsePlaylistRule(const QString& argument, PlaylistRule* pRule) {
+    const QString arg = argument.trimmed().toLower();
+    if (arg == QLatin1String("keytodo") || arg == QLatin1String("keynomarker")) {
+        *pRule = PlaylistRule::KeyChangeNoMarker;
+    } else if (arg == QLatin1String("keymarker") || arg == QLatin1String("keychange")) {
+        *pRule = PlaylistRule::KeyChangeMarker;
+    } else if (arg == QLatin1String("tempotodo") || arg == QLatin1String("temponomarker")) {
+        *pRule = PlaylistRule::TempoChangeNoMarker;
+    } else if (arg == QLatin1String("tempomarker") || arg == QLatin1String("tempochange")) {
+        *pRule = PlaylistRule::TempoChangeMarker;
+    } else if (arg == QLatin1String("approved") || arg == QLatin1String("ones")) {
+        *pRule = PlaylistRule::ApprovedOnes;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+bool matchesPlaylistRule(PlaylistRule rule, const Warnings& warnings, bool withOnes) {
+    switch (rule) {
+    case PlaylistRule::KeyChangeNoMarker:
+        return warnings.keyChangeTag && warnings.keyChangeSeconds.isEmpty();
+    case PlaylistRule::KeyChangeMarker:
+        return !warnings.keyChangeSeconds.isEmpty();
+    case PlaylistRule::TempoChangeNoMarker:
+        return warnings.tempoChangeTag && warnings.tempoChangeSeconds.isEmpty();
+    case PlaylistRule::TempoChangeMarker:
+        return !warnings.tempoChangeSeconds.isEmpty();
+    case PlaylistRule::ApprovedOnes:
+        return warnings.gridApproved && withOnes;
+    }
+    return false;
+}
+
 Tint bpmTint(const Warnings& warnings) {
     if (warnings.tempoChange()) {
         return Tint::Warning;

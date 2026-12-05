@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "proto/keys.pb.h"
+#include "track/bargrid.h"
 #include "track/track_decl.h"
 #include "util/assert.h"
 
@@ -333,6 +334,24 @@ class CueRuleFilterNode : public QueryNode {
     Rule m_rule;
 };
 
+
+/// andy-custom (CP167, IDEA-29 step 6): bar-grid / warning rules for smart
+/// playlists, search syntax `bars:<rule>` (keytodo, keymarker, tempotodo,
+/// tempomarker, approved). Judged like the BPM/Key cell colours (CP166): the
+/// SQL side asks the bar-grid store for the matching ids (own tables + library
+/// comment, nothing official changed), match() looks at the live track.
+class BarRuleFilterNode : public QueryNode {
+  public:
+    explicit BarRuleFilterNode(mixxx::bargrid::PlaylistRule rule)
+            : m_rule(rule) {
+    }
+
+    bool match(const TrackPointer& pTrack) const override;
+    QString toSql() const override;
+
+  private:
+    mixxx::bargrid::PlaylistRule m_rule;
+};
 
 /// andy-custom (CP138, IDEA-20): energy range search on Andy's GROUPING
 /// convention - hand rating = five repeated digits ("77777 high energy"),

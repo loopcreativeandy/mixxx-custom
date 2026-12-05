@@ -8,6 +8,7 @@
 #include "library/trackset/crate/crateschema.h"
 #include "library/trackset/crate/cratestorage.h" // for CrateTrackSelectResult
 #include "track/keyutils.h"
+#include "library/bargrid/bargridstore.h"
 #include "track/antiloop.h"
 #include "track/cue.h"
 #include "track/track.h"
@@ -1081,6 +1082,28 @@ QString CueRuleFilterNode::toSql() const {
                 .arg(andyantiloop::kMarker, andyantiloop::kLegacyMarker);
     }
     return QStringLiteral("0");
+}
+
+// andy-custom (CP167, IDEA-29 step 6)
+bool BarRuleFilterNode::match(const TrackPointer& pTrack) const {
+    return pTrack && mixxx::bargrid::trackMatchesPlaylistRule(m_rule, *pTrack);
+}
+
+QString BarRuleFilterNode::toSql() const {
+    const auto* pStore = mixxx::bargrid::Store::instance();
+    if (!pStore) {
+        return QStringLiteral("0");
+    }
+    const QList<TrackId> ids = pStore->tracksMatching(m_rule);
+    if (ids.isEmpty()) {
+        return QStringLiteral("0");
+    }
+    QStringList idStrings;
+    idStrings.reserve(ids.size());
+    for (const TrackId& id : ids) {
+        idStrings.append(id.toString());
+    }
+    return QStringLiteral("id IN (%1)").arg(idStrings.join(QLatin1Char(',')));
 }
 
 // andy-custom (CP138, IDEA-20)

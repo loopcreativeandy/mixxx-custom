@@ -241,4 +241,18 @@ QString keyTooltip(const Warnings& warnings);
 /// Marker hotcues of `cues` into `warnings` (positions in seconds; sampleRate <= 0 → 0 s).
 void addMarkerWarnings(Warnings* pWarnings, const QList<CuePointer>& cues, double sampleRate);
 
+// ---- step 6 (IDEA-29 SPEC 8): smart-playlist rules, search syntax `bars:<rule>`.
+
+enum class PlaylistRule {
+    KeyChangeNoMarker,   ///< bars:keytodo     key-change tag, no 🔑 marker hotcue yet (to-do)
+    KeyChangeMarker,     ///< bars:keymarker   a 🔑 key-change marker hotcue is set
+    TempoChangeNoMarker, ///< bars:tempotodo   tempo-change tag, no ⏱ marker hotcue yet (to-do)
+    TempoChangeMarker,   ///< bars:tempomarker a ⏱ tempo-change marker hotcue is set
+    ApprovedOnes,        ///< bars:approved    approved grid with ONEs (4/4, not "Not 4/4")
+};
+/// Returns false (and leaves *pRule untouched) for an unknown argument.
+bool parsePlaylistRule(const QString& argument, PlaylistRule* pRule);
+/// `withOnes` = the track is in 4/4 mode (has ONEs), not "Not 4/4".
+bool matchesPlaylistRule(PlaylistRule rule, const Warnings& warnings, bool withOnes);
+
 } // namespace mixxx::bargrid

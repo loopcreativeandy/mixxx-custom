@@ -73,11 +73,12 @@ SmartPlaylistFeature::~SmartPlaylistFeature() = default;
 // renames later does not come back; existing names are never overwritten.
 // CP144 (IDEA-24): the flag is a seed *version* - each seed belongs to the
 // version that introduced it, so a new seed reaches installs that already ran
-// the older ones (CP131 = 1, CP144 "Cues: anti-loops" = 2).
+// the older ones (CP131 = 1, CP144 "Cues: anti-loops" = 2, CP167 bar-grid
+// warnings + approved grids = 3).
 void SmartPlaylistFeature::seedCuePlaylistsOnce(UserSettingsPointer pConfig) {
     const ConfigKey seededKey(QStringLiteral("[Library]"),
             QStringLiteral("AndyCueSmartPlaylistsSeeded"));
-    constexpr int kSeedVersion = 2;
+    constexpr int kSeedVersion = 3;
     const int seededVersion = pConfig ? pConfig->getValue(seededKey, 0) : kSeedVersion;
     if (seededVersion >= kSeedVersion) {
         return;
@@ -96,6 +97,21 @@ void SmartPlaylistFeature::seedCuePlaylistsOnce(UserSettingsPointer pConfig) {
                             QStringLiteral("comment:SSSSS -cues:proper | "
                                            "comment:AAAAA -cues:proper")}},
             {2, {QStringLiteral("Cues: anti-loops"), QStringLiteral("cues:antiloop")}},
+            {3,
+                    {QStringLiteral("Bars: key change without marker (to do)"),
+                            QStringLiteral("bars:keytodo")}},
+            {3,
+                    {QStringLiteral("Bars: key change with marker"),
+                            QStringLiteral("bars:keymarker")}},
+            {3,
+                    {QStringLiteral("Bars: tempo change without marker (to do)"),
+                            QStringLiteral("bars:tempotodo")}},
+            {3,
+                    {QStringLiteral("Bars: tempo change with marker"),
+                            QStringLiteral("bars:tempomarker")}},
+            {3,
+                    {QStringLiteral("Bars: approved grid with ONEs"),
+                            QStringLiteral("bars:approved")}},
     };
     QList<SmartPlaylistDefinition> seeds;
     for (const VersionedSeed& seed : allSeeds) {

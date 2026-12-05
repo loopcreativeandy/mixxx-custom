@@ -7,6 +7,7 @@
 
 #include "database/mixxxdb.h"
 #include "library/bargrid/bargridstore.h"
+#include "library/searchquery.h"
 #include "test/mixxxdbtest.h"
 #include "track/bargrid.h"
 #include "track/track.h"
@@ -791,4 +792,107 @@ TEST_F(BarGridStoreTest, LibraryWarningsFromCuesTableRowAndLiveDeck) {
     EXPECT_TRUE(w.keyChangeSeconds.isEmpty());
     EXPECT_FALSE(w.gridApproved);
     EXPECT_TRUE(w.keyChangeTag); // tags always from the comment
+}
+
+// ---- step 6 (CP167): smart-playlist rules `bars:<rule>`.
+
+TEST(BarGridTest, PlaylistRulesParseAndMatch) {
+    PlaylistRule rule = PlaylistRule::ApprovedOnes;
+    EXPECT_TRUE(parsePlaylistRule(QStringLiteral(" KeyTodo "), &rule));
+    EXPECT_EQ(PlaylistRule::KeyChangeNoMarker, rule);
+    EXPECT_TRUE(parsePlaylistRule(QStringLiteral("keymarker"), &rule));
+    EXPECT_EQ(PlaylistRule::KeyChangeMarker, rule);
+    EXPECT_TRUE(parsePlaylistRule(QStringLiteral("tempotodo"), &rule));
+    EXPECT_EQ(PlaylistRule::TempoChangeNoMarker, rule);
+    EXPECT_TRUE(parsePlaylistRule(QStringLiteral("tempomarker"), &rule));
+    EXPECT_EQ(PlaylistRule::TempoChangeMarker, rule);
+    EXPECT_TRUE(parsePlaylistRule(QStringLiteral("approved"), &rule));
+    EXPECT_EQ(PlaylistRule::ApprovedOnes, rule);
+    EXPECT_FALSE(parsePlaylistRule(QStringLiteral("bogus"), &rule));
+    EXPECT_EQ(PlaylistRule::ApprovedOnes, rule); // untouched
+
+    Warnings tagOnly;
+    tagOnly.keyChangeTag = true;
+    tagOnly.tempoChangeTag = true;
+    EXPECT_TRUE(matchesPlaylistRule(PlaylistRule::KeyChangeNoMarker, tagOnly, true));
+    EXPECT_FALSE(matchesPlaylistRule(PlaylistRule::KeyChangeMarker, tagOnly, true));
+    EXPECT_TRUE(matchesPlaylistRule(PlaylistRule::TempoChangeNoMarker, tagOnly, true));
+    EXPECT_FALSE(matchesPlaylistRule(PlaylistRule::TempoChangeMarker, tagOnly, true));
+
+    Warnings marked = tagOnly;
+    marked.keyChangeSeconds = {30.0};
+    marked.tempoChangeSeconds = {60.0};
+    EXPECT_FALSE(matchesPlaylistRule(PlaylistRule::KeyChangeNoMarker, marked, true));
+    EXPECT_TRUE(matchesPlaylistRule(PlaylistRule::KeyChangeMarker, marked, true));
+    EXPECT_FALSE(matchesPlaylistRule(PlaylistRule::TempoChangeNoMarker, marked, true));
+    EXPECT_TRUE(matchesPlaylistRule(PlaylistRule::TempoChangeMarker, marked, true));
+    // a marker without the tag still counts as "with marker"
+    Warnings markerOnly;
+    markerOnly.keyChangeSeconds = {10.0};
+    EXPECT_TRUE(matchesPlaylistRule(PlaylistRule::KeyChangeMarker, markerOnly, true));
+
+    Warnings approved;
+    approved.gridApproved = true;
+    EXPECT_TRUE(matchesPlaylistRule(PlaylistRule::ApprovedOnes, approved, true));
+    EXPECT_FALSE(matchesPlaylistRule(PlaylistRule::ApprovedOnes, approved, false)); // Not 4/4
+    EXPECT_FALSE(matchesPlaylistRule(PlaylistRule::ApprovedOnes, Warnings(), true));
+}
+
+TEST_F(BarGridStoreTest, SmartPlaylistRulesSelectTheRightTracks) {
+    const TrackId keyTodo = addLibraryRow(21);
+    const TrackId keyMarker = addLibraryRow(22);
+    const TrackId tempoTodo = addLibraryRow(23);
+    const TrackId tempoMarker = addLibraryRow(24);
+    const TrackId approvedBars = addLibraryRow(25);
+    const TrackId approvedWaltz = addLibraryRow(26);
+    addLibraryRow(27); // nothing
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(QStringLiteral("UPDATE library SET samplerate = 48000")));
+    ASSERT_TRUE(query.exec(QStringLiteral(
+            "UPDATE library SET comment = 'Keychange!' WHERE id IN (21, 22)")));
+    ASSERT_TRUE(query.exec(QString::fromUtf8(
+            "UPDATE library SET comment = 'Zouk, \xF0\x9F\xA6\x9Etempochange' "
+            "WHERE id = 23")));
+    ASSERT_TRUE(query.prepare(QStringLiteral(
+            "INSERT INTO cues (track_id, type, position, length, hotcue, label, color) "
+            "VALUES (:id, 1, 96000, 0, 1, :label, 0)")));
+    query.bindValue(QStringLiteral(":id"), keyMarker.toVariant());
+    query.bindValue(QStringLiteral(":label"), kKeyChangeMarker);
+    ASSERT_TRUE(query.exec()) << query.lastError().text().toStdString();
+    query.bindValue(QStringLiteral(":id"), tempoMarker.toVariant());
+    query.bindValue(QStringLiteral(":label"), QString(kTempoChangeMarker + QStringLiteral(" bridge")));
+    ASSERT_TRUE(query.exec()) << query.lastError().text().toStdString();
+    ASSERT_TRUE(ensureTable(dbConnection()));
+    Row bars;
+    bars.approved = true;
+    bars.gridSig = QStringLiteral("abc");
+    ASSERT_TRUE(storeRow(dbConnection(), approvedBars, bars, QDateTime::currentDateTime()));
+    Row waltz = bars;
+    waltz.mode = Mode::NoOnes;
+    ASSERT_TRUE(storeRow(dbConnection(), approvedWaltz, waltz, QDateTime::currentDateTime()));
+
+    // no store yet → the search node matches nothing (never everything)
+    EXPECT_EQ(QStringLiteral("0"),
+            BarRuleFilterNode(PlaylistRule::KeyChangeNoMarker).toSql());
+
+    Store store(dbConnection());
+    EXPECT_EQ(QList<TrackId>{keyTodo}, store.tracksMatching(PlaylistRule::KeyChangeNoMarker));
+    EXPECT_EQ(QList<TrackId>{keyMarker}, store.tracksMatching(PlaylistRule::KeyChangeMarker));
+    EXPECT_EQ(QList<TrackId>{tempoTodo},
+            store.tracksMatching(PlaylistRule::TempoChangeNoMarker));
+    EXPECT_EQ(QList<TrackId>{tempoMarker},
+            store.tracksMatching(PlaylistRule::TempoChangeMarker));
+    EXPECT_EQ(QList<TrackId>{approvedBars}, store.tracksMatching(PlaylistRule::ApprovedOnes));
+
+    EXPECT_EQ(QStringLiteral("id IN (21)"),
+            BarRuleFilterNode(PlaylistRule::KeyChangeNoMarker).toSql());
+    EXPECT_EQ(QStringLiteral("id IN (25)"), BarRuleFilterNode(PlaylistRule::ApprovedOnes).toSql());
+
+    // a deck sets the key-change marker on the to-do track → it moves lists at once
+    Warnings live;
+    live.keyChangeSeconds = {42.0};
+    store.noteLive(keyTodo, live);
+    EXPECT_TRUE(store.tracksMatching(PlaylistRule::KeyChangeNoMarker).isEmpty());
+    EXPECT_EQ((QList<TrackId>{keyTodo, keyMarker}),
+            store.tracksMatching(PlaylistRule::KeyChangeMarker));
 }

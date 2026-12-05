@@ -280,6 +280,26 @@ void Store::noteLive(TrackId id, const Warnings& warnings) {
     emit warningsChanged(id);
 }
 
+QList<TrackId> Store::tracksMatching(PlaylistRule rule) const {
+    QList<TrackId> ids;
+    QSqlQuery query(m_db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral("SELECT id, comment, bpm FROM library"))) {
+        kLogger.warning() << "smart-playlist rule query failed:" << query.lastError();
+        return ids;
+    }
+    while (query.next()) {
+        const TrackId id(query.value(0));
+        const Warnings w = warnings(id, query.value(1).toString(), query.value(2).toDouble());
+        const Row* pRow = row(id);
+        const bool withOnes = pRow && pRow->mode == Mode::Bars;
+        if (matchesPlaylistRule(rule, w, withOnes)) {
+            ids.append(id);
+        }
+    }
+    return ids;
+}
+
 bool sameWarnings(const Warnings& a, const Warnings& b) {
     return a.keyChangeTag == b.keyChangeTag && a.tempoChangeTag == b.tempoChangeTag &&
             a.keyChangeSeconds == b.keyChangeSeconds &&
@@ -287,8 +307,8 @@ bool sameWarnings(const Warnings& a, const Warnings& b) {
             a.gridApproved == b.gridApproved && a.irregular == b.irregular;
 }
 
-Warnings warningsForTrack(const Track& track) {
-    const TrackBars bars = barsForTrack(track);
+namespace {
+Warnings warningsFromBars(const TrackBars& bars, const Track& track) {
     Warnings w;
     w.gridApproved = bars.approved;
     w.irregular = bars.approved && bars.irregular;
@@ -296,6 +316,18 @@ Warnings warningsForTrack(const Track& track) {
     w.tempoChangeTag = hasTempoChangeTag(track.getComment());
     addMarkerWarnings(&w, track.getCuePoints(), track.getSampleRate().toDouble());
     return w;
+}
+} // namespace
+
+Warnings warningsForTrack(const Track& track) {
+    return warningsFromBars(barsForTrack(track), track);
+}
+
+bool trackMatchesPlaylistRule(PlaylistRule rule, const Track& track) {
+    const TrackBars bars = barsForTrack(track);
+    return matchesPlaylistRule(rule,
+            warningsFromBars(bars, track),
+            bars.resolved.mode == Mode::Bars);
 }
 
 TrackBars computeBars(const Row* pRow,

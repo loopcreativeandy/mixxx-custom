@@ -1578,3 +1578,31 @@ TEST_F(SearchQueryParserTest, EnergyRange) {
             << qPrintable(sql);
     qInfo().noquote() << "ENERGY_SQL" << sql;
 }
+
+// andy-custom CP167 (IDEA-29 step 6): bars:<rule> smart-playlist rules.
+TEST_F(SearchQueryParserTest, BarRuleParsingAndMatch) {
+    auto todo = m_parser.parseQuery("bars:keytodo", QString());
+    auto marker = m_parser.parseQuery("bar:KeyMarker", QString());
+    auto notTodo = m_parser.parseQuery("-bars:keytodo", QString());
+    // bogus rule = not a bar rule (that would be "0" without a store): plain text search
+    const QString bogusSql = m_parser.parseQuery("bars:bogus", QString())->toSql();
+    EXPECT_NE(QStringLiteral("0"), bogusSql);
+
+    TrackPointer pTrack = newCueRuleTrack("keychange.mp3");
+    pTrack->setComment(QStringLiteral("Zouk, Keychange!"));
+    EXPECT_TRUE(todo->match(pTrack));
+    EXPECT_FALSE(marker->match(pTrack));
+    EXPECT_FALSE(notTodo->match(pTrack));
+
+    CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::HotCue,
+            2,
+            mixxx::audio::FramePos(64 * kFramesPerBeat),
+            mixxx::audio::kInvalidFramePos,
+            kYellow);
+    ASSERT_TRUE(mixxx::bargrid::setMarker(pCue.get(),
+            mixxx::bargrid::MarkerKind::KeyChange,
+            kYellow));
+    EXPECT_FALSE(todo->match(pTrack));
+    EXPECT_TRUE(marker->match(pTrack));
+    EXPECT_TRUE(notTodo->match(pTrack));
+}

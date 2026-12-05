@@ -75,6 +75,11 @@ class Store : public QObject {
     /// library too. Emits warningsChanged() when something changed.
     void noteLive(TrackId id, const Warnings& warnings);
 
+    /// Step 6 (IDEA-29 SPEC 8): every library track matching a smart-playlist rule
+    /// (search `bars:<rule>`), judged like the library cells (warnings() + the row's
+    /// mode for "with ONEs"). One read-only pass over library id/comment/bpm.
+    QList<TrackId> tracksMatching(PlaylistRule rule) const;
+
     /// Bumped on every change - renderers use it to drop their cache.
     quint64 generation() const {
         return m_generation;
@@ -120,6 +125,8 @@ bool setNoOnes(const TrackPointer& pTrack, bool noOnes);
 
 /// Step 5: the warnings of a live track (row from Store::instance()).
 Warnings warningsForTrack(const Track& track);
+/// Step 6: smart-playlist rule on a live track (the search's match() for dirty tracks).
+bool trackMatchesPlaylistRule(PlaylistRule rule, const Track& track);
 
 /// Step 4: "Approve grid" / "Remove grid approval" for one track (main thread).
 /// Only the bar-grid row - Library::approveGrid() adds the BPM approval.

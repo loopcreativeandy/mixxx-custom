@@ -91,6 +91,8 @@ SearchQueryParser::SearchQueryParser(TrackCollection* pTrackCollection, QStringL
                      << "id";
     // andy-custom CP131: cue rules (cues:none|any|proper|longloop)
     m_cueFilterMatcher = QRegularExpression(QStringLiteral("^-?(cues|cue):(.*)$"));
+    // andy-custom CP167: bar-grid / warning rules (bars:keytodo|keymarker|tempotodo|tempomarker|approved)
+    m_barFilterMatcher = QRegularExpression(QStringLiteral("^-?(bars|bar):(.*)$"));
     m_specialFilters << "y" << "year"
                      << "k" << "key"
                      << "b" << "bpm"
@@ -221,6 +223,8 @@ void SearchQueryParser::parseTokens(QStringList tokens,
         const QRegularExpressionMatch specialFilterMatch = m_specialFilterMatcher.match(token);
         const QRegularExpressionMatch cueFilterMatch = m_cueFilterMatcher.match(token);
         CueRuleFilterNode::Rule cueRule;
+        const QRegularExpressionMatch barFilterMatch = m_barFilterMatcher.match(token);
+        mixxx::bargrid::PlaylistRule barRule;
         // andy-custom CP138: energy range `7+` / `4-` / `5-7`, `!` = hand only
         std::unique_ptr<EnergyFilterNode> pEnergy =
                 EnergyFilterNode::parse(negate ? token.mid(1) : token);
@@ -229,6 +233,9 @@ void SearchQueryParser::parseTokens(QStringList tokens,
         } else if (cueFilterMatch.hasMatch() &&
                 CueRuleFilterNode::parseRule(cueFilterMatch.captured(2), &cueRule)) {
             pNode = std::make_unique<CueRuleFilterNode>(cueRule);
+        } else if (barFilterMatch.hasMatch() &&
+                mixxx::bargrid::parsePlaylistRule(barFilterMatch.captured(2), &barRule)) {
+            pNode = std::make_unique<BarRuleFilterNode>(barRule);
         } else if (textFilterMatch.hasMatch()) {
             const QString field = resolveFilter(textFilterMatch.captured(1));
             auto [argument, matchMode] = getTextArgument(textFilterMatch.captured(2), &tokens);
