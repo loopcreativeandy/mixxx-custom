@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
 #include <QSqlQuery>
 
 #include "database/mixxxdb.h"
@@ -546,4 +547,109 @@ TEST(BarGridTest, NotFourFourToggleKeepsTheOnes) {
     const Resolved r = resolve(&overrideTag, {}, QStringLiteral("Waltz"), grid());
     EXPECT_EQ(Mode::Bars, r.mode);
     EXPECT_EQ(Source::FirstBeat, r.source);
+}
+
+// ---- step 4 (IDEA-29): grid approval ----
+
+TEST(BarGridTest, ApprovalIsOneLevelAndDropsOnAnyChange) {
+    BeatsPointer pBeats = grid();
+    QList<CuePointer> cues{cue(0, beatPos(4))}; // hotcue 1 = assumed ONE
+    TrackBars bars = computeBars(nullptr, cues, QString(), pBeats);
+    EXPECT_FALSE(bars.approved);
+    auto row = rowApproved(nullptr, bars.resolved, bars.sig);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_TRUE(row->approved);
+    EXPECT_EQ(Mode::Bars, row->mode);
+    EXPECT_TRUE(row->ones.isEmpty()); // assumed ONEs stay assumed
+    EXPECT_TRUE(computeBars(&*row, cues, QString(), pBeats).approved);
+
+    // moving hotcue 1 by a beat → other ONE → unapproved
+    EXPECT_FALSE(computeBars(&*row, {cue(0, beatPos(5))}, QString(), pBeats).approved);
+    // moving it within the same beat → still approved
+    EXPECT_TRUE(computeBars(&*row, {cue(0, beatPos(4) + 500)}, QString(), pBeats).approved);
+    // another ONE set → unapproved
+    const Row withOne = rowWithOneSet(&*row, bars.resolved, *pBeats, audio::FramePos(beatPos(18)));
+    EXPECT_FALSE(computeBars(&withOne, cues, QString(), pBeats).approved);
+    // grid moved (re-analysis / translate) → unapproved
+    EXPECT_FALSE(computeBars(&*row, cues, QString(), grid(kFirst + 300)).approved);
+    // Not 4/4 toggled → unapproved
+    const Row noOnes = rowWithMode(&*row, Mode::NoOnes);
+    EXPECT_FALSE(computeBars(&noOnes, cues, QString(), pBeats).approved);
+
+    // remove approval
+    const auto removed = rowApprovalRemoved(&*row);
+    ASSERT_TRUE(removed.has_value());
+    EXPECT_FALSE(computeBars(&*removed, cues, QString(), pBeats).approved);
+    EXPECT_FALSE(rowApprovalRemoved(&*removed).has_value());
+    EXPECT_FALSE(rowApprovalRemoved(nullptr).has_value());
+    // no beats → nothing to approve
+    const TrackBars noBeats = computeBars(nullptr, cues, QString(), BeatsPointer());
+    EXPECT_FALSE(rowApproved(nullptr, noBeats.resolved, noBeats.sig).has_value());
+}
+
+TEST(BarGridTest, ApprovingAWaltzKeepsItWithoutOnes) {
+    const BeatsPointer pBeats = grid();
+    const QString waltz = QStringLiteral("Zouk, Waltzy");
+    const TrackBars bars = computeBars(nullptr, {cue(0, beatPos(4))}, waltz, pBeats);
+    ASSERT_EQ(Mode::NoOnes, bars.resolved.mode);
+    const auto row = rowApproved(nullptr, bars.resolved, bars.sig);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_EQ(Mode::NoOnes, row->mode); // written, so it stays no-ONEs
+    const TrackBars after = computeBars(&*row, {cue(0, beatPos(4))}, waltz, pBeats);
+    EXPECT_TRUE(after.approved);
+    EXPECT_TRUE(after.counter.isEmpty());
+    // the tag removed later doesn't change an approved plain grid
+    EXPECT_TRUE(computeBars(&*row, {cue(0, beatPos(4))}, QString(), pBeats).approved);
+}
+
+TEST_F(BarGridStoreTest, StoreAppliesOnesModeAndApproval) {
+    const TrackId id = addLibraryRow(5);
+    Store store(dbConnection());
+    ASSERT_EQ(&store, Store::instance());
+    TrackPointer pTrack = Track::newDummy(QStringLiteral("/music/x.mp3"), id);
+    pTrack->setAudioProperties(audio::ChannelCount(2),
+            kSampleRate,
+            audio::Bitrate(),
+            Duration::fromSeconds(180));
+    ASSERT_TRUE(pTrack->trySetBeats(grid()));
+
+    // quick way 1: first cue → soft ONE (queued to the store's thread)
+    noteCueSet(pTrack, audio::FramePos(beatPos(6)));
+    EXPECT_EQ(nullptr, store.row(id)); // not yet: queued
+    QCoreApplication::processEvents();
+    ASSERT_NE(nullptr, store.row(id));
+    EXPECT_TRUE(store.row(id)->onesSoft);
+    EXPECT_EQ(Source::Soft, barsForTrack(*pTrack).resolved.source);
+
+    // quick way 2: align beat grid here → explicit ONE there
+    noteGridAligned(pTrack, audio::FramePos(beatPos(10)));
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(store.row(id)->onesSoft);
+    EXPECT_EQ(QList<double>{beatPos(10)}, store.row(id)->ones);
+
+    // waveform menu: set + remove a ONE
+    EXPECT_TRUE(setOneAt(pTrack, audio::FramePos(beatPos(20) + 1000)));
+    EXPECT_EQ((QList<double>{beatPos(10), beatPos(20)}), store.row(id)->ones);
+    EXPECT_TRUE(barsForTrack(*pTrack).irregular); // 10 beats apart
+    EXPECT_TRUE(removeOneAt(pTrack, audio::FramePos(beatPos(20))));
+    EXPECT_FALSE(removeOneAt(pTrack, audio::FramePos(beatPos(20))));
+    EXPECT_EQ(QList<double>{beatPos(10)}, store.row(id)->ones);
+
+    // approve: row + fingerprint; survives a reload from the DB
+    EXPECT_TRUE(setGridApproved(pTrack, true));
+    EXPECT_TRUE(barsForTrack(*pTrack).approved);
+    EXPECT_TRUE(loadAll(dbConnection()).value(id).approved);
+    // Not 4/4 → unapproved by the fingerprint, ONEs kept
+    EXPECT_TRUE(setNoOnes(pTrack, true));
+    EXPECT_FALSE(barsForTrack(*pTrack).approved);
+    EXPECT_TRUE(setNoOnes(pTrack, false));
+    EXPECT_TRUE(barsForTrack(*pTrack).approved); // same grid + ONEs again
+    // remove approval
+    EXPECT_TRUE(setGridApproved(pTrack, false));
+    EXPECT_FALSE(barsForTrack(*pTrack).approved);
+    EXPECT_FALSE(setGridApproved(pTrack, false)); // nothing approved any more
+
+    // a track without beats can't be approved
+    TrackPointer pNoBeats = Track::newDummy(QStringLiteral("/music/y.mp3"), addLibraryRow(6));
+    EXPECT_FALSE(setGridApproved(pNoBeats, true));
 }

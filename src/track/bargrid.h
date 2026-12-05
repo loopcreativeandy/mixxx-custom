@@ -172,6 +172,17 @@ bool isOneAt(const Beats& beats, const BarCounter& counter, audio::FramePos posi
 /// (switching back restores them).
 Row rowWithMode(const Row* pRow, Mode mode);
 
+// ---- step 4 (IDEA-29): grid approval (one level: BPM + grid + ONEs).
+
+/// The row after "Approve grid" / Ctrl+Shift+K: approved with the CURRENT
+/// fingerprint `sig` and the mode the track resolves to now (a Waltz-tag song
+/// gets mode NoOnes written, so approving doesn't turn it into 4/4). Assumed ONEs
+/// stay assumed - the fingerprint holds their beat indices, so moving hotcue 1
+/// later unapproves by itself. nullopt without beats (empty sig).
+std::optional<Row> rowApproved(const Row* pRow, const Resolved& resolved, const QString& sig);
+/// "Remove grid approval": nullopt when there is nothing approved.
+std::optional<Row> rowApprovalRemoved(const Row* pRow);
+
 /// Fingerprint of the grid + its ONEs: beat markers, last marker + BPM, mode and the
 /// ONE beat indices. Stored at approval; any later change → no longer approved.
 QString fingerprint(const Beats& beats, const Resolved& resolved, const BarCounter& counter);

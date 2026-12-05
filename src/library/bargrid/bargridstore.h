@@ -100,6 +100,11 @@ bool removeOneAt(const TrackPointer& pTrack, audio::FramePos position);
 /// Beats menu "Not 4/4 (no ONEs)".
 bool setNoOnes(const TrackPointer& pTrack, bool noOnes);
 
+/// Step 4: "Approve grid" / "Remove grid approval" for one track (main thread).
+/// Only the bar-grid row - Library::approveGrid() adds the BPM approval.
+/// false = nothing changed (no store / no beats / nothing approved).
+bool setGridApproved(const TrackPointer& pTrack, bool approve);
+
 /// Per-widget cache for the waveform renderers (they ask every frame): recomputes
 /// only when the track, its beats, its cues, its comment or the store changed.
 class BarsCache {

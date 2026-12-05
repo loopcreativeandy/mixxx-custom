@@ -816,6 +816,32 @@ int Library::approveBpm(const TrackPointerList& tracks, bool approve, QWidget* p
     return static_cast<int>(bpms.size());
 }
 
+int Library::approveGrid(const TrackPointerList& tracks, bool approve, QWidget* pParent) {
+    TrackPointerList withBeats;
+    for (const auto& pTrack : tracks) {
+        if (pTrack && pTrack->getId().isValid() && pTrack->getBeats()) {
+            withBeats.append(pTrack);
+        }
+    }
+    if (withBeats.isEmpty() || !m_pBarGrid) {
+        return 0;
+    }
+    if (approve) {
+        // A correct grid implies a correct BPM (Andy 2026-12-05 10:28).
+        // approveBpm() shows its own warning when the outbox / DB fails.
+        if (approveBpm(withBeats, true, pParent) == 0) {
+            return 0;
+        }
+    }
+    int changed = 0;
+    for (const auto& pTrack : std::as_const(withBeats)) {
+        if (mixxx::bargrid::setGridApproved(pTrack, approve)) {
+            ++changed;
+        }
+    }
+    return changed;
+}
+
 void Library::slotRefreshUnsynced() {
     if (m_pUnsyncedFeature) {
         m_pUnsyncedFeature->refresh();

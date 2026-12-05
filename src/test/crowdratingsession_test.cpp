@@ -209,3 +209,38 @@ TEST_F(CrowdRatingSessionTest, PressAndTickAreCheap) {
     EXPECT_LT(pressNs, 2 * 1000 * 1000); // < 2 ms
     EXPECT_LT(tickNs, 100 * 1000);       // < 0.1 ms
 }
+
+// andy-custom IDEA-29 step 4: Ctrl+Shift+K picks the playing deck, loudest if several.
+TEST(CrowdRatingPickDeckTest, PlayingDeckLoudestIfSeveral) {
+    using C = CrowdRatingSession::DeckCandidate;
+    // nothing loaded / nothing playing
+    EXPECT_EQ(-1, CrowdRatingSession::pickPlayingDeck({}));
+    EXPECT_EQ(-1, CrowdRatingSession::pickPlayingDeck({C{true, false, 0}, C{true, false, 0}}));
+    // the only playing deck wins even when it's only in the headphones (gain 0)
+    EXPECT_EQ(1, CrowdRatingSession::pickPlayingDeck({C{true, false, 0}, C{true, true, 0}}));
+    // several play → the loudest on the main mix
+    EXPECT_EQ(0, CrowdRatingSession::pickPlayingDeck({C{true, true, 0.9}, C{true, true, 0.2}}));
+    EXPECT_EQ(2,
+            CrowdRatingSession::pickPlayingDeck(
+                    {C{true, true, 0}, C{true, false, 1.0}, C{true, true, 0.5}}));
+    // tie → the lower deck; a playing deck without a track doesn't count
+    EXPECT_EQ(0, CrowdRatingSession::pickPlayingDeck({C{true, true, 0.5}, C{true, true, 0.5}}));
+    EXPECT_EQ(1, CrowdRatingSession::pickPlayingDeck({C{false, true, 1.0}, C{true, true, 0.1}}));
+}
+
+TEST_F(CrowdRatingSessionTest, ApproveShortcutTargetsThePlayingDeck) {
+    // no live session needed for the approve key
+    PlayerInfo::instance().setTrackInfo(kDeck1, m_pTrackA);
+    PlayerInfo::instance().setTrackInfo(kDeck2, m_pTrackB);
+    EXPECT_EQ(-1, m_pSession->playingDeckForShortcut());
+    EXPECT_EQ(nullptr, m_pSession->deckTrack(-1));
+    // deck 2 alone, volume down (checking in the headphones) → still deck 2
+    ControlObject::set(ConfigKey(kDeck2, "play"), 1.0);
+    ControlObject::set(ConfigKey(kDeck2, "volume"), 0.0);
+    EXPECT_EQ(1, m_pSession->playingDeckForShortcut());
+    EXPECT_EQ(m_pTrackB, m_pSession->deckTrack(1));
+    // deck 1 on the main mix too → the loudest = deck 1
+    play(kDeck1, 0.8);
+    EXPECT_EQ(0, m_pSession->playingDeckForShortcut());
+    EXPECT_EQ(m_pTrackA, m_pSession->deckTrack(0));
+}

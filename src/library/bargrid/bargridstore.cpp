@@ -307,6 +307,13 @@ bool setNoOnes(const TrackPointer& pTrack, bool noOnes) {
     });
 }
 
+bool setGridApproved(const TrackPointer& pTrack, bool approve) {
+    return applyEdit(pTrack, [approve](const Row* pRow, const TrackBars& bars) {
+        return approve ? rowApproved(pRow, bars.resolved, bars.sig)
+                       : rowApprovalRemoved(pRow);
+    });
+}
+
 const TrackBars& BarsCache::get(const TrackPointer& pTrack) {
     if (!pTrack) {
         m_pTrack = nullptr;

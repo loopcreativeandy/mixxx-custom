@@ -81,6 +81,7 @@ class WMainMenuBar : public QMenuBar {
     void toggleRecording(bool enabled);
     void toggleLiveSession();
     void crowdRate(int kind);
+    void approveGridPlaying(); // andy-custom IDEA-29 step 4: Ctrl+Shift+K
     void undoLoopChange();
     void toggleVinylControl(int deck);
     void visitUrl(const QString& url);

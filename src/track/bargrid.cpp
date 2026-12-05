@@ -317,6 +317,26 @@ Row rowWithMode(const Row* pRow, Mode mode) {
     return row;
 }
 
+std::optional<Row> rowApproved(const Row* pRow, const Resolved& resolved, const QString& sig) {
+    if (sig.isEmpty()) {
+        return std::nullopt;
+    }
+    Row row = pRow ? *pRow : Row();
+    row.mode = resolved.mode;
+    row.approved = true;
+    row.gridSig = sig;
+    return row;
+}
+
+std::optional<Row> rowApprovalRemoved(const Row* pRow) {
+    if (!pRow || !pRow->approved) {
+        return std::nullopt;
+    }
+    Row row = *pRow;
+    row.approved = false;
+    return row;
+}
+
 QString fingerprint(const Beats& beats, const Resolved& resolved, const BarCounter& counter) {
     QByteArray data;
     data.reserve(64 + 24 * static_cast<int>(beats.getMarkers().size()));

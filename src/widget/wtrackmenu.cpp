@@ -634,6 +634,20 @@ void WTrackMenu::createActions() {
                 tr("Plain beat grid without ONEs (downbeats), e.g. for a waltz. "
                    "Songs tagged Waltz / Waltzy / beatWaltz start like this."));
         connect(m_pNoOnesAction, &QAction::triggered, this, &WTrackMenu::slotToggleNoOnes);
+        // andy-custom IDEA-29 step 4: one approval level = BPM + grid + ONEs.
+        m_pGridApproveAction = make_parented<QAction>(
+                tr("Approve grid (BPM + grid + ONEs)"), m_pBPMMenu);
+        // No setShortcut() here: a second action with Ctrl+Shift+K (the app-wide
+        // one in Options) would make the key ambiguous while this menu is open.
+        m_pGridApproveAction->setToolTip(
+                tr("Approves BPM, beat grid and ONEs together (Ctrl+Shift+K = the playing deck)"));
+        m_pGridRemoveApprovalAction =
+                make_parented<QAction>(tr("Remove grid approval"), m_pBPMMenu);
+        connect(m_pGridApproveAction, &QAction::triggered, this, &WTrackMenu::slotApproveGrid);
+        connect(m_pGridRemoveApprovalAction,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotRemoveGridApproval);
 
         //BPM edit actions
         m_pBpmDoubleAction = make_parented<QAction>(tr("Double BPM"), m_pBPMMenu);
@@ -812,6 +826,10 @@ void WTrackMenu::setupActions() {
             m_pBPMMenu->addSeparator();
         }
         if (mixxx::bargrid::Store::instance()) {
+            if (m_pLibrary) {
+                m_pBPMMenu->addAction(m_pGridApproveAction); // andy-custom IDEA-29 step 4
+                m_pBPMMenu->addAction(m_pGridRemoveApprovalAction);
+            }
             m_pBPMMenu->addAction(m_pNoOnesAction); // andy-custom IDEA-29
             m_pBPMMenu->addSeparator();
         }
@@ -2605,6 +2623,18 @@ void WTrackMenu::slotToggleNoOnes() {
     const bool noOnes = m_pNoOnesAction->isChecked();
     for (const TrackPointer& pTrack : getTrackPointers()) {
         mixxx::bargrid::setNoOnes(pTrack, noOnes);
+    }
+}
+
+void WTrackMenu::slotApproveGrid() {
+    if (m_pLibrary) {
+        m_pLibrary->approveGrid(getTrackPointers(), true, parentWidget() ? parentWidget() : this);
+    }
+}
+
+void WTrackMenu::slotRemoveGridApproval() {
+    if (m_pLibrary) {
+        m_pLibrary->approveGrid(getTrackPointers(), false, parentWidget() ? parentWidget() : this);
     }
 }
 

@@ -77,6 +77,8 @@ class MixxxMainWindow : public QMainWindow {
     /// open the developer tools dialog.
     void slotDeveloperTools(bool enable);
     void slotDeveloperToolsClosed();
+    /// andy-custom IDEA-29 step 4: Ctrl+Shift+K.
+    void slotApproveGridPlaying();
 
     void slotUpdateWindowTitle(TrackPointer pTrack);
 

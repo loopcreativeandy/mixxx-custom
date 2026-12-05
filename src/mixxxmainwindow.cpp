@@ -1027,6 +1027,12 @@ void MixxxMainWindow::connectMenuBar() {
                 m_pCrowdRatingSession.get(),
                 &CrowdRatingSession::slotRateAudible,
                 Qt::UniqueConnection);
+        // andy-custom IDEA-29 step 4: Ctrl+Shift+K = approve the playing deck's grid.
+        connect(m_pMenuBar,
+                &WMainMenuBar::approveGridPlaying,
+                this,
+                &MixxxMainWindow::slotApproveGridPlaying,
+                Qt::UniqueConnection);
         connect(m_pCrowdRatingSession.get(),
                 &CrowdRatingSession::activeChanged,
                 m_pMenuBar,
@@ -1237,6 +1243,38 @@ void MixxxMainWindow::slotDeveloperTools(bool visible) {
     } else {
         emit closeDeveloperToolsDlgChecked(0);
     }
+}
+
+void MixxxMainWindow::slotApproveGridPlaying() {
+    // andy-custom IDEA-29 step 4: BPM + grid + ONEs of the playing deck.
+    CrowdRatingSession* pSession = m_pCrowdRatingSession.get();
+    if (!pSession) {
+        return;
+    }
+    const QColor kApprovedBlue(0x4A, 0x90, 0xD9);
+    const QColor kInfoGrey(0x9E, 0x9E, 0x9E);
+    const int deckIndex = pSession->playingDeckForShortcut();
+    const TrackPointer pTrack = pSession->deckTrack(deckIndex);
+    if (!pTrack) {
+        pSession->showNotice(tr("Approve grid: no deck is playing"), kInfoGrey);
+        return;
+    }
+    const QString label = pTrack->getArtist().isEmpty()
+            ? pTrack->getTitle()
+            : pTrack->getArtist() + QStringLiteral(" - ") + pTrack->getTitle();
+    if (!pTrack->getBeats()) {
+        pSession->showNotice(tr("Deck %1: no beat grid to approve - %2")
+                                     .arg(deckIndex + 1)
+                                     .arg(label),
+                kInfoGrey);
+        return;
+    }
+    const auto pLibrary = m_pCoreServices->getLibrary();
+    if (!pLibrary || pLibrary->approveGrid({pTrack}, true, this) == 0) {
+        return; // approveBpm() already warned if something failed
+    }
+    pSession->showNotice(tr("Deck %1: BPM + grid approved - %2").arg(deckIndex + 1).arg(label),
+            kApprovedBlue);
 }
 
 void MixxxMainWindow::slotDeveloperToolsClosed() {

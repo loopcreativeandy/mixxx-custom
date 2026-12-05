@@ -644,6 +644,24 @@ void WMainMenuBar::initialize() {
     }
     pOptionsMenu->addMenu(pCrowdRatingMenu);
 
+    // andy-custom IDEA-29 step 4: approve BPM + beat grid + ONEs of the playing
+    // deck (the loudest one if several play). Ctrl+K is the deck-2 passthrough
+    // toggle in every keyboard mapping, Ctrl+Shift+K is free.
+    QString approveGridTitle = tr("Approve &Grid of the Playing Track");
+    QString approveGridText = tr(
+            "Approves BPM, beat grid and ONEs (downbeats) of the track playing "
+            "right now - the loudest deck if several play. Changing the grid or "
+            "the ONEs later removes the approval by itself.");
+    auto* pApproveGrid = new QAction(approveGridTitle, this);
+    pApproveGrid->setShortcut(safeKeySequence(m_pKbdConfig->getValue(
+            ConfigKey("[KeyboardShortcuts]", "OptionsMenu_ApproveGrid"),
+            QStringLiteral("Ctrl+Shift+K"))));
+    pApproveGrid->setShortcutContext(Qt::ApplicationShortcut);
+    pApproveGrid->setStatusTip(approveGridText);
+    pApproveGrid->setWhatsThis(buildWhatsThis(approveGridTitle, approveGridText));
+    connect(pApproveGrid, &QAction::triggered, this, &WMainMenuBar::approveGridPlaying);
+    pOptionsMenu->addAction(pApproveGrid);
+
     // Application-wide, but a focused text field (search box, track editor)
     // still gets Ctrl+Z for its own text undo first.
     QString loopUndoTitle = tr("&Undo Loop / Cue Change");

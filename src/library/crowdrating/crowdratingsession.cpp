@@ -439,6 +439,45 @@ int CrowdRatingSession::loudestDeck() {
     return best;
 }
 
+int CrowdRatingSession::pickPlayingDeck(const QList<DeckCandidate>& decks) {
+    int best = -1;
+    double bestGain = -1;
+    for (int i = 0; i < decks.size(); ++i) {
+        const DeckCandidate& deck = decks[i];
+        if (!deck.loaded || !deck.playing) {
+            continue;
+        }
+        if (deck.gain > bestGain) {
+            best = i;
+            bestGain = deck.gain;
+        }
+    }
+    return best;
+}
+
+int CrowdRatingSession::playingDeckForShortcut() {
+    const int numDecks = std::min(PlayerInfo::instance().numDecks(),
+            static_cast<int>(m_decks.size()));
+    QList<DeckCandidate> candidates;
+    for (int i = 0; i < numDecks; ++i) {
+        DeckState& deck = m_decks[i];
+        ensureProxies(&deck);
+        DeckCandidate candidate;
+        candidate.loaded = PlayerInfo::instance().getTrackInfo(deck.group) != nullptr;
+        candidate.playing = deck.pPlay->get() != 0.0;
+        candidate.gain = candidate.playing ? deckGain(&deck) : 0;
+        candidates.append(candidate);
+    }
+    return pickPlayingDeck(candidates);
+}
+
+TrackPointer CrowdRatingSession::deckTrack(int deckIndex) const {
+    if (deckIndex < 0 || deckIndex >= static_cast<int>(m_decks.size())) {
+        return TrackPointer();
+    }
+    return PlayerInfo::instance().getTrackInfo(m_decks[deckIndex].group);
+}
+
 void CrowdRatingSession::slotTick() {
     const QDateTime now = QDateTime::currentDateTime();
     // Real elapsed time, the timer may fire late under load.

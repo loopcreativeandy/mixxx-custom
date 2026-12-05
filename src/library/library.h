@@ -158,6 +158,12 @@ class Library: public QObject {
     /// (next Ctrl+B → box bpm + MP3); remove only greys it (nothing for the box).
     /// Tracks without a BPM are skipped. Returns the number of tracks changed.
     int approveBpm(const TrackPointerList& tracks, bool approve, QWidget* pParent);
+    /// andy-custom IDEA-29 step 4: "Approve grid" (track menu, Ctrl+Shift+K) = BPM +
+    /// beat grid + its ONEs in one level: approveBpm() (outbox + andy_bpm_approved)
+    /// first, then the bar-grid row approved with the current fingerprint. Remove =
+    /// grid approval only (the BPM approval stays - Andy: BPM right ≠ grid right).
+    /// Tracks without beats are skipped. Returns the number of grids changed.
+    int approveGrid(const TrackPointerList& tracks, bool approve, QWidget* pParent);
 
     void requestOpenPlaylistInSidePane(int playlistId) {
         emit openPlaylistInSidePane(playlistId);

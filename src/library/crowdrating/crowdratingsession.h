@@ -81,6 +81,24 @@ class CrowdRatingSession : public QObject {
     // tracks that reach 30 s. Driven by a 1 s timer; public for tests.
     void advance(qint64 elapsedMillis);
 
+    // andy-custom IDEA-29 step 4 (Ctrl+Shift+K approve grid): the PLAYING deck,
+    // the loudest of them on the main mix when several play (crowd-rating rule,
+    // but a deck only in the headphones still counts when it's the only one playing).
+    struct DeckCandidate {
+        bool loaded = false;
+        bool playing = false;
+        double gain = 0; // volume x crossfader, 0 when not audible
+    };
+    // Index into `decks`, -1 = none playing. Ties: the lower deck.
+    static int pickPlayingDeck(const QList<DeckCandidate>& decks);
+    // That deck right now (0-based, -1 = none) and its track.
+    int playingDeckForShortcut();
+    TrackPointer deckTrack(int deckIndex) const;
+    // The floating toast, for other live actions (approval feedback).
+    void showNotice(const QString& text, const QColor& accent) {
+        showToast(text, accent);
+    }
+
   public slots:
     // Menu entry: asks for the event name and starts, or ends the running one.
     void slotStartOrEndSession();
