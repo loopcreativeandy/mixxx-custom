@@ -3,6 +3,7 @@
 #include <QDoubleSpinBox>
 #include <QItemEditorCreatorBase>
 #include <QItemEditorFactory>
+#include <QHelpEvent>
 #include <QTableView>
 
 #include "library/bpmapproval/bpmapproval.h"
@@ -45,14 +46,8 @@ BPMDelegate::BPMDelegate(QTableView* pTableView)
     m_pFactory->registerEditor(QVariant::Double, new BpmEditorCreator());
 #endif
     setItemEditorFactory(m_pFactory);
-    // andy-custom CP162: repaint when an approval changes (menu, Ctrl+B).
-    if (auto* pStore = mixxx::bpmapproval::Store::instance()) {
-        connect(pStore, &mixxx::bpmapproval::Store::changed, this, [this] {
-            if (m_pTableView) {
-                m_pTableView->viewport()->update();
-            }
-        });
-    }
+    // andy-custom CP162 + step 5: repaint when an approval / bar warning changes.
+    repaintOnBarWarnings();
 }
 
 bool BPMDelegate::dimItemText(const QModelIndex& index) const {
@@ -69,4 +64,18 @@ bool BPMDelegate::dimItemText(const QModelIndex& index) const {
         return false;
     }
     return !pStore->isApproved(pTrackModel->getTrackId(index), bpm);
+}
+
+QColor BPMDelegate::cellTint(const QModelIndex& index) const {
+    return mixxx::bargrid::tintColor(mixxx::bargrid::bpmTint(barWarnings(index)));
+}
+
+bool BPMDelegate::helpEvent(QHelpEvent* pEvent,
+        QAbstractItemView* pView,
+        const QStyleOptionViewItem& option,
+        const QModelIndex& index) {
+    if (showCellTooltip(pEvent, pView, mixxx::bargrid::bpmTooltip(barWarnings(index)))) {
+        return true;
+    }
+    return CheckboxDelegate::helpEvent(pEvent, pView, option, index);
 }

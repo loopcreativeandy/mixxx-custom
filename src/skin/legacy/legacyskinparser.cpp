@@ -3,11 +3,13 @@
 #include <QDir>
 #include <QGraphicsOpacityEffect>
 #include <QGridLayout>
+#include <QHelpEvent>
 #include <QRegularExpression>
 #include <QLabel>
 #include <QPointer>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QtDebug>
 #include <QtGlobal>
@@ -19,10 +21,12 @@
 #include "controllers/controllerlearningeventfilter.h"
 #include "controllers/controllermanager.h"
 #include "controllers/keyboard/keyboardeventfilter.h"
+#include "library/bargrid/bargridstore.h"
 #include "library/basetracktablemodel.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
 #include "mixer/basetrackplayer.h"
+#include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "moc_legacyskinparser.cpp"
 #include "skin/legacy/colorschemeparser.h"
@@ -2586,6 +2590,96 @@ void attachBpmApprovalDimmer(WBaseWidget* pWidget, const ConfigKey& displayedKey
     apply(pProxy->get());
 }
 
+// andy-custom IDEA-32 (step 5): deck / sampler / preview BPM and Key displays get the
+// warning background ([Group],andy_bpm_tint / andy_key_tint: 1 blue = approved grid,
+// 2 orange = approved, irregular ONEs, 3 dark muted red = tempo / key change) and a
+// tooltip line with the details (computed when the tooltip shows).
+class BarWarningTooltip : public QObject {
+  public:
+    BarWarningTooltip(QWidget* pWidget, const QString& group, bool bpm)
+            : QObject(pWidget),
+              m_group(group),
+              m_bpm(bpm) {
+        pWidget->installEventFilter(this);
+    }
+
+  protected:
+    bool eventFilter(QObject* pObj, QEvent* pEvent) override {
+        if (pEvent->type() != QEvent::ToolTip) {
+            return false;
+        }
+        auto* pWidget = qobject_cast<QWidget*>(pObj);
+        const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(m_group);
+        if (!pWidget || !pTrack) {
+            return false;
+        }
+        const mixxx::bargrid::Warnings warnings = mixxx::bargrid::warningsForTrack(*pTrack);
+        const QString text = m_bpm ? mixxx::bargrid::bpmTooltip(warnings)
+                                   : mixxx::bargrid::keyTooltip(warnings);
+        if (text.isEmpty()) {
+            return false;
+        }
+        const QString base = pWidget->toolTip();
+        QToolTip::showText(static_cast<QHelpEvent*>(pEvent)->globalPos(),
+                base.isEmpty() ? text : base + QStringLiteral("\n\n") + text,
+                pWidget);
+        return true;
+    }
+
+  private:
+    const QString m_group;
+    const bool m_bpm;
+};
+
+void attachBarWarningTint(WBaseWidget* pWidget, const ConfigKey& displayedKey) {
+    const QString& item = displayedKey.item;
+    bool bpm = false;
+    if (item == QLatin1String("visual_bpm") || item == QLatin1String("bpm") ||
+            item == QLatin1String("file_bpm")) {
+        bpm = true;
+    } else if (item != QLatin1String("visual_key") && item != QLatin1String("key") &&
+            item != QLatin1String("file_key")) {
+        return;
+    }
+    QWidget* pQWidget = pWidget->toQWidget();
+    if (!qobject_cast<WLabel*>(pQWidget) || pQWidget->property("andyBarTint").toBool()) {
+        return; // only text displays, once
+    }
+    const ConfigKey tintKey(displayedKey.group,
+            bpm ? QStringLiteral("andy_bpm_tint") : QStringLiteral("andy_key_tint"));
+    if (!ControlObject::exists(tintKey)) {
+        return; // not a track player
+    }
+    pQWidget->setProperty("andyBarTint", true);
+    new BarWarningTooltip(pQWidget, displayedKey.group, bpm);
+    auto* pProxy = new ControlProxy(tintKey, pQWidget);
+    QPointer<QWidget> pGuard(pQWidget);
+    auto apply = [pGuard](double value) {
+        if (!pGuard) {
+            return;
+        }
+        // The skin's own widget style (rarely set) is kept; ours goes after it.
+        if (!pGuard->property("andyBaseStyle").isValid()) {
+            pGuard->setProperty("andyBaseStyle", pGuard->styleSheet());
+        }
+        const QString base = pGuard->property("andyBaseStyle").toString();
+        const QColor color = mixxx::bargrid::tintColor(
+                static_cast<mixxx::bargrid::Tint>(static_cast<int>(value)));
+        const QString style = color.isValid()
+                ? base + QStringLiteral("\nQWidget { background-color: rgba(%1, %2, %3, %4); }")
+                                 .arg(color.red())
+                                 .arg(color.green())
+                                 .arg(color.blue())
+                                 .arg(color.alpha())
+                : base;
+        if (pGuard->styleSheet() != style) {
+            pGuard->setStyleSheet(style);
+        }
+    };
+    pProxy->connectValueChanged(pQWidget, apply);
+    apply(pProxy->get());
+}
+
 } // namespace
 
 void LegacySkinParser::setupConnections(const QDomNode& node, WBaseWidget* pWidget) {
@@ -2599,6 +2693,7 @@ void LegacySkinParser::setupConnections(const QDomNode& node, WBaseWidget* pWidg
             continue;
         }
         attachBpmApprovalDimmer(pWidget, control->getKey());
+        attachBarWarningTint(pWidget, control->getKey());
 
         std::unique_ptr<ValueTransformer> pTransformer = nullptr;
         QDomElement transform = m_pContext->selectElement(con, "Transform");

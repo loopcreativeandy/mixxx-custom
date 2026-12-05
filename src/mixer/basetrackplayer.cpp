@@ -8,6 +8,7 @@
 
 #include "control/controlencoder.h"
 #include "control/controlobject.h"
+#include "library/bargrid/bargridstore.h"
 #include "library/bpmapproval/bpmapproval.h"
 #include "engine/channels/enginedeck.h"
 #include "engine/controls/enginecontrol.h"
@@ -274,6 +275,10 @@ BaseTrackPlayerImpl::BaseTrackPlayerImpl(
     m_pBpmApproved = std::make_unique<ControlObject>(ConfigKey(getGroup(), "andy_bpm_approved"));
     m_pBpmApproved->setReadOnly();
     m_pBpmApproved->forceSet(-1);
+    m_pBpmTint = std::make_unique<ControlObject>(ConfigKey(getGroup(), "andy_bpm_tint"));
+    m_pBpmTint->setReadOnly();
+    m_pKeyTint = std::make_unique<ControlObject>(ConfigKey(getGroup(), "andy_key_tint"));
+    m_pKeyTint->setReadOnly();
     m_pVisualBpm = std::make_unique<ControlObject>(ConfigKey(getGroup(), "visual_bpm"));
     m_pKey = make_parented<ControlProxy>(getGroup(), "file_key", this);
     m_pVisualKey = std::make_unique<ControlObject>(ConfigKey(getGroup(), "visual_key"));
@@ -569,6 +574,20 @@ void BaseTrackPlayerImpl::connectLoadedTrack() {
             this,
             &BaseTrackPlayerImpl::slotSetTrackColor);
 
+    // andy-custom IDEA-32: markers (cues), grid + ONEs (beats), tags (comment)
+    connect(m_pLoadedTrack.get(),
+            &Track::cuesUpdated,
+            this,
+            &BaseTrackPlayerImpl::slotUpdateBarWarnings);
+    connect(m_pLoadedTrack.get(),
+            &Track::beatsUpdated,
+            this,
+            &BaseTrackPlayerImpl::slotUpdateBarWarnings);
+    connect(m_pLoadedTrack.get(),
+            &Track::commentChanged,
+            this,
+            &BaseTrackPlayerImpl::slotUpdateBarWarnings);
+
     // Forward the update signal, i.e. use BaseTrackPlayer as relay.
     // Currently only used by WStarRating which is connected in
     // LegacySkinParser::parseStarRating
@@ -595,6 +614,31 @@ void BaseTrackPlayerImpl::slotUpdateBpmApproved() {
         }
     }
     m_pBpmApproved->forceSet(value);
+    slotUpdateBarWarnings();
+}
+
+void BaseTrackPlayerImpl::slotUpdateBarWarnings() {
+    namespace bg = mixxx::bargrid;
+    bg::Store* pStore = bg::Store::instance();
+    double bpmTint = 0;
+    double keyTint = 0;
+    if (pStore) {
+        // made by Library after the players exist: connect on first use
+        connect(pStore,
+                &bg::Store::changed,
+                this,
+                &BaseTrackPlayerImpl::slotUpdateBarWarnings,
+                Qt::UniqueConnection);
+        const TrackPointer pTrack = m_pLoadedTrack;
+        if (pTrack) {
+            const bg::Warnings warnings = bg::warningsForTrack(*pTrack);
+            pStore->noteLive(pTrack->getId(), warnings); // the library follows the deck
+            bpmTint = static_cast<int>(bg::bpmTint(warnings));
+            keyTint = static_cast<int>(bg::keyTint(warnings));
+        }
+    }
+    m_pBpmTint->forceSet(bpmTint);
+    m_pKeyTint->forceSet(keyTint);
 }
 
 void BaseTrackPlayerImpl::disconnectLoadedTrack() {

@@ -24,6 +24,7 @@
 namespace mixxx::bargrid {
 
 using RowMap = QHash<TrackId, Row>;
+using MarkerMap = QHash<TrackId, Warnings>;
 
 /// CREATE TABLE IF NOT EXISTS - touches no other table.
 bool ensureTable(const QSqlDatabase& db);
@@ -64,6 +65,16 @@ class Store : public QObject {
     bool setRow(TrackId id, const Row& row);
     bool removeRow(TrackId id);
 
+    /// Step 5 (IDEA-32): what the BPM / Key cells of the library show for a track.
+    /// Tags from `comment` (the library column), markers + approval from the last
+    /// live look at the track (a loaded deck, noteLive), else from the startup scan
+    /// of the cues table + the row (approval cross-checked against the approved
+    /// BPM `bpm`).
+    Warnings warnings(TrackId id, const QString& comment, double bpm) const;
+    /// A deck computed the warnings of its loaded track - becomes the truth for the
+    /// library too. Emits warningsChanged() when something changed.
+    void noteLive(TrackId id, const Warnings& warnings);
+
     /// Bumped on every change - renderers use it to drop their cache.
     quint64 generation() const {
         return m_generation;
@@ -71,12 +82,19 @@ class Store : public QObject {
 
   signals:
     void changed(TrackId id);
+    void warningsChanged(TrackId id);
 
   private:
     QSqlDatabase m_db;
     RowMap m_rows;
+    MarkerMap m_markers;     // startup scan of marker hotcues
+    QHash<TrackId, Warnings> m_live; // from loaded decks (tags left out)
     quint64 m_generation = 1;
 };
+
+/// Key/tempo-change marker hotcues of every track (read-only look at the cues table).
+MarkerMap loadMarkerWarnings(const QSqlDatabase& db);
+bool sameWarnings(const Warnings& a, const Warnings& b);
 
 /// Bars of a track from its row (pRow, nullptr = none), cues, comment and beats.
 TrackBars computeBars(const Row* pRow,
@@ -99,6 +117,9 @@ bool setOneAt(const TrackPointer& pTrack, audio::FramePos position);
 bool removeOneAt(const TrackPointer& pTrack, audio::FramePos position);
 /// Beats menu "Not 4/4 (no ONEs)".
 bool setNoOnes(const TrackPointer& pTrack, bool noOnes);
+
+/// Step 5: the warnings of a live track (row from Store::instance()).
+Warnings warningsForTrack(const Track& track);
 
 /// Step 4: "Approve grid" / "Remove grid approval" for one track (main thread).
 /// Only the bar-grid row - Library::approveGrid() adds the BPM approval.

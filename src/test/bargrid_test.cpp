@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
+#include <QSignalSpy>
+#include <QSqlError>
 #include <QSqlQuery>
 
 #include "database/mixxxdb.h"
@@ -652,4 +654,141 @@ TEST_F(BarGridStoreTest, StoreAppliesOnesModeAndApproval) {
     // a track without beats can't be approved
     TrackPointer pNoBeats = Track::newDummy(QStringLiteral("/music/y.mp3"), addLibraryRow(6));
     EXPECT_FALSE(setGridApproved(pNoBeats, true));
+}
+
+// ---- step 5 (IDEA-32): warnings + cell tints ----
+
+TEST(BarGridTest, ChangeTagsAreRecognised) {
+    const QString lobster = QString::fromUtf8("\xF0\x9F\xA6\x9E");
+    EXPECT_TRUE(hasKeyChangeTag(lobster + QStringLiteral("keychange+1+1")));
+    EXPECT_TRUE(hasKeyChangeTag(QStringLiteral("zouk, ") + lobster +
+            QStringLiteral("keychange+2, slow")));
+    EXPECT_TRUE(hasKeyChangeTag(QStringLiteral("Keychange!")));
+    EXPECT_TRUE(hasKeyChangeTag(QStringLiteral("keychange-2")));
+    EXPECT_TRUE(hasKeyChangeTag(QStringLiteral("keychange") + QString::fromUtf8("\xC2\xB1") +
+            QStringLiteral("1")));
+    EXPECT_TRUE(hasKeyChangeTag(QStringLiteral(" KEYCHANGE ")));
+    EXPECT_FALSE(hasKeyChangeTag(QStringLiteral("keychanges")));
+    EXPECT_FALSE(hasKeyChangeTag(QStringLiteral("nokeychange")));
+    EXPECT_FALSE(hasKeyChangeTag(QStringLiteral("keychange?")));
+    EXPECT_FALSE(hasKeyChangeTag(QString()));
+    EXPECT_TRUE(hasTempoChangeTag(lobster + QStringLiteral("tempochange")));
+    EXPECT_TRUE(hasTempoChangeTag(QStringLiteral("a, tempochange+12")));
+    EXPECT_FALSE(hasTempoChangeTag(QStringLiteral("tempochangeX")));
+    EXPECT_FALSE(hasTempoChangeTag(lobster + QStringLiteral("keychange+1")));
+}
+
+TEST(BarGridTest, TintPrecedenceRedOrangeBlue) {
+    Warnings w;
+    EXPECT_EQ(Tint::None, bpmTint(w));
+    EXPECT_EQ(Tint::None, keyTint(w));
+    EXPECT_FALSE(tintColor(Tint::None).isValid());
+    EXPECT_TRUE(bpmTooltip(w).isEmpty());
+    EXPECT_TRUE(keyTooltip(w).isEmpty());
+    w.gridApproved = true;
+    EXPECT_EQ(Tint::Approved, bpmTint(w));
+    w.irregular = true;
+    EXPECT_EQ(Tint::Irregular, bpmTint(w));
+    EXPECT_TRUE(bpmTooltip(w).contains(QStringLiteral("irregular")));
+    w.tempoChangeSeconds = {65.0, 12.4};
+    EXPECT_EQ(Tint::Warning, bpmTint(w)); // red beats orange
+    EXPECT_EQ(Tint::None, keyTint(w));    // the key cell only shows key changes
+    EXPECT_TRUE(bpmTooltip(w).contains(QStringLiteral("0:12, 1:05")));
+    w.keyChangeTag = true;
+    EXPECT_EQ(Tint::Warning, keyTint(w));
+    EXPECT_TRUE(keyTooltip(w).contains(QStringLiteral("no key-change marker yet")));
+    // all three colours differ and are see-through
+    const QColor red = tintColor(Tint::Warning);
+    const QColor orange = tintColor(Tint::Irregular);
+    const QColor blue = tintColor(Tint::Approved);
+    EXPECT_NE(red, orange);
+    EXPECT_NE(orange, blue);
+    EXPECT_LT(red.alpha(), 255);
+    EXPECT_GT(blue.blue(), blue.red());
+    EXPECT_GT(red.red(), red.blue());
+}
+
+TEST(BarGridTest, MarkerHotcuesGiveWarningPositions) {
+    QList<CuePointer> cues{
+            cue(1, 48000.0 * 30, kKeyChangeMarker + QStringLiteral(" up")),
+            cue(2, 48000.0 * 90, kTempoChangeMarker),
+            cue(3, 48000.0 * 100, kOneMarker),
+            cue(4, 48000.0 * 110, kKeyChangeMarker, CueType::Loop), // loops don't count
+            cue(5, 48000.0 * 120, QStringLiteral("plain"))};
+    Warnings w;
+    addMarkerWarnings(&w, cues, 48000.0);
+    EXPECT_EQ(QList<double>{30.0}, w.keyChangeSeconds);
+    EXPECT_EQ(QList<double>{90.0}, w.tempoChangeSeconds);
+    EXPECT_TRUE(w.keyChange());
+    EXPECT_TRUE(w.tempoChange());
+    EXPECT_FALSE(w.keyChangeTag);
+}
+
+TEST(BarGridTest, ApprovalKeepsIrregularInTheSig) {
+    const BeatsPointer pBeats = grid();
+    Row row;
+    row.ones = {beatPos(0), beatPos(6)}; // 6 beats apart: irregular
+    TrackBars bars = computeBars(&row, {}, QString(), pBeats);
+    ASSERT_TRUE(bars.irregular);
+    const std::optional<Row> approved = rowApproved(&row, bars.resolved, bars.sig, bars.irregular);
+    ASSERT_TRUE(approved);
+    EXPECT_TRUE(sigIrregular(approved->gridSig));
+    EXPECT_EQ(bars.sig, sigBase(approved->gridSig));
+    bars = computeBars(&*approved, {}, QString(), pBeats);
+    EXPECT_TRUE(bars.approved); // the suffix doesn't break the fingerprint match
+    // an old CP165 approval (no suffix) still counts, as regular
+    Row old = *approved;
+    old.gridSig = sigBase(old.gridSig);
+    EXPECT_FALSE(sigIrregular(old.gridSig));
+    EXPECT_TRUE(computeBars(&old, {}, QString(), pBeats).approved);
+}
+
+TEST_F(BarGridStoreTest, LibraryWarningsFromCuesTableRowAndLiveDeck) {
+    const TrackId id = addLibraryRow(11);
+    const TrackId other = addLibraryRow(12);
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(QStringLiteral("UPDATE library SET samplerate = 48000")));
+    ASSERT_TRUE(query.prepare(QStringLiteral(
+            "INSERT INTO cues (track_id, type, position, length, hotcue, label, color) "
+            "VALUES (:id, :type, :pos, 0, :hotcue, :label, 0)")));
+    auto addCue = [&](TrackId track, int type, double seconds, int hotcue, const QString& label) {
+        query.bindValue(QStringLiteral(":id"), track.toVariant());
+        query.bindValue(QStringLiteral(":type"), type);
+        query.bindValue(QStringLiteral(":pos"), seconds * 48000.0 * 2); // engine samples
+        query.bindValue(QStringLiteral(":hotcue"), hotcue);
+        query.bindValue(QStringLiteral(":label"), label);
+        ASSERT_TRUE(query.exec()) << query.lastError().text().toStdString();
+    };
+    addCue(id, 1, 30.0, 1, kKeyChangeMarker + QStringLiteral(" drop"));
+    addCue(id, 1, 60.0, 2, QStringLiteral("plain"));
+    addCue(other, 1, 45.0, 1, kTempoChangeMarker);
+    Row row;
+    row.approved = true;
+    row.gridSig = QStringLiteral("abc|irregular");
+    ASSERT_TRUE(ensureTable(dbConnection()));
+    ASSERT_TRUE(storeRow(dbConnection(), id, row, QDateTime::currentDateTime()));
+
+    Store store(dbConnection());
+    Warnings w = store.warnings(id, QStringLiteral("Keychange!"), 120.0);
+    EXPECT_EQ(QList<double>{30.0}, w.keyChangeSeconds);
+    EXPECT_TRUE(w.keyChangeTag);
+    EXPECT_TRUE(w.gridApproved); // no BPM-approval store here: the row decides
+    EXPECT_TRUE(w.irregular);
+    EXPECT_EQ(Tint::Irregular, bpmTint(w));
+    EXPECT_EQ(Tint::Warning, keyTint(w));
+    w = store.warnings(other, QString(), 120.0);
+    EXPECT_EQ(QList<double>{45.0}, w.tempoChangeSeconds);
+    EXPECT_FALSE(w.gridApproved);
+    EXPECT_EQ(Tint::Warning, bpmTint(w));
+
+    // a loaded deck's look wins (marker deleted, grid moved → not approved any more)
+    QSignalSpy spy(&store, &Store::warningsChanged);
+    Warnings live;
+    store.noteLive(id, live);
+    store.noteLive(id, live); // same again: no second signal
+    EXPECT_EQ(1, spy.count());
+    w = store.warnings(id, QStringLiteral("Keychange!"), 120.0);
+    EXPECT_TRUE(w.keyChangeSeconds.isEmpty());
+    EXPECT_FALSE(w.gridApproved);
+    EXPECT_TRUE(w.keyChangeTag); // tags always from the comment
 }

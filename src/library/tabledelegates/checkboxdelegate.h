@@ -21,6 +21,11 @@ class CheckboxDelegate : public TableItemDelegate {
         Q_UNUSED(index);
         return false;
     }
+    /// andy-custom step 5 (IDEA-32): background tint over the cell; invalid = none.
+    virtual QColor cellTint(const QModelIndex& index) const {
+        Q_UNUSED(index);
+        return QColor();
+    }
 
   private:
     QCheckBox* m_pCheckBox;

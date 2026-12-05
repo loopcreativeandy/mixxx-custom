@@ -1,6 +1,7 @@
 #include "track/bargrid.h"
 
 #include <QCryptographicHash>
+#include <QObject>
 #include <QStringList>
 #include <algorithm>
 #include <optional>
@@ -317,15 +318,32 @@ Row rowWithMode(const Row* pRow, Mode mode) {
     return row;
 }
 
-std::optional<Row> rowApproved(const Row* pRow, const Resolved& resolved, const QString& sig) {
+namespace {
+const QString kIrregularSuffix = QStringLiteral("|irregular");
+} // namespace
+
+std::optional<Row> rowApproved(const Row* pRow,
+        const Resolved& resolved,
+        const QString& sig,
+        bool irregular) {
     if (sig.isEmpty()) {
         return std::nullopt;
     }
     Row row = pRow ? *pRow : Row();
     row.mode = resolved.mode;
     row.approved = true;
-    row.gridSig = sig;
+    row.gridSig = irregular ? sig + kIrregularSuffix : sig;
     return row;
+}
+
+QString sigBase(const QString& storedSig) {
+    return storedSig.endsWith(kIrregularSuffix)
+            ? storedSig.left(storedSig.size() - kIrregularSuffix.size())
+            : storedSig;
+}
+
+bool sigIrregular(const QString& storedSig) {
+    return storedSig.endsWith(kIrregularSuffix);
 }
 
 std::optional<Row> rowApprovalRemoved(const Row* pRow) {
@@ -359,6 +377,150 @@ QString fingerprint(const Beats& beats, const Resolved& resolved, const BarCount
     }
     return QString::fromLatin1(
             QCryptographicHash::hash(data, QCryptographicHash::Sha1).toHex());
+}
+
+// ---- step 5 (IDEA-32): warnings + tints.
+
+namespace {
+
+/// Token (trimmed, optional 🦞 in front) = `stem` + only +, -, ±, !, digits, spaces.
+bool hasChangeToken(const QString& comment, QLatin1String stem) {
+    static const QString kLobster = QString::fromUtf8("\xF0\x9F\xA6\x9E");
+    static const QString kPlusMinus = QString::fromUtf8("\xC2\xB1");
+    const QStringList tokens = comment.split(QLatin1Char(','));
+    for (const QString& raw : tokens) {
+        QString token = raw.trimmed();
+        if (token.startsWith(kLobster)) {
+            token = token.mid(kLobster.size()).trimmed();
+        }
+        if (!token.startsWith(stem, Qt::CaseInsensitive)) {
+            continue;
+        }
+        bool ok = true;
+        for (const QChar c : token.mid(stem.size())) {
+            if (!(c.isDigit() || c == QLatin1Char('+') || c == QLatin1Char('-') ||
+                        c == QLatin1Char('!') || c == QLatin1Char(' ') ||
+                        c == kPlusMinus.at(0))) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString timeText(double seconds) {
+    const int total = static_cast<int>(seconds + 0.5);
+    return QStringLiteral("%1:%2").arg(total / 60).arg(total % 60, 2, 10, QLatin1Char('0'));
+}
+
+QString positionsText(QList<double> seconds) {
+    std::sort(seconds.begin(), seconds.end());
+    QStringList parts;
+    for (double s : std::as_const(seconds)) {
+        parts.append(timeText(s));
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
+} // namespace
+
+bool hasKeyChangeTag(const QString& comment) {
+    return hasChangeToken(comment, QLatin1String("keychange"));
+}
+
+bool hasTempoChangeTag(const QString& comment) {
+    return hasChangeToken(comment, QLatin1String("tempochange"));
+}
+
+Tint bpmTint(const Warnings& warnings) {
+    if (warnings.tempoChange()) {
+        return Tint::Warning;
+    }
+    if (warnings.gridApproved) {
+        return warnings.irregular ? Tint::Irregular : Tint::Approved;
+    }
+    return Tint::None;
+}
+
+Tint keyTint(const Warnings& warnings) {
+    return warnings.keyChange() ? Tint::Warning : Tint::None;
+}
+
+QColor tintColor(Tint tint) {
+    switch (tint) {
+    case Tint::Warning:
+        return QColor(150, 30, 30, 150); // dark muted red
+    case Tint::Irregular:
+        return QColor(230, 130, 30, 95); // slight orange
+    case Tint::Approved:
+        return QColor(60, 120, 210, 85); // slight blue
+    case Tint::None:
+        break;
+    }
+    return QColor();
+}
+
+QString bpmTooltip(const Warnings& warnings) {
+    QStringList lines;
+    if (warnings.tempoChange()) {
+        lines.append(QObject::tr("Tempo change"));
+        if (warnings.tempoChangeTag) {
+            lines.append(QObject::tr("- tagged (tempochange)"));
+        }
+        if (!warnings.tempoChangeSeconds.isEmpty()) {
+            lines.append(QObject::tr("- marker at %1").arg(positionsText(warnings.tempoChangeSeconds)));
+        } else {
+            lines.append(QObject::tr("- no tempo-change marker yet"));
+        }
+    }
+    if (warnings.gridApproved) {
+        lines.append(warnings.irregular
+                        ? QObject::tr("Grid approved - irregular ONEs (bars not all 4 beats)")
+                        : QObject::tr("Grid approved (BPM + grid + ONEs)"));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString keyTooltip(const Warnings& warnings) {
+    if (!warnings.keyChange()) {
+        return QString();
+    }
+    QStringList lines{QObject::tr("Key change")};
+    if (warnings.keyChangeTag) {
+        lines.append(QObject::tr("- tagged (keychange)"));
+    }
+    if (!warnings.keyChangeSeconds.isEmpty()) {
+        lines.append(QObject::tr("- marker at %1").arg(positionsText(warnings.keyChangeSeconds)));
+    } else {
+        lines.append(QObject::tr("- no key-change marker yet"));
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+void addMarkerWarnings(Warnings* pWarnings, const QList<CuePointer>& cues, double sampleRate) {
+    for (const CuePointer& pCue : cues) {
+        if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
+            continue;
+        }
+        const audio::FramePos position = pCue->getPosition();
+        const double seconds = (position.isValid() && sampleRate > 0)
+                ? position.value() / sampleRate
+                : 0.0;
+        switch (markerKindOf(pCue->getLabel())) {
+        case MarkerKind::KeyChange:
+            pWarnings->keyChangeSeconds.append(seconds);
+            break;
+        case MarkerKind::TempoChange:
+            pWarnings->tempoChangeSeconds.append(seconds);
+            break;
+        default:
+            break;
+        }
+    }
 }
 
 } // namespace mixxx::bargrid

@@ -1,6 +1,12 @@
 #include "library/tabledelegates/tableitemdelegate.h"
 
+#include <QHelpEvent>
 #include <QPainter>
+#include <QToolTip>
+
+#include "library/bargrid/bargridstore.h"
+#include "library/bpmapproval/bpmapproval.h"
+#include "library/trackmodel.h"
 
 #include "moc_tableitemdelegate.cpp"
 #include "util/painterscope.h"
@@ -120,4 +126,52 @@ void TableItemDelegate::paintItem(
     // try to set the 'selected' color (which we already did in paint() above).
     // Relevant only for derived classes that don't implement paintItem()
     QStyledItemDelegate::paint(painter, option, index); // clazy:exclude=skipped-base-method
+}
+
+// andy-custom step 5 (IDEA-32) ------------------------------------------------
+
+mixxx::bargrid::Warnings TableItemDelegate::barWarnings(const QModelIndex& index) {
+    const auto* pStore = mixxx::bargrid::Store::instance();
+    const auto* pTrackModel = dynamic_cast<const TrackModel*>(index.model());
+    if (!pStore || !pTrackModel) {
+        return mixxx::bargrid::Warnings();
+    }
+    auto column = [&](TrackModel::SortColumnId id) {
+        const int col = pTrackModel->columnIndexFromSortColumnId(id);
+        return col < 0 ? QVariant() : index.sibling(index.row(), col).data(Qt::EditRole);
+    };
+    return pStore->warnings(pTrackModel->getTrackId(index),
+            column(TrackModel::SortColumnId::Comment).toString(),
+            column(TrackModel::SortColumnId::Bpm).toDouble());
+}
+
+void TableItemDelegate::paintTint(
+        QPainter* painter, const QStyleOptionViewItem& option, const QColor& tint) {
+    if (tint.isValid()) {
+        painter->fillRect(option.rect, tint);
+    }
+}
+
+bool TableItemDelegate::showCellTooltip(
+        QHelpEvent* pEvent, QAbstractItemView* pView, const QString& text) {
+    if (!pEvent || pEvent->type() != QEvent::ToolTip || text.isEmpty() || !pView) {
+        return false;
+    }
+    QToolTip::showText(pEvent->globalPos(), text, pView->viewport());
+    return true;
+}
+
+void TableItemDelegate::repaintOnBarWarnings() {
+    auto repaint = [this] {
+        if (m_pTableView) {
+            m_pTableView->viewport()->update();
+        }
+    };
+    if (auto* pStore = mixxx::bargrid::Store::instance()) {
+        connect(pStore, &mixxx::bargrid::Store::changed, this, repaint);
+        connect(pStore, &mixxx::bargrid::Store::warningsChanged, this, repaint);
+    }
+    if (auto* pStore = mixxx::bpmapproval::Store::instance()) {
+        connect(pStore, &mixxx::bpmapproval::Store::changed, this, repaint);
+    }
 }

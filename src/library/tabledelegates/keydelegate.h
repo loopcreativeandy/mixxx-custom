@@ -13,10 +13,17 @@ class KeyDelegate : public TableItemDelegate {
   public:
     explicit KeyDelegate(QTableView* pTableView)
             : TableItemDelegate(pTableView) {
+        repaintOnBarWarnings(); // andy-custom step 5 (IDEA-32)
     }
 
     void paintItem(
             QPainter* painter,
             const QStyleOptionViewItem& option,
             const QModelIndex& index) const override;
+
+    /// andy-custom step 5 (IDEA-32): key-change tooltip on a red Key cell.
+    bool helpEvent(QHelpEvent* pEvent,
+            QAbstractItemView* pView,
+            const QStyleOptionViewItem& option,
+            const QModelIndex& index) override;
 };

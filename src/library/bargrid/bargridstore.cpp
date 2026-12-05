@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 
+#include "library/bpmapproval/bpmapproval.h"
 #include "moc_bargridstore.cpp"
 #include "track/track.h"
 #include "util/logger.h"
@@ -152,7 +153,9 @@ Store::Store(const QSqlDatabase& db, QObject* pParent)
         }
         m_rows = loadAll(m_db);
     }
-    kLogger.info() << m_rows.size() << "bar grid row(s)";
+    m_markers = loadMarkerWarnings(m_db);
+    kLogger.info() << m_rows.size() << "bar grid row(s)," << m_markers.size()
+                   << "track(s) with key/tempo-change markers";
     s_pInstance = this;
 }
 
@@ -197,6 +200,104 @@ bool Store::removeRow(TrackId id) {
     return true;
 }
 
+MarkerMap loadMarkerWarnings(const QSqlDatabase& db) {
+    MarkerMap markers;
+    // Read-only look at the official cues table (hotcues = type 1; position is in
+    // engine samples = 2 per frame).
+    QSqlQuery query(db);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+                "SELECT cues.track_id, cues.label, cues.position, library.samplerate "
+                "FROM cues JOIN library ON library.id = cues.track_id "
+                "WHERE cues.type = 1 AND cues.label <> ''"))) {
+        kLogger.warning() << "loading marker hotcues failed:" << query.lastError();
+        return markers;
+    }
+    while (query.next()) {
+        const MarkerKind kind = markerKindOf(query.value(1).toString());
+        if (kind != MarkerKind::KeyChange && kind != MarkerKind::TempoChange) {
+            continue;
+        }
+        const TrackId id(query.value(0));
+        const double sampleRate = query.value(3).toDouble();
+        const double seconds = sampleRate > 0
+                ? audio::FramePos::fromEngineSamplePos(query.value(2).toDouble()).value() /
+                        sampleRate
+                : 0.0;
+        Warnings& w = markers[id];
+        if (kind == MarkerKind::KeyChange) {
+            w.keyChangeSeconds.append(seconds);
+        } else {
+            w.tempoChangeSeconds.append(seconds);
+        }
+    }
+    return markers;
+}
+
+Warnings Store::warnings(TrackId id, const QString& comment, double bpm) const {
+    Warnings w;
+    const auto live = m_live.constFind(id);
+    if (live != m_live.constEnd()) {
+        w = live.value();
+    } else {
+        const auto marked = m_markers.constFind(id);
+        if (marked != m_markers.constEnd()) {
+            w.keyChangeSeconds = marked->keyChangeSeconds;
+            w.tempoChangeSeconds = marked->tempoChangeSeconds;
+        }
+        // Not loaded since start: the row's approval, cross-checked against the
+        // approved BPM (a BPM change from elsewhere drops it); irregular = what it
+        // was at approval (it's part of the approved fingerprint).
+        const Row* pRow = row(id);
+        if (pRow && pRow->approved && pRow->mode == Mode::Bars) {
+            const auto* pBpm = mixxx::bpmapproval::Store::instance();
+            w.gridApproved = !pBpm || pBpm->isApproved(id, bpm);
+            w.irregular = w.gridApproved && sigIrregular(pRow->gridSig);
+        } else if (pRow && pRow->approved) {
+            // Not 4/4: approved = BPM + plain grid (no ONEs → never irregular)
+            const auto* pBpm = mixxx::bpmapproval::Store::instance();
+            w.gridApproved = !pBpm || pBpm->isApproved(id, bpm);
+        }
+    }
+    // Tags always from the current comment (the library column is the truth).
+    w.keyChangeTag = hasKeyChangeTag(comment);
+    w.tempoChangeTag = hasTempoChangeTag(comment);
+    return w;
+}
+
+void Store::noteLive(TrackId id, const Warnings& warnings) {
+    if (!id.isValid()) {
+        return;
+    }
+    Warnings stored = warnings;
+    stored.keyChangeTag = false; // tags come from the comment at paint time
+    stored.tempoChangeTag = false;
+    const auto it = m_live.constFind(id);
+    if (it != m_live.constEnd() && sameWarnings(it.value(), stored)) {
+        return;
+    }
+    m_live.insert(id, stored);
+    emit warningsChanged(id);
+}
+
+bool sameWarnings(const Warnings& a, const Warnings& b) {
+    return a.keyChangeTag == b.keyChangeTag && a.tempoChangeTag == b.tempoChangeTag &&
+            a.keyChangeSeconds == b.keyChangeSeconds &&
+            a.tempoChangeSeconds == b.tempoChangeSeconds &&
+            a.gridApproved == b.gridApproved && a.irregular == b.irregular;
+}
+
+Warnings warningsForTrack(const Track& track) {
+    const TrackBars bars = barsForTrack(track);
+    Warnings w;
+    w.gridApproved = bars.approved;
+    w.irregular = bars.approved && bars.irregular;
+    w.keyChangeTag = hasKeyChangeTag(track.getComment());
+    w.tempoChangeTag = hasTempoChangeTag(track.getComment());
+    addMarkerWarnings(&w, track.getCuePoints(), track.getSampleRate().toDouble());
+    return w;
+}
+
 TrackBars computeBars(const Row* pRow,
         const QList<CuePointer>& cues,
         const QString& comment,
@@ -209,7 +310,7 @@ TrackBars computeBars(const Row* pRow,
     bars.counter = BarCounter::fromResolved(*pBeats, bars.resolved);
     bars.irregular = bars.counter.isIrregular();
     bars.sig = fingerprint(*pBeats, bars.resolved, bars.counter);
-    bars.approved = pRow && pRow->approved && pRow->gridSig == bars.sig;
+    bars.approved = pRow && pRow->approved && sigBase(pRow->gridSig) == bars.sig;
     return bars;
 }
 
@@ -309,7 +410,7 @@ bool setNoOnes(const TrackPointer& pTrack, bool noOnes) {
 
 bool setGridApproved(const TrackPointer& pTrack, bool approve) {
     return applyEdit(pTrack, [approve](const Row* pRow, const TrackBars& bars) {
-        return approve ? rowApproved(pRow, bars.resolved, bars.sig)
+        return approve ? rowApproved(pRow, bars.resolved, bars.sig, bars.irregular)
                        : rowApprovalRemoved(pRow);
     });
 }

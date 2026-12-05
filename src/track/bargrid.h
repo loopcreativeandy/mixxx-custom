@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QList>
 #include <QString>
 #include <optional>
@@ -179,12 +180,65 @@ Row rowWithMode(const Row* pRow, Mode mode);
 /// gets mode NoOnes written, so approving doesn't turn it into 4/4). Assumed ONEs
 /// stay assumed - the fingerprint holds their beat indices, so moving hotcue 1
 /// later unapproves by itself. nullopt without beats (empty sig).
-std::optional<Row> rowApproved(const Row* pRow, const Resolved& resolved, const QString& sig);
+/// `irregular` (step 5) is kept as a "|irregular" suffix on the stored sig, so the
+/// library can tint an approved-but-irregular grid orange without loading the track.
+std::optional<Row> rowApproved(const Row* pRow,
+        const Resolved& resolved,
+        const QString& sig,
+        bool irregular = false);
+/// The fingerprint part of a stored grid_sig (without the "|irregular" suffix).
+QString sigBase(const QString& storedSig);
+/// True when the stored grid_sig says the approved ONEs were irregular.
+bool sigIrregular(const QString& storedSig);
 /// "Remove grid approval": nullopt when there is nothing approved.
 std::optional<Row> rowApprovalRemoved(const Row* pRow);
 
 /// Fingerprint of the grid + its ONEs: beat markers, last marker + BPM, mode and the
 /// ONE beat indices. Stored at approval; any later change → no longer approved.
 QString fingerprint(const Beats& beats, const Resolved& resolved, const BarCounter& counter);
+
+// ---- step 5 (IDEA-32): warnings + the tint of the BPM / Key cells.
+
+/// Comment tokens for a key change: `🦞keychange…` (keychange.py, e.g. 🦞keychange+1+1)
+/// and Andy's hand tags `Keychange!` / `keychange±N` (case-insensitive).
+bool hasKeyChangeTag(const QString& comment);
+/// Comment tokens for a tempo change: `🦞tempochange…` (music-tools, planned) and a
+/// hand `tempochange…` token.
+bool hasTempoChangeTag(const QString& comment);
+
+struct Warnings {
+    bool keyChangeTag = false;
+    QList<double> keyChangeSeconds;   // key-change marker hotcues
+    bool tempoChangeTag = false;
+    QList<double> tempoChangeSeconds; // tempo-change marker hotcues
+    bool gridApproved = false;
+    bool irregular = false; // ONEs break the 4-pattern
+    bool keyChange() const {
+        return keyChangeTag || !keyChangeSeconds.isEmpty();
+    }
+    bool tempoChange() const {
+        return tempoChangeTag || !tempoChangeSeconds.isEmpty();
+    }
+};
+
+/// Cell background (Andy 2026-12-05 SPEC 7). Precedence on the BPM cell:
+/// Warning (tempo change, dark muted red) > Irregular (approved, irregular ONEs,
+/// slight orange) > Approved (approved grid, slight blue). Key cell: Warning only.
+enum class Tint : int {
+    None = 0,
+    Approved = 1,
+    Irregular = 2,
+    Warning = 3,
+};
+Tint bpmTint(const Warnings& warnings);
+Tint keyTint(const Warnings& warnings);
+/// Semi-transparent, so it reads on dark and light library colours. Invalid for None.
+QColor tintColor(Tint tint);
+/// Tooltip lines (empty when there is nothing to say).
+QString bpmTooltip(const Warnings& warnings);
+QString keyTooltip(const Warnings& warnings);
+
+/// Marker hotcues of `cues` into `warnings` (positions in seconds; sampleRate <= 0 → 0 s).
+void addMarkerWarnings(Warnings* pWarnings, const QList<CuePointer>& cues, double sampleRate);
 
 } // namespace mixxx::bargrid

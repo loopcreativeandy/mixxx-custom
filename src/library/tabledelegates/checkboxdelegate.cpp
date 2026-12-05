@@ -55,6 +55,7 @@ void CheckboxDelegate::paintItem(QPainter* painter,
     // color (track color), see bug #12355 ¯\_(ツ)_/¯ Qt is fun!
     // Fix that by setting the bg color explicitly here.
     paintItemBackground(painter, option, index);
+    paintTint(painter, option, cellTint(index)); // andy-custom step 5 (IDEA-32)
 
     QStyleOptionViewItem opt = option;
     initStyleOption(&opt, index);

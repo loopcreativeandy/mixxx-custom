@@ -152,6 +152,7 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
 
   private slots:
     void slotUpdateBpmApproved(); // andy-custom CP162
+    void slotUpdateBarWarnings(); // andy-custom IDEA-32 (step 5)
     void slotCloneChannel(EngineChannel* pChannel);
     void slotCloneFromDeck(double deck);
     void slotCloneFromSampler(double sampler);
@@ -254,6 +255,9 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     // andy-custom CP162 (IDEA-27): 1 = the loaded track's BPM is approved, 0 = not,
     // -1 = no track / no BPM. Skin BPM displays dim themselves on 0.
     std::unique_ptr<ControlObject> m_pBpmApproved;
+    // andy-custom IDEA-32: 0 none, 1 approved (blue), 2 irregular (orange), 3 warning (red)
+    std::unique_ptr<ControlObject> m_pBpmTint;
+    std::unique_ptr<ControlObject> m_pKeyTint;
     std::unique_ptr<ControlObject> m_pVisualBpm;
     parented_ptr<ControlProxy> m_pKey;
     std::unique_ptr<ControlObject> m_pVisualKey;
