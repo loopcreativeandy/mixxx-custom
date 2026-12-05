@@ -1,12 +1,14 @@
 #include "waveform/renderers/allshader/waveformrenderbeat.h"
 
 #include <QDomNode>
+#include <QVector4D>
+#include <cmath>
 
 #include "engine/engine.h"
 #include "moc_waveformrenderbeat.cpp"
 #include "rendergraph/geometry.h"
-#include "rendergraph/material/unicolormaterial.h"
-#include "rendergraph/vertexupdaters/vertexupdater.h"
+#include "rendergraph/material/rgbamaterial.h"
+#include "rendergraph/vertexupdaters/rgbavertexupdater.h"
 #include "skin/legacy/skincontext.h"
 #include "track/track.h"
 #include "waveform/renderers/beatgridthinning.h"
@@ -23,13 +25,23 @@ WaveformRenderBeat::WaveformRenderBeat(WaveformWidgetRenderer* waveformWidget,
         ::WaveformRendererAbstract::PositionSource type)
         : ::WaveformRendererAbstract(waveformWidget),
           m_isSlipRenderer(type == ::WaveformRendererAbstract::Slip) {
-    initForRectangles<UniColorMaterial>(0);
+    initForRectangles<RGBAMaterial>(0);
     setUsePreprocess(true);
 }
 
 void WaveformRenderBeat::setup(const QDomNode& node, const SkinContext& skinContext) {
     m_color = QColor(skinContext.selectString(node, QStringLiteral("BeatColor")));
     m_color = WSkinColor::getCorrectColor(m_color).toRgb();
+    // andy-custom (IDEA-29): bar (ONE) lines.
+    const QString barColor = skinContext.selectString(node, QStringLiteral("BarColor"));
+    m_barColor = barColor.isEmpty()
+            ? beatgridthinning::kDefaultBarColor
+            : WSkinColor::getCorrectColor(QColor(barColor)).toRgb();
+    const QString irregularColor =
+            skinContext.selectString(node, QStringLiteral("BarIrregularColor"));
+    m_barIrregularColor = irregularColor.isEmpty()
+            ? beatgridthinning::kDefaultBarIrregularColor
+            : WSkinColor::getCorrectColor(QColor(irregularColor)).toRgb();
 }
 
 void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* event) {
@@ -72,7 +84,8 @@ bool WaveformRenderBeat::preprocessInner() {
 
     const float devicePixelRatio = m_waveformRenderer->getDevicePixelRatio();
 
-    m_color.setAlphaF(alpha / 100.0f);
+    const float alphaF = alpha / 100.0f;
+    const QVector4D beatColor{m_color.redF(), m_color.greenF(), m_color.blueF(), alphaF};
 
     const double trackSamples = m_waveformRenderer->getTrackSamples();
     if (trackSamples <= 0.0) {
@@ -97,8 +110,14 @@ bool WaveformRenderBeat::preprocessInner() {
 
     const int numVerticesPerLine = 6; // 2 triangles
 
+    // andy-custom (IDEA-29): ONEs from the bar grid (cached, recomputed on change).
+    const mixxx::bargrid::TrackBars& bars = m_barsCache.get(trackInfo);
+    const QColor& barColorRef = bars.irregular ? m_barIrregularColor : m_barColor;
+    const QVector4D barColor{
+            barColorRef.redF(), barColorRef.greenF(), barColorRef.blueF(), alphaF};
+
     const beatgridthinning::Plan thinning = beatgridthinning::plan(
-            trackBeats, m_waveformRenderer, startPosition, positionType);
+            trackBeats, m_waveformRenderer, startPosition, positionType, &bars.counter);
     if (thinning.stride == 0) {
         return false;
     }
@@ -123,7 +142,7 @@ bool WaveformRenderBeat::preprocessInner() {
     const int reserved = numBeatsInRange * numVerticesPerLine * numBoxesPerBeat;
     geometry().allocate(reserved);
 
-    VertexUpdater vertexUpdater{geometry().vertexDataAs<Geometry::Point2D>()};
+    RGBAVertexUpdater vertexUpdater{geometry().vertexDataAs<Geometry::RGBAColoredPoint2D>()};
 
     const float boxBreadth = splitStemTracks
             ? rendererBreadth / static_cast<float>(mixxx::kMaxSupportedStems)
@@ -133,9 +152,12 @@ bool WaveformRenderBeat::preprocessInner() {
     for (auto it = trackBeats->iteratorFrom(startPosition);
             it != trackBeats->cend() && *it <= endPosition;
             ++it, ++beatIndex) {
-        if (!thinning.keep(beatIndex)) {
+        const beatgridthinning::Line line = thinning.line(beatIndex);
+        if (line == beatgridthinning::Line::Skip) {
             continue;
         }
+        const bool isOne = line == beatgridthinning::Line::One;
+        const QVector4D& color = isOne ? barColor : beatColor;
         double beatPosition = it->toEngineSamplePos();
         double xBeatPoint =
                 m_waveformRenderer->transformSamplePositionInRendererWorld(
@@ -143,26 +165,26 @@ bool WaveformRenderBeat::preprocessInner() {
 
         xBeatPoint = qRound(xBeatPoint * devicePixelRatio) / devicePixelRatio;
 
-        const float x1 = static_cast<float>(xBeatPoint);
-        const float x2 = x1 + 1.f;
+        // ONE lines: kBarLineWidth wide, centred on the beat.
+        const float lineWidth = isOne ? beatgridthinning::kBarLineWidth : 1.f;
+        const float x1 = static_cast<float>(xBeatPoint) - std::floor(lineWidth / 2.f);
+        const float x2 = x1 + lineWidth;
 
         if (m_isSlipRenderer && splitStemTracks) {
             for (int stemIdx = 0; stemIdx < mixxx::kMaxSupportedStems; ++stemIdx) {
                 const float posy1 = stemIdx * boxBreadth;
                 const float posy2 = posy1 + boxBreadth / 2.f;
-                vertexUpdater.addRectangle({x1, posy1}, {x2, posy2});
+                vertexUpdater.addRectangle({x1, posy1}, {x2, posy2}, color);
             }
         } else {
             vertexUpdater.addRectangle({x1, 0.f},
-                    {x2, m_isSlipRenderer ? rendererBreadth / 2 : rendererBreadth});
+                    {x2, m_isSlipRenderer ? rendererBreadth / 2 : rendererBreadth},
+                    color);
         }
     }
     markDirtyGeometry();
 
     DEBUG_ASSERT(reserved == vertexUpdater.index());
-
-    material().setUniform(1, m_color);
-    markDirtyMaterial();
 
     return true;
 }

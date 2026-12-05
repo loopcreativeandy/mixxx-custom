@@ -1,0 +1,106 @@
+#pragma once
+
+#include <QDateTime>
+#include <QHash>
+#include <QObject>
+#include <QSqlDatabase>
+#include <QString>
+
+#include "track/bargrid.h"
+#include "track/track_decl.h"
+#include "track/trackid.h"
+
+/// andy-custom (IDEA-29/32/33): storage of the bar grid (ONEs, "Not 4/4", grid approval).
+///
+/// Our OWN table in mixxxdb (Andy's DB rule 2026-12-05: own `andy_` tables are fine,
+/// official tables are never touched):
+///   andy_bar_grid(track_id INTEGER PRIMARY KEY, mode INTEGER NOT NULL DEFAULT 0,
+///                 ones TEXT NOT NULL DEFAULT '[]', ones_soft INTEGER NOT NULL DEFAULT 0,
+///                 approved INTEGER NOT NULL DEFAULT 0, grid_sig TEXT,
+///                 changed_at TEXT NOT NULL)
+/// Created with CREATE TABLE IF NOT EXISTS by this code - not in schema.xml, no schema
+/// version bump - so official Mixxx running on the same DB never sees it. Nothing of it
+/// goes into MP3s or the box tag DB (the CP145 DB backup carries it).
+namespace mixxx::bargrid {
+
+using RowMap = QHash<TrackId, Row>;
+
+/// CREATE TABLE IF NOT EXISTS - touches no other table.
+bool ensureTable(const QSqlDatabase& db);
+/// Deletes rows whose track is no longer in `library`. Returns the number removed (-1 on error).
+int removeOrphans(const QSqlDatabase& db);
+RowMap loadAll(const QSqlDatabase& db);
+/// Upsert one row.
+bool storeRow(const QSqlDatabase& db, TrackId id, const Row& row, const QDateTime& time);
+bool deleteRow(const QSqlDatabase& db, TrackId id);
+
+QString onesToJson(const QList<double>& ones);
+QList<double> onesFromJson(const QString& json);
+
+/// Everything the UI needs about one track's bars.
+struct TrackBars {
+    Resolved resolved;
+    BarCounter counter;
+    bool irregular = false;
+    /// Approved: row approved AND its fingerprint matches the current grid + ONEs.
+    bool approved = false;
+    QString sig; // current fingerprint (empty without beats)
+};
+
+/// The bar-grid cache the UI reads. One instance, owned by Library, main thread.
+class Store : public QObject {
+    Q_OBJECT
+  public:
+    /// Creates the table, cleans up orphans and loads the cache.
+    Store(const QSqlDatabase& db, QObject* pParent = nullptr);
+    ~Store() override;
+
+    /// nullptr before Library made one (tests, early startup).
+    static Store* instance();
+
+    /// nullptr = no row.
+    const Row* row(TrackId id) const;
+    /// DB first, then cache, then changed().
+    bool setRow(TrackId id, const Row& row);
+    bool removeRow(TrackId id);
+
+    /// Bumped on every change - renderers use it to drop their cache.
+    quint64 generation() const {
+        return m_generation;
+    }
+
+  signals:
+    void changed(TrackId id);
+
+  private:
+    QSqlDatabase m_db;
+    RowMap m_rows;
+    quint64 m_generation = 1;
+};
+
+/// Bars of a track from its row (pRow, nullptr = none), cues, comment and beats.
+TrackBars computeBars(const Row* pRow,
+        const QList<CuePointer>& cues,
+        const QString& comment,
+        const BeatsPointer& pBeats);
+/// Same for a live track, row from Store::instance() (none when there is no store).
+TrackBars barsForTrack(const Track& track);
+
+/// Per-widget cache for the waveform renderers (they ask every frame): recomputes
+/// only when the track, its beats, its cues, its comment or the store changed.
+class BarsCache {
+  public:
+    /// nullptr track → empty bars.
+    const TrackBars& get(const TrackPointer& pTrack);
+
+  private:
+    const Track* m_pTrack = nullptr;
+    BeatsPointer m_pBeats; // held, so a freed grid can't reuse the address
+    quint64 m_generation = 0;
+    size_t m_cueKey = 0;
+    QString m_comment;
+    TrackBars m_bars;
+    bool m_valid = false;
+};
+
+} // namespace mixxx::bargrid

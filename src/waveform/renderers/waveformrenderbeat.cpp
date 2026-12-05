@@ -13,6 +13,7 @@ class QPaintEvent;
 WaveformRenderBeat::WaveformRenderBeat(WaveformWidgetRenderer* waveformWidgetRenderer)
         : WaveformRendererAbstract(waveformWidgetRenderer) {
     m_beats.resize(128);
+    m_ones.resize(32);
 }
 
 WaveformRenderBeat::~WaveformRenderBeat() {
@@ -21,6 +22,15 @@ WaveformRenderBeat::~WaveformRenderBeat() {
 void WaveformRenderBeat::setup(const QDomNode& node, const SkinContext& context) {
     m_beatColor = QColor(context.selectString(node, "BeatColor"));
     m_beatColor = WSkinColor::getCorrectColor(m_beatColor).toRgb();
+    // andy-custom (IDEA-29): bar (ONE) lines.
+    const QString barColor = context.selectString(node, QStringLiteral("BarColor"));
+    m_barColor = barColor.isEmpty()
+            ? beatgridthinning::kDefaultBarColor
+            : WSkinColor::getCorrectColor(QColor(barColor)).toRgb();
+    const QString irregularColor = context.selectString(node, QStringLiteral("BarIrregularColor"));
+    m_barIrregularColor = irregularColor.isEmpty()
+            ? beatgridthinning::kDefaultBarIrregularColor
+            : WSkinColor::getCorrectColor(QColor(irregularColor)).toRgb();
 }
 
 void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
@@ -44,8 +54,10 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
     // drawing with QPainter on the QOpenGLWindow: instead of individual lines
     // a large rectangle encompassing all beatlines is drawn.
     m_beatColor.setAlphaF(1.f);
+    const double barAlpha = 1.0;
 #else
     m_beatColor.setAlphaF(alpha/100.0);
+    const double barAlpha = alpha / 100.0;
 #endif
 
     const double trackSamples = m_waveformRenderer->getTrackSamples();
@@ -68,8 +80,15 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
             firstDisplayedPosition * trackSamples);
     const auto endPosition = mixxx::audio::FramePos::fromEngineSamplePos(
             lastDisplayedPosition * trackSamples);
-    const beatgridthinning::Plan thinning = beatgridthinning::plan(
-            trackBeats, m_waveformRenderer, startPosition);
+    // andy-custom (IDEA-29): ONEs from the bar grid (cached, recomputed on change).
+    const mixxx::bargrid::TrackBars& bars = m_barsCache.get(pTrackInfo);
+    QColor barColor = bars.irregular ? m_barIrregularColor : m_barColor;
+    barColor.setAlphaF(barAlpha);
+    const beatgridthinning::Plan thinning = beatgridthinning::plan(trackBeats,
+            m_waveformRenderer,
+            startPosition,
+            ::WaveformRendererAbstract::Play,
+            &bars.counter);
     if (thinning.stride == 0) {
         return;
     }
@@ -93,10 +112,12 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
     const float rendererHeight = m_waveformRenderer->getHeight();
 
     int beatCount = 0;
+    int oneCount = 0;
 
     long long beatIndex = thinning.firstIndex;
     for (; it != trackBeats->cend() && *it <= endPosition; ++it, ++beatIndex) {
-        if (!thinning.keep(beatIndex)) {
+        const beatgridthinning::Line line = thinning.line(beatIndex);
+        if (line == beatgridthinning::Line::Skip) {
             continue;
         }
         double beatPosition = it->toEngineSamplePos();
@@ -105,18 +126,26 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
         xBeatPoint = qRound(xBeatPoint * devicePixelRatio) / devicePixelRatio;
 
+        QVector<QLineF>& lines = line == beatgridthinning::Line::One ? m_ones : m_beats;
+        int& count = line == beatgridthinning::Line::One ? oneCount : beatCount;
         // If we don't have enough space, double the size.
-        if (beatCount >= m_beats.size()) {
-            m_beats.resize(m_beats.size() * 2);
+        if (count >= lines.size()) {
+            lines.resize(lines.size() * 2);
         }
 
         if (orientation == Qt::Horizontal) {
-            m_beats[beatCount++].setLine(xBeatPoint, 0.0f, xBeatPoint, rendererHeight);
+            lines[count++].setLine(xBeatPoint, 0.0f, xBeatPoint, rendererHeight);
         } else {
-            m_beats[beatCount++].setLine(0.0f, xBeatPoint, rendererWidth, xBeatPoint);
+            lines[count++].setLine(0.0f, xBeatPoint, rendererWidth, xBeatPoint);
         }
     }
 
     // Make sure to use constData to prevent detaches!
     painter->drawLines(m_beats.constData(), beatCount);
+    if (oneCount > 0) {
+        QPen barPen(barColor);
+        barPen.setWidthF(std::max(1.0, scaleFactor()) * beatgridthinning::kBarLineWidth);
+        painter->setPen(barPen);
+        painter->drawLines(m_ones.constData(), oneCount);
+    }
 }

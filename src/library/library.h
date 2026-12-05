@@ -40,6 +40,9 @@ class UnsyncedFeature;
 namespace mixxx::bpmapproval {
 class Store;
 }
+namespace mixxx::bargrid {
+class Store;
+}
 class SimilarityIndex;
 class TrackCollectionManager;
 class WSearchLineEdit;
@@ -263,6 +266,7 @@ class Library: public QObject {
     LyricsFeature* m_pLyricsFeature; // andy-custom CP148
     UnsyncedFeature* m_pUnsyncedFeature = nullptr; // andy-custom CP152
     mixxx::bpmapproval::Store* m_pBpmApproval = nullptr; // andy-custom CP162, child QObject
+    mixxx::bargrid::Store* m_pBarGrid = nullptr; // andy-custom IDEA-29, child QObject
     std::unique_ptr<LyricsIndex> m_pLyricsIndex;
     AnalysisFeature* m_pAnalysisFeature;
     BrowseFeature* m_pBrowseFeature;

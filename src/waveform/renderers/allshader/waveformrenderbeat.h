@@ -2,6 +2,7 @@
 
 #include <QColor>
 
+#include "library/bargrid/bargridstore.h"
 #include "rendergraph/geometrynode.h"
 #include "util/class.h"
 #include "waveform/renderers/waveformrendererabstract.h"
@@ -38,6 +39,9 @@ class allshader::WaveformRenderBeat final
 
   private:
     QColor m_color;
+    QColor m_barColor;          // andy-custom IDEA-29: ONE lines
+    QColor m_barIrregularColor; // ... when the ONEs jump
+    mixxx::bargrid::BarsCache m_barsCache;
     bool m_isSlipRenderer;
 
     bool preprocessInner();
