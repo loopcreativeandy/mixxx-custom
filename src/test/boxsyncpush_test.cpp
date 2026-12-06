@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -244,10 +245,28 @@ class BoxSyncPushFlowTest : public LibraryTest {
         return QTest::qWaitFor([&box, &path] { return box.paths().contains(path); }, timeoutMs);
     }
 
-    /// Done / Failed: the dialog offers "Close".
+    /// Done: the dialog offers "OK" (CP169), Failed / unreachable: "Close".
     static bool waitForEnd() {
-        return QTest::qWaitFor([] { return visibleButton(QStringLiteral("Close")) != nullptr; },
+        return QTest::qWaitFor(
+                [] {
+                    return visibleButton(QStringLiteral("OK")) != nullptr ||
+                            visibleButton(QStringLiteral("Close")) != nullptr;
+                },
                 10000);
+    }
+
+    QList<qint64> savedOwnRevs() const {
+        QFile file(QDir(settingsPath()).filePath(QStringLiteral("boxsync_state.json")));
+        QList<qint64> revs;
+        if (file.open(QIODevice::ReadOnly)) {
+            for (const auto& rev : QJsonDocument::fromJson(file.readAll())
+                            .object()
+                            .value(QStringLiteral("own_revs"))
+                            .toArray()) {
+                revs.append(rev.toInteger());
+            }
+        }
+        return revs;
     }
 
     static QPushButton* visibleButton(const QString& text) {
@@ -444,6 +463,132 @@ TEST_F(BoxSyncPushFlowTest, PullNotNowLoadsNothingAndAsksAgain) {
     EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
     EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/sidefiles")));
     EXPECT_EQ(0, savedLastRev()); // the same changes are offered next sync
+}
+
+// ---------- CP169 own edits coming back (Andy 2026-12-05, note C2) ----------
+
+TEST(BoxSyncEchoTest, OwnRevsAndTheEchoRule) {
+    boxsync::PushOutcome outcome;
+    outcome.confirmed.insert(QStringLiteral("a"), QJsonObject{{"status", "confirmed"}, {"rev", 6}});
+    // confirmed without a change on the box: no rev
+    outcome.confirmed.insert(QStringLiteral("b"), QJsonObject{{"status", "confirmed"}});
+    outcome.problems.insert(QStringLiteral("c"), QStringLiteral("failed"));
+    const QSet<qint64> own = boxsync::ownRevsOf(outcome);
+    EXPECT_EQ(QSet<qint64>{6}, own);
+
+    const QSet<qint64> fileChanged = boxsync::songIdsWithChangedFiles(
+            QJsonArray{QJsonObject{{"id", 90}, {"song_id", 9}, {"rev", 6}}});
+    EXPECT_EQ(QSet<qint64>{9}, fileChanged);
+    EXPECT_TRUE(boxsync::isOwnRevEcho(QJsonObject{{"id", 7}, {"rev", 6}}, own, fileChanged));
+    // a newer rev (someone else changed it after us) is a real change
+    EXPECT_FALSE(boxsync::isOwnRevEcho(QJsonObject{{"id", 7}, {"rev", 8}}, own, fileChanged));
+    // our rev, but one of its files changed too (new FLAC, move)
+    EXPECT_FALSE(boxsync::isOwnRevEcho(QJsonObject{{"id", 9}, {"rev", 6}}, own, fileChanged));
+    EXPECT_FALSE(boxsync::isOwnRevEcho(QJsonObject{{"id", 7}}, own, fileChanged));
+}
+
+namespace {
+
+const QString kEchoComment = QStringLiteral("Pop!, Fusion!, AndyS");
+
+QJsonObject confirmedWithRev(const QString& id, int rev) {
+    return QJsonObject{{"id", id}, {"status", "confirmed"}, {"comment", kEchoComment}, {"rev", rev}};
+}
+
+QJsonObject changedSong(int id, int rev, const QString& relpath, const QString& comment) {
+    return QJsonObject{{"id", id},
+            {"rev", rev},
+            {"comment", comment},
+            {"files",
+                    QJsonArray{QJsonObject{
+                            {"id", id * 10}, {"relpath", relpath}, {"missing", 0}, {"size", 1}}}}};
+}
+
+} // namespace
+
+TEST_F(BoxSyncPushFlowTest, OwnEditsComingBackAreNotOffered) {
+    const QStringList ids = writeOutbox();
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            return {200,
+                    QJsonObject{{"rev", 7},
+                            {"results",
+                                    QJsonArray{confirmedWithRev(ids[0], 6),
+                                            confirmedWithRev(ids[1], 7)}}}};
+        }
+        if (r.path == QStringLiteral("/api/changes")) {
+            return {200,
+                    QJsonObject{{"rev", 7},
+                            {"songs",
+                                    QJsonArray{changedSong(1, 6, "2026/a.mp3", kEchoComment),
+                                            changedSong(2, 7, "2026/b.mp3", kEchoComment)}},
+                            {"more", false}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    // no "load changes?" question: straight to the summary, which waits for OK
+    ASSERT_TRUE(QTest::qWaitFor(
+            [] { return visibleButton(QStringLiteral("OK")) != nullptr; }, 10000));
+    EXPECT_EQ(nullptr, visibleButton(QStringLiteral("Load")));
+    QTest::qWait(100);
+    EXPECT_EQ(kEchoComment, m_trackA->getComment());
+    EXPECT_EQ(kEchoComment, m_trackB->getComment());
+    EXPECT_EQ(7, savedLastRev());
+    EXPECT_TRUE(savedOwnRevs().isEmpty()); // passed by last_rev → forgotten
+    // C1: still open after the old auto-close time
+    QTest::qWait(4500);
+    EXPECT_NE(nullptr, visibleButton(QStringLiteral("OK")));
+}
+
+TEST_F(BoxSyncPushFlowTest, OwnEditsStayKnownWhenThePullIsDeclined) {
+    const QStringList ids = writeOutbox();
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            return {200,
+                    QJsonObject{{"rev", 7},
+                            {"results",
+                                    QJsonArray{confirmedWithRev(ids[0], 6),
+                                            confirmedWithRev(ids[1], 7)}}}};
+        }
+        if (r.path == QStringLiteral("/api/changes")) {
+            // A: our edit coming back. B: changed AGAIN on the box after our edit
+            // (rev 8) → a real change, offered.
+            return {200,
+                    QJsonObject{{"rev", 8},
+                            {"songs",
+                                    QJsonArray{changedSong(1, 6, "2026/a.mp3", kEchoComment),
+                                            changedSong(2, 8, "2026/b.mp3", "Box!")}},
+                            {"more", false}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pNotNow = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&pNotNow] {
+                pNotNow = visibleButton(QStringLiteral("Not now"));
+                return pNotNow != nullptr;
+            },
+            10000));
+    bool offeredOne = false;
+    for (QWidget* pTop : QApplication::topLevelWidgets()) {
+        for (QCheckBox* pCheck : pTop->findChildren<QCheckBox*>()) {
+            if (pCheck->isVisible() && pCheck->text().contains(QStringLiteral("1 song"))) {
+                offeredOne = true;
+            }
+        }
+    }
+    EXPECT_TRUE(offeredOne) << "only B is a change from the box";
+    pNotNow->click();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    EXPECT_EQ(0, savedLastRev());
+    EXPECT_EQ(QList<qint64>({6, 7}), savedOwnRevs()); // next sync still knows they're ours
 }
 
 // ---------- CP154 BPM/key (TAG_IN_MIXXX_PLAN step 4) ----------

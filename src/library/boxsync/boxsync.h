@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -75,6 +76,21 @@ struct PushOutcome {
 void collectPushResults(const QJsonObject& answer,
         const QStringList& sentIds,
         PushOutcome* pOutcome);
+
+/// CP169 (Andy 2026-12-05, note C2 "echoes"): the box revisions our own confirmed
+/// edits made (result "rev" - the box only sends it when the song row changed).
+QSet<qint64> ownRevsOf(const PushOutcome& outcome);
+
+/// CP169: song ids whose FILES changed in an /api/changes answer
+/// ("files": [{"song_id", ...}] - new FLAC, move, ...).
+QSet<qint64> songIdsWithChangedFiles(const QJsonArray& files);
+
+/// CP169: a changed song from /api/changes is our own push coming back (an echo)
+/// when its rev is one of ours and none of its files changed. Whether its tags would
+/// still change anything in Mixxx is checked by the caller on top.
+bool isOwnRevEcho(const QJsonObject& song,
+        const QSet<qint64>& ownRevs,
+        const QSet<qint64>& fileChangedSongIds);
 
 /// CP154 (TAG_IN_MIXXX_PLAN step 4, BPM/key Mixxx -> box, "Mixxx wins"): a song's
 /// BPM (0 = none) and key (ID3v2 text like the box: "Am", "C#m", "Bb"; empty = none).
@@ -314,6 +330,9 @@ class BoxSync : public QObject {
     void applyBatch();
     /// Returns true if the Mixxx row changed.
     bool applySongToLocalFile(const QJsonObject& song, const QString& localPath);
+    /// CP169 (C2): would loading this song's box tags change any of its Mixxx rows?
+    /// (same field rule as applySongToLocalFile)
+    bool boxTagsWouldChangeLocal(const QJsonObject& song);
     void downloadNext();
     void acceptDownloads(); // also "Upload" in AwaitingUploadConsent
     void startUploadCheck();
@@ -381,6 +400,11 @@ class BoxSync : public QObject {
     bool m_quiet = false; // automatic sync: dialog hidden until there is something to show
     QString m_baseUrl;
     qint64 m_lastRev;
+    // CP169 (C2): revs our own confirmed pushes made, kept in boxsync_state.json until
+    // last_rev passes them (a declined pull must not bring them back as "box changes").
+    QSet<qint64> m_ownRevs;
+    QSet<qint64> m_fileChangedSongIds; // this sync's /api/changes "files"
+    int m_echoSongs = 0;               // own edits coming back, not offered
     qint64 m_serverRev;
     qint64 m_minFailedRev; // songs at/after this rev must be re-sent next time
     QList<QJsonObject> m_songs;

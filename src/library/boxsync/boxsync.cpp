@@ -152,6 +152,14 @@ const FieldBinding kFields[] = {
         {"composer", &Track::getComposer, &Track::setComposer},
 };
 
+/// CP169: the one rule "loading this box value changes the Mixxx field" - used by the
+/// pull itself and by the echo check. An empty box value means "the box knows
+/// nothing" and keeps what Mixxx has.
+bool boxFieldDiffers(const QJsonObject& song, const Track& track, const FieldBinding& field) {
+    const QString boxValue = song.value(QLatin1String(field.name)).toString();
+    return !boxValue.isEmpty() && (track.*(field.get))() != boxValue;
+}
+
 } // namespace
 
 BoxSync::BoxSync(TrackCollectionManager* pTrackCollectionManager,
@@ -253,12 +261,14 @@ bool BoxSync::loadConfig() {
 
 void BoxSync::loadState() {
     m_lastRev = 0;
+    m_ownRevs.clear();
     QFile file(statePath(m_pConfig));
     if (file.open(QIODevice::ReadOnly)) {
-        m_lastRev = QJsonDocument::fromJson(file.readAll())
-                            .object()
-                            .value(QStringLiteral("last_rev"))
-                            .toInteger(0);
+        const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
+        m_lastRev = state.value(QStringLiteral("last_rev")).toInteger(0);
+        for (const auto& rev : state.value(QStringLiteral("own_revs")).toArray()) {
+            m_ownRevs.insert(rev.toInteger());
+        }
     }
 }
 
@@ -271,6 +281,19 @@ void BoxSync::saveState(qint64 lastRev) {
     QJsonObject obj;
     obj.insert(QStringLiteral("last_rev"), lastRev);
     obj.insert(QStringLiteral("box"), m_baseUrl);
+    // CP169 (C2): own revs the pull hasn't passed yet (a declined pull keeps them).
+    QList<qint64> own;
+    for (const qint64 rev : std::as_const(m_ownRevs)) {
+        if (rev > lastRev) {
+            own.append(rev);
+        }
+    }
+    std::sort(own.begin(), own.end());
+    QJsonArray ownArray;
+    for (const qint64 rev : std::as_const(own)) {
+        ownArray.append(rev);
+    }
+    obj.insert(QStringLiteral("own_revs"), ownArray);
     file.write(QJsonDocument(obj).toJson());
 }
 
@@ -421,6 +444,36 @@ void boxsync::collectPushResults(const QJsonObject& answer,
         }
         pOutcome->problems.insert(id, why);
     }
+}
+
+QSet<qint64> boxsync::ownRevsOf(const PushOutcome& outcome) {
+    QSet<qint64> revs;
+    for (const QJsonObject& result : outcome.confirmed) {
+        const qint64 rev = result.value(QStringLiteral("rev")).toInteger(0);
+        if (rev > 0) {
+            revs.insert(rev);
+        }
+    }
+    return revs;
+}
+
+QSet<qint64> boxsync::songIdsWithChangedFiles(const QJsonArray& files) {
+    QSet<qint64> ids;
+    for (const auto& value : files) {
+        const QJsonValue songId = value.toObject().value(QStringLiteral("song_id"));
+        if (!songId.isUndefined() && !songId.isNull()) {
+            ids.insert(songId.toInteger());
+        }
+    }
+    return ids;
+}
+
+bool boxsync::isOwnRevEcho(const QJsonObject& song,
+        const QSet<qint64>& ownRevs,
+        const QSet<qint64>& fileChangedSongIds) {
+    const qint64 rev = song.value(QStringLiteral("rev")).toInteger(0);
+    return rev > 0 && ownRevs.contains(rev) &&
+            !fileChangedSongIds.contains(song.value(QStringLiteral("id")).toInteger(-1));
 }
 
 QList<boxsync::BpmKeyChange> boxsync::bpmKeyChanges(
@@ -782,6 +835,8 @@ void BoxSync::start() {
     m_pullTags = true;
     m_pullTagSongs = 0;
     m_pullDeclined = false;
+    m_fileChangedSongIds.clear();
+    m_echoSongs = 0;
     if (m_pSummaryDetailLabel) {
         m_pSummaryDetailLabel->clear();
     }
@@ -1135,6 +1190,12 @@ void BoxSync::pushNextBatch() {
 void BoxSync::finishPush(const QString& error) {
     const QString settingsPath = m_pConfig->getSettingsPath();
     if (!m_push.confirmed.isEmpty()) {
+        // CP169 (C2): remember at once which box revs are ours - even if this sync
+        // dies later, the next pull must not offer them back as box changes.
+        m_ownRevs.unite(boxsync::ownRevsOf(m_push));
+        saveState(m_lastRev);
+    }
+    if (!m_push.confirmed.isEmpty()) {
         const int moved = mixxx::trackedits::archiveConfirmed(
                 settingsPath, m_push.confirmed, QDateTime::currentDateTime());
         if (moved < 0) {
@@ -1315,6 +1376,8 @@ void BoxSync::fetchChanges(qint64 since) {
         for (const auto& song : obj.value(QStringLiteral("songs")).toArray()) {
             m_songs.append(song.toObject());
         }
+        m_fileChangedSongIds.unite(
+                boxsync::songIdsWithChangedFiles(obj.value(QStringLiteral("files")).toArray()));
         if (obj.value(QStringLiteral("more")).toBool()) {
             fetchChanges(obj.value(QStringLiteral("next")).toInteger());
             return;
@@ -1355,12 +1418,24 @@ void BoxSync::planPull() {
                         songRev});
             }
         }
-        if (hasLocal) {
-            ++m_pullTagSongs;
+        if (!hasLocal) {
+            continue;
         }
+        // CP169 (Andy 2026-12-05, note C2): his own just-sent edits come back as new box
+        // revs - not "changes from the box". Skipped only when loading them would change
+        // nothing here (the push already put the box's values into the Mixxx rows).
+        if (boxsync::isOwnRevEcho(song, m_ownRevs, m_fileChangedSongIds) &&
+                !boxTagsWouldChangeLocal(song)) {
+            ++m_echoSongs;
+            continue;
+        }
+        ++m_pullTagSongs;
     }
-    if (m_songs.isEmpty()) {
-        startUploadCheck(); // nothing new on the box: no question
+    if (m_echoSongs > 0) {
+        kLogger.info() << m_echoSongs << "own edit(s) came back from the box, not offered";
+    }
+    if (m_pullTagSongs == 0 && m_downloads.isEmpty()) {
+        startUploadCheck(); // nothing new on the box (or only our own edits): no question
         return;
     }
     qint64 totalBytes = 0;
@@ -1369,15 +1444,18 @@ void BoxSync::planPull() {
     }
     QString message;
     if (!m_pushQueue.isEmpty()) {
-        message = tr("%n tag edit(s) sent to the box.", "", m_push.confirmed.size()) + QChar('\n');
+        message = tr("This computer → box: %n tag edit(s) sent.", "", m_push.confirmed.size()) +
+                QChar('\n');
     }
-    message += tr("The box has changes. What should be loaded now?");
+    message += tr("Box → this computer: the box has changes made elsewhere. What should be "
+                  "loaded now?");
     ensureDialog();
     m_pPullTagsCheck->setText(
-            tr("Tags from the box: %n song(s) on this computer", "", m_pullTagSongs) +
+            tr("Tags changed on the box: %n song(s) on this computer", "", m_pullTagSongs) +
             tr(" (+ tag list, similarity and lyrics data if they changed)"));
     m_pPullTagsCheck->setChecked(true);
-    m_pPullFilesCheck->setText(tr("New songs from the box: %n file(s), %1 GB", "", m_downloads.size())
+    m_pPullTagsCheck->setEnabled(m_pullTagSongs > 0);
+    m_pPullFilesCheck->setText(tr("New songs on the box: %n file(s), %1 GB", "", m_downloads.size())
                                        .arg(totalBytes / 1073741824.0, 0, 'f', 2));
     m_pPullFilesCheck->setChecked(false); // big: only when he ticks it (good Wi-Fi)
     m_pPullFilesCheck->setEnabled(!m_downloads.isEmpty());
@@ -1401,12 +1479,8 @@ bool BoxSync::applySongToLocalFile(const QJsonObject& song, const QString& local
     }
     bool changed = false;
     for (const auto& field : kFields) {
-        const QString boxValue = song.value(QLatin1String(field.name)).toString();
-        if (boxValue.isEmpty()) {
-            continue; // the box knows nothing → keep what Mixxx has
-        }
-        if (((*pTrack).*(field.get))() != boxValue) {
-            ((*pTrack).*(field.set))(boxValue);
+        if (boxFieldDiffers(song, *pTrack, field)) {
+            ((*pTrack).*(field.set))(song.value(QLatin1String(field.name)).toString());
             changed = true;
         }
     }
@@ -1414,6 +1488,32 @@ bool BoxSync::applySongToLocalFile(const QJsonObject& song, const QString& local
         m_pTrackCollectionManager->saveTrack(pTrack);
     }
     return changed;
+}
+
+bool BoxSync::boxTagsWouldChangeLocal(const QJsonObject& song) {
+    for (const auto& fileValue : song.value(QStringLiteral("files")).toArray()) {
+        const QJsonObject file = fileValue.toObject();
+        if (file.value(QStringLiteral("missing")).toInt() != 0) {
+            continue;
+        }
+        const QString localPath = boxsync::localPathInside(
+                m_libraryRoot, file.value(QStringLiteral("relpath")).toString());
+        if (localPath.isEmpty() || !QFileInfo::exists(localPath) ||
+                m_pendingEditPaths.contains(pendingKey(localPath))) {
+            continue; // applySongToLocalFile() leaves these alone as well
+        }
+        const TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
+                TrackRef::fromFilePath(localPath));
+        if (!pTrack) {
+            continue;
+        }
+        for (const auto& field : kFields) {
+            if (boxFieldDiffers(song, *pTrack, field)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void BoxSync::applyBatch() {
@@ -1971,127 +2071,139 @@ void BoxSync::finish() {
         newRev = m_lastRev; // CP153: tags not loaded → the same changes come again
     }
     saveState(std::max(m_lastRev, newRev));
-    QStringList parts;
-    // CP153 push results first: they are what Andy did.
+    // CP169 (Andy 2026-12-05, note C2): one line per direction, so "sent" and "loaded"
+    // can't be mixed up. CP153 push results first: they are what Andy did.
+    QStringList toBox;
+    QStringList fromBox;
+    QStringList other;
     if (!m_push.confirmed.isEmpty()) {
-        parts << tr("%n tag edit(s) sent and confirmed by the box", "", m_push.confirmed.size());
+        toBox << tr("%n tag edit(s) sent and confirmed by the box", "", m_push.confirmed.size());
     }
     if (!m_push.problems.isEmpty()) {
-        parts << tr("%n edit(s) NOT confirmed, kept for the next sync", "", m_push.problems.size());
+        toBox << tr("%n edit(s) NOT confirmed, kept for the next sync", "", m_push.problems.size());
     }
     if (m_pushNoRelpath > 0) {
-        parts << tr("%n edit(s) not sent: the file is outside library_root", "", m_pushNoRelpath);
+        toBox << tr("%n edit(s) not sent: the file is outside library_root", "", m_pushNoRelpath);
     }
     // CP154: BPM/key ride in the same outbox (counted in the lines above as well).
     if (m_bpmKeyAdjusted > 0) {
-        parts << tr("%n song(s) with a BPM/key you changed sent along (box: database + MP3)",
+        toBox << tr("%n song(s) with a BPM/key you changed sent along (box: database + MP3)",
                 "",
                 m_bpmKeyAdjusted);
     }
     if (m_bpmKeyQueued > m_bpmKeyAdjusted) {
-        parts << tr("%n Mixxx analysis value(s) sent along (box: database only, lower confidence)",
+        toBox << tr("%n Mixxx analysis value(s) sent along (box: database only, lower confidence)",
                 "",
                 m_bpmKeyQueued - m_bpmKeyAdjusted);
     }
     if (m_bpmKeyBaselineCreated) {
-        parts << tr("BPM/key: starting point saved, changes from now on go to the box");
+        toBox << tr("BPM/key: starting point saved, changes from now on go to the box");
     }
     if (!m_bpmKeyProblem.isEmpty()) {
-        parts << tr("BPM/key not sent: %1").arg(m_bpmKeyProblem);
+        toBox << tr("BPM/key not sent: %1").arg(m_bpmKeyProblem);
     }
     // CP162 (IDEA-27): approved BPMs (normal colour; unapproved ones are grey).
     if (m_bpmApprovedOwn > 0) {
-        parts << tr("%n BPM(s) you changed are now approved", "", m_bpmApprovedOwn);
+        fromBox << tr("%n BPM(s) you changed are now approved", "", m_bpmApprovedOwn);
     }
     if (m_bpmApprovedAuto > 0) {
-        parts << tr("%n BPM(s) approved: they match your BPM on the box", "", m_bpmApprovedAuto);
+        fromBox << tr("%n BPM(s) approved: they match your BPM on the box", "", m_bpmApprovedAuto);
     }
     if (!m_bpmMismatches.isEmpty()) {
-        parts << tr("%n song(s) where your box BPM differs from Mixxx's - not approved "
+        fromBox << tr("%n song(s) where your box BPM differs from Mixxx's - not approved "
                     "(list below and in track_edits/bpm_mismatches.txt)",
                 "",
                 static_cast<int>(m_bpmMismatches.size()));
     }
     if (!m_bpmApprovalProblem.isEmpty()) {
-        parts << tr("BPM approval not compared with the box: %1").arg(m_bpmApprovalProblem);
+        fromBox << tr("BPM approval not compared with the box: %1").arg(m_bpmApprovalProblem);
     }
     // CP156: laptop MP3s (their edits are counted in the lines above as well).
     if (m_laptopQueued > 0) {
-        parts << tr("%n MP3(s) retagged on this computer: their tag changes went along", "",
+        toBox << tr("%n MP3(s) retagged on this computer: their tag changes went along", "",
                 m_laptopQueued);
     }
     if (m_laptopRemembered >= 0) {
-        parts << tr("laptop MP3s: %n file(s) remembered, tag changes made on this computer "
+        toBox << tr("laptop MP3s: %n file(s) remembered, tag changes made on this computer "
                     "from now on go to the box",
                 "",
                 m_laptopRemembered);
     }
     if (m_laptopUnreadable > 0) {
-        parts << tr("%n MP3(s) on this computer could not be read, tried again next sync", "",
+        toBox << tr("%n MP3(s) on this computer could not be read, tried again next sync", "",
                 m_laptopUnreadable);
     }
     if (!m_laptopProblem.isEmpty()) {
-        parts << tr("laptop MP3 changes not sent: %1").arg(m_laptopProblem);
+        toBox << tr("laptop MP3 changes not sent: %1").arg(m_laptopProblem);
     }
     if (m_pushArchiveFailed) {
-        parts << tr("could not move confirmed edits to the archive - they are re-sent next "
+        toBox << tr("could not move confirmed edits to the archive - they are re-sent next "
                     "sync (harmless)");
     }
     if (!m_push.warnings.isEmpty()) {
-        parts << tr("%n warning(s) from the box, see below", "", m_push.warnings.size());
+        toBox << tr("%n warning(s) from the box, see below", "", m_push.warnings.size());
     }
     if (m_pullDeclined) {
-        parts << tr("tags from the box not loaded, offered again next sync");
+        fromBox << tr("tags from the box not loaded, offered again next sync");
     } else {
-        parts << tr("%n track(s) updated", "", m_updatedTracks);
+        fromBox << tr("%n track(s) updated", "", m_updatedTracks);
     }
     if (m_downloaded > 0) {
-        parts << tr("%n song(s) downloaded", "", m_downloaded);
+        fromBox << tr("%n song(s) downloaded", "", m_downloaded);
     }
     if (m_skippedExisting > 0) {
-        parts << tr("%n file(s) already there, left untouched", "", m_skippedExisting);
+        fromBox << tr("%n file(s) already there, left untouched", "", m_skippedExisting);
     }
     if (m_failedDownloads > 0) {
-        parts << tr("%n download(s) failed, retried next sync", "", m_failedDownloads);
+        fromBox << tr("%n download(s) failed, retried next sync", "", m_failedDownloads);
     }
     if (m_declinedDownloads > 0) {
-        parts << tr("%n new song(s) not downloaded, offered again next sync", "", m_declinedDownloads);
+        fromBox << tr("%n new song(s) not downloaded, offered again next sync", "", m_declinedDownloads);
     }
     if (m_uploaded > 0) {
-        parts << tr("%n file(s) uploaded to the box", "", m_uploaded);
+        toBox << tr("%n file(s) uploaded to the box", "", m_uploaded);
     }
     if (m_uploadDuplicates > 0) {
-        parts << tr("%n upload(s) skipped: the box has the same audio under another name", "", m_uploadDuplicates);
+        toBox << tr("%n upload(s) skipped: the box has the same audio under another name", "", m_uploadDuplicates);
     }
     if (m_uploadExisting > 0) {
-        parts << tr("%n upload(s) skipped: already on the box", "", m_uploadExisting);
+        toBox << tr("%n upload(s) skipped: already on the box", "", m_uploadExisting);
     }
     if (m_failedUploads > 0) {
-        parts << tr("%n upload(s) failed, retried next sync", "", m_failedUploads);
+        toBox << tr("%n upload(s) failed, retried next sync", "", m_failedUploads);
     }
     if (m_declinedUploads > 0) {
-        parts << tr("%n new file(s) not uploaded, offered again next sync", "", m_declinedUploads);
+        toBox << tr("%n new file(s) not uploaded, offered again next sync", "", m_declinedUploads);
     }
     if (!m_sideFilesUpdated.isEmpty()) {
-        parts << tr("updated %1 (active after a Mixxx restart)")
+        fromBox << tr("updated %1 (active after a Mixxx restart)")
                          .arg(m_sideFilesUpdated.join(QStringLiteral(" + ")));
     }
     if (!m_sideFilesParked.isEmpty()) {
-        parts << tr("downloaded %1, swapped in at the next Mixxx start")
+        fromBox << tr("downloaded %1, swapped in at the next Mixxx start")
                          .arg(m_sideFilesParked.join(QStringLiteral(" + ")));
     }
     if (m_failedSideFiles > 0) {
-        parts << tr("%n side file(s) failed, retried next sync", "", m_failedSideFiles);
+        fromBox << tr("%n side file(s) failed, retried next sync", "", m_failedSideFiles);
     }
     if (!m_backupResult.isEmpty()) {
-        parts << m_backupResult;
+        toBox << m_backupResult;
     }
     if (metadataExportOn()) {
-        parts << tr("WARNING: Preferences > Library > \"Synchronize library track metadata "
+        other << tr("WARNING: Preferences > Library > \"Synchronize library track metadata "
                     "to and from file tags\" is ON - only the box should write MP3 tags");
     }
-    kLogger.info() << "sync done:" << parts.join(QStringLiteral(", "));
-    setState(State::Done, tr("Synced with the box.") + QChar('\n') + parts.join(QStringLiteral(", ")));
+    QStringList lines{tr("Synced with the box.")};
+    if (!toBox.isEmpty()) {
+        lines << tr("This computer → box: %1").arg(toBox.join(QStringLiteral(", ")));
+    }
+    if (!fromBox.isEmpty()) {
+        lines << tr("Box → this computer: %1").arg(fromBox.join(QStringLiteral(", ")));
+    }
+    lines << other;
+    kLogger.info() << "sync done:" << lines.mid(1).join(QStringLiteral(" | "))
+                   << "| own edits back from the box, not offered:" << m_echoSongs;
+    setState(State::Done, lines.join(QChar('\n')));
     updateSummaryDetail();
     const bool nothingChanged = m_pushQueue.isEmpty() && m_pushNoRelpath == 0 &&
             !m_pullDeclined && !metadataExportOn() && m_updatedTracks == 0 && m_downloaded == 0 &&
@@ -2112,13 +2224,8 @@ void BoxSync::finish() {
     if (quiet && (!m_pDialog || !m_pDialog->isVisible())) {
         showDialog(); // automatic sync with real changes → show the summary
     }
-    if (nothingChanged) {
-        QTimer::singleShot(kAutoCloseMs, this, [this] {
-            if (m_state == State::Done && m_pDialog) {
-                m_pDialog->hide();
-            }
-        });
-    }
+    // CP169 (Andy 2026-12-05, note C1): the summary stays until he clicks OK -
+    // no auto-close after a manual sync any more.
 }
 
 void BoxSync::setState(State state, const QString& message) {
@@ -2272,7 +2379,8 @@ void BoxSync::updateUi() {
         }
         m_pBackgroundButton->setText(awaiting
                         ? tr("Not now")
-                        : (busy ? tr("Run in background") : tr("Close")));
+                        : (busy ? tr("Run in background")
+                                : (m_state == State::Done ? tr("OK") : tr("Close"))));
     }
     if (m_pMenu) {
         QString title;
