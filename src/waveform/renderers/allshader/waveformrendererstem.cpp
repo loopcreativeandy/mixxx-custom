@@ -3,6 +3,7 @@
 #include <QFont>
 #include <QImage>
 #include <QOpenGLTexture>
+#include <array>
 
 #include "control/controlproxy.h"
 #include "engine/channels/enginedeck.h"
@@ -62,6 +63,8 @@ bool WaveformRendererStem::init() {
         m_pStemMute.emplace_back(
                 std::make_unique<ControlProxy>(stemGroup,
                         QStringLiteral("mute")));
+        // F1: each stem's own quick effect (filter) shows in its strip.
+        m_pStemQuickFilter.emplace_back(std::make_unique<QuickFilterControls>(stemGroup));
         auto bringToForeground = [this, stemIdx](double) {
             if (!m_reorderOnChange) {
                 return;
@@ -174,6 +177,12 @@ bool WaveformRendererStem::preprocessInner() {
     float allGain(1.0), lowGain(1.0), midGain(1.0), highGain(1.0);
     getGains(&allGain, &lowGain, &midGain, &highGain);
 
+    // F1: per-stem filter on top of the deck filter/EQ (read once per frame).
+    std::array<mixxx::quickfilter::BandGains, mixxx::kMaxSupportedStems> stemFilterGains{};
+    for (std::size_t i = 0; i < m_pStemQuickFilter.size() && i < stemFilterGains.size(); ++i) {
+        stemFilterGains[i] = m_pStemQuickFilter[i]->gains();
+    }
+
     // Whether the waveform carries per-stem low/mid/high band data (older
     // caches only have the overall per-stem amplitude and fall back to the
     // flat stem colors).
@@ -220,6 +229,9 @@ bool WaveformRendererStem::preprocessInner() {
             if (stemIdx >= stemInfo.size()) {
                 continue;
             }
+            const float stemLowGain = lowGain * stemFilterGains[stemIdx].low;
+            const float stemMidGain = midGain * stemFilterGains[stemIdx].mid;
+            const float stemHighGain = highGain * stemFilterGains[stemIdx].high;
             // Stem is drawn twice with different opacity level, this allow to
             // see the maximum signal by transparency
             for (int layerIdx = 0; layerIdx < 2; layerIdx++) {
@@ -267,9 +279,9 @@ bool WaveformRendererStem::preprocessInner() {
                 // useful showing the actual frequency content (Andy,
                 // 2026-08-05).
                 if ((layerIdx || m_splitStemTracks) && hasStemBands) {
-                    const float maxLow = static_cast<float>(u8maxLow) * lowGain;
-                    const float maxMid = static_cast<float>(u8maxMid) * midGain;
-                    const float maxHigh = static_cast<float>(u8maxHigh) * highGain;
+                    const float maxLow = static_cast<float>(u8maxLow) * stemLowGain;
+                    const float maxMid = static_cast<float>(u8maxMid) * stemMidGain;
+                    const float maxHigh = static_cast<float>(u8maxHigh) * stemHighGain;
                     const float red = maxLow * m_rgbLowColor_r +
                             maxMid * m_rgbMidColor_r +
                             maxHigh * m_rgbHighColor_r;
@@ -324,8 +336,8 @@ bool WaveformRendererStem::preprocessInner() {
                                 bandMid * static_cast<float>(m_midVisualGain) +
                                 bandHigh * static_cast<float>(m_highVisualGain);
                         if (reference > 0.0f) {
-                            max *= (bandLow * lowGain + bandMid * midGain +
-                                           bandHigh * highGain) /
+                            max *= (bandLow * stemLowGain + bandMid * stemMidGain +
+                                           bandHigh * stemHighGain) /
                                     reference;
                         }
                     }

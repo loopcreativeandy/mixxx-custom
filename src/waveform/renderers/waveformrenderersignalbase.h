@@ -3,11 +3,29 @@
 #include "skin/legacy/skincontext.h"
 #include "util/span.h"
 #include "util/types.h"
+#include "waveform/renderers/quickfiltergains.h"
 #include "waveform/waveform.h"
 #include "waveformrendererabstract.h"
 
 class ControlProxy;
 class WaveformSignalColors;
+
+// Andy's custom build (F1): the quick effect (filter) of one channel group,
+// e.g. [Channel1] or the stem group [Channel1_Stem2]. Groups without a quick
+// effect rack (preview deck, samplers) get invalid proxies -> neutral gains.
+class QuickFilterControls {
+  public:
+    explicit QuickFilterControls(const QString& channelGroup);
+    ~QuickFilterControls();
+    // Visual band gains for the current knob position (all 1 when the
+    // quick effect is off or missing).
+    mixxx::quickfilter::BandGains gains() const;
+
+  private:
+    std::unique_ptr<ControlProxy> m_pSuper;
+    std::unique_ptr<ControlProxy> m_pChainEnabled;
+    std::unique_ptr<ControlProxy> m_pEffectEnabled;
+};
 
 class WaveformRendererSignalBase : public QObject, public WaveformRendererAbstract {
     Q_OBJECT
@@ -53,9 +71,7 @@ class WaveformRendererSignalBase : public QObject, public WaveformRendererAbstra
     std::unique_ptr<ControlProxy> m_pMidKillControlObject;
     std::unique_ptr<ControlProxy> m_pHighKillControlObject;
     // Andy's custom build (F1): deck filter (quick effect) shown in the waveform.
-    std::unique_ptr<ControlProxy> m_pQuickEffectSuper;
-    std::unique_ptr<ControlProxy> m_pQuickEffectChainEnabled;
-    std::unique_ptr<ControlProxy> m_pQuickEffectEnabled;
+    std::unique_ptr<QuickFilterControls> m_pDeckQuickFilter;
 
     Qt::Alignment m_alignment;
     Qt::Orientation m_orientation;

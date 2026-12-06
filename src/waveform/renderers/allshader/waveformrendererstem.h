@@ -74,6 +74,7 @@ class allshader::WaveformRendererStem final
 
     std::vector<std::unique_ptr<ControlProxy>> m_pStemGain;
     std::vector<std::unique_ptr<ControlProxy>> m_pStemMute;
+    std::vector<std::unique_ptr<QuickFilterControls>> m_pStemQuickFilter;
 
     QVarLengthArray<int, mixxx::kMaxSupportedStems> m_stackOrder;
 
