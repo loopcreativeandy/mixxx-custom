@@ -725,9 +725,9 @@ void Library::slotCreatePlaylist() {
     m_pPlaylistFeature->slotCreatePlaylist();
 }
 
-void Library::slotTagSelectedTracks() {
+TrackPointerList Library::selectedTracksForShortcut(QWidget** ppView) const {
     // The track table that has focus (main library or the side pane), else the
-    // library's current one: Ctrl+T also works while the search box has focus.
+    // library's current one: shortcuts also work while the search box has focus.
     WTrackTableView* pView = nullptr;
     for (QWidget* pWidget = QApplication::focusWidget(); pWidget && !pView;
             pWidget = pWidget->parentWidget()) {
@@ -736,15 +736,27 @@ void Library::slotTagSelectedTracks() {
     if (!pView && m_pLibraryWidget) {
         pView = m_pLibraryWidget->getCurrentTrackTableView();
     }
-    if (!pView) {
-        return;
+    if (ppView) {
+        *ppView = pView;
     }
     TrackPointerList tracks;
+    if (!pView) {
+        return tracks;
+    }
     const QList<TrackId> ids = pView->getSelectedTrackIds();
     for (const TrackId& id : ids) {
         if (TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(id)) {
             tracks.append(pTrack);
         }
+    }
+    return tracks;
+}
+
+void Library::slotTagSelectedTracks() {
+    QWidget* pView = nullptr;
+    const TrackPointerList tracks = selectedTracksForShortcut(&pView);
+    if (!pView) {
+        return;
     }
     tagTracks(tracks, pView);
 }

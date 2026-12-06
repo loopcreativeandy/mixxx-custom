@@ -651,7 +651,7 @@ void WTrackMenu::createActions() {
         // No setShortcut() here: a second action with Ctrl+Shift+K (the app-wide
         // one in Options) would make the key ambiguous while this menu is open.
         m_pGridApproveAction->setToolTip(
-                tr("Approves BPM, beat grid and ONEs together (Ctrl+Shift+K = the playing deck)"));
+                tr("Approves BPM, beat grid and ONEs together (Ctrl+Shift+K = the playing deck, Ctrl+Alt+K = the library selection)"));
         m_pGridRemoveApprovalAction =
                 make_parented<QAction>(tr("Remove grid approval"), m_pBPMMenu);
         connect(m_pGridApproveAction, &QAction::triggered, this, &WTrackMenu::slotApproveGrid);

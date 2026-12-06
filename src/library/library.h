@@ -164,6 +164,11 @@ class Library: public QObject {
     /// grid approval only (the BPM approval stays - Andy: BPM right ≠ grid right).
     /// Tracks without beats are skipped. Returns the number of grids changed.
     int approveGrid(const TrackPointerList& tracks, bool approve, QWidget* pParent);
+    /// andy-custom CP176: the selected tracks of the focused track table (main library or
+    /// side pane), else of the library's current one - so keyboard shortcuts (Ctrl+T,
+    /// Ctrl+Shift+K fallback, Ctrl+Alt+K) also work while the search box has focus.
+    /// *ppView (optional) = that table, nullptr when there is none.
+    TrackPointerList selectedTracksForShortcut(QWidget** ppView = nullptr) const;
 
     void requestOpenPlaylistInSidePane(int playlistId) {
         emit openPlaylistInSidePane(playlistId);

@@ -1033,6 +1033,11 @@ void MixxxMainWindow::connectMenuBar() {
                 this,
                 &MixxxMainWindow::slotApproveGridPlaying,
                 Qt::UniqueConnection);
+        connect(m_pMenuBar,
+                &WMainMenuBar::approveGridSelection,
+                this,
+                &MixxxMainWindow::slotApproveGridSelection,
+                Qt::UniqueConnection);
         connect(m_pCrowdRatingSession.get(),
                 &CrowdRatingSession::activeChanged,
                 m_pMenuBar,
@@ -1245,6 +1250,15 @@ void MixxxMainWindow::slotDeveloperTools(bool visible) {
     }
 }
 
+namespace {
+// andy-custom CP176: "Artist - Title" for the approve-grid toasts.
+QString approveGridLabel(const TrackPointer& pTrack) {
+    return pTrack->getArtist().isEmpty()
+            ? pTrack->getTitle()
+            : pTrack->getArtist() + QStringLiteral(" - ") + pTrack->getTitle();
+}
+} // namespace
+
 void MixxxMainWindow::slotApproveGridPlaying() {
     // andy-custom IDEA-29 step 4: BPM + grid + ONEs of the playing deck.
     CrowdRatingSession* pSession = m_pCrowdRatingSession.get();
@@ -1256,12 +1270,12 @@ void MixxxMainWindow::slotApproveGridPlaying() {
     const int deckIndex = pSession->playingDeckForShortcut();
     const TrackPointer pTrack = pSession->deckTrack(deckIndex);
     if (!pTrack) {
-        pSession->showNotice(tr("Approve grid: no deck is playing"), kInfoGrey);
+        // CP176 (Andy 2026-12-06): nothing playing -> the library selection, no
+        // "no deck is playing" toast any more.
+        slotApproveGridSelection();
         return;
     }
-    const QString label = pTrack->getArtist().isEmpty()
-            ? pTrack->getTitle()
-            : pTrack->getArtist() + QStringLiteral(" - ") + pTrack->getTitle();
+    const QString label = approveGridLabel(pTrack);
     if (!pTrack->getBeats()) {
         pSession->showNotice(tr("Deck %1: no beat grid to approve - %2")
                                      .arg(deckIndex + 1)
@@ -1275,6 +1289,46 @@ void MixxxMainWindow::slotApproveGridPlaying() {
     }
     pSession->showNotice(tr("Deck %1: BPM + grid approved - %2").arg(deckIndex + 1).arg(label),
             kApprovedBlue);
+}
+
+void MixxxMainWindow::slotApproveGridSelection() {
+    // andy-custom CP176: BPM + grid + ONEs of the library selection (1 or many).
+    CrowdRatingSession* pSession = m_pCrowdRatingSession.get();
+    const auto pLibrary = m_pCoreServices->getLibrary();
+    if (!pSession || !pLibrary) {
+        return;
+    }
+    QWidget* pView = nullptr;
+    const TrackPointerList tracks = pLibrary->selectedTracksForShortcut(&pView);
+    if (tracks.isEmpty()) {
+        return; // nothing selected: stay quiet (Andy: the warning was annoying)
+    }
+    const QColor kApprovedBlue(0x4A, 0x90, 0xD9);
+    const QColor kInfoGrey(0x9E, 0x9E, 0x9E);
+    int withoutBeats = 0;
+    for (const auto& pTrack : tracks) {
+        if (!pTrack->getBeats()) {
+            ++withoutBeats;
+        }
+    }
+    const int approved = pLibrary->approveGrid(tracks, true, pView ? pView : this);
+    if (approved == 0) {
+        if (withoutBeats == tracks.size()) {
+            pSession->showNotice(tracks.size() == 1
+                            ? tr("No beat grid to approve - %1").arg(approveGridLabel(tracks.first()))
+                            : tr("No beat grid to approve in the %1 selected tracks")
+                                      .arg(tracks.size()),
+                    kInfoGrey);
+        }
+        return; // else approveBpm() already warned / everything was approved already
+    }
+    QString text = tracks.size() == 1
+            ? tr("BPM + grid approved - %1").arg(approveGridLabel(tracks.first()))
+            : tr("BPM + grid approved for %1 tracks").arg(approved);
+    if (withoutBeats > 0) {
+        text += tr(" (%1 without beat grid skipped)").arg(withoutBeats);
+    }
+    pSession->showNotice(text, kApprovedBlue);
 }
 
 void MixxxMainWindow::slotDeveloperToolsClosed() {

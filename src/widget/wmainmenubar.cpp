@@ -647,11 +647,13 @@ void WMainMenuBar::initialize() {
     // andy-custom IDEA-29 step 4: approve BPM + beat grid + ONEs of the playing
     // deck (the loudest one if several play). Ctrl+K is the deck-2 passthrough
     // toggle in every keyboard mapping, Ctrl+Shift+K is free.
+    // CP176: nothing playing -> the library selection instead.
     QString approveGridTitle = tr("Approve &Grid of the Playing Track");
     QString approveGridText = tr(
             "Approves BPM, beat grid and ONEs (downbeats) of the track playing "
-            "right now - the loudest deck if several play. Changing the grid or "
-            "the ONEs later removes the approval by itself.");
+            "right now - the loudest deck if several play. When nothing plays: "
+            "the tracks selected in the library. Changing the grid or the ONEs "
+            "later removes the approval by itself.");
     auto* pApproveGrid = new QAction(approveGridTitle, this);
     pApproveGrid->setShortcut(safeKeySequence(m_pKbdConfig->getValue(
             ConfigKey("[KeyboardShortcuts]", "OptionsMenu_ApproveGrid"),
@@ -661,6 +663,22 @@ void WMainMenuBar::initialize() {
     pApproveGrid->setWhatsThis(buildWhatsThis(approveGridTitle, approveGridText));
     connect(pApproveGrid, &QAction::triggered, this, &WMainMenuBar::approveGridPlaying);
     pOptionsMenu->addAction(pApproveGrid);
+
+    // andy-custom CP176: the same for the library selection, even while music plays.
+    // Ctrl+Alt+K is unused in every keyboard mapping (AltGr+K types nothing on de/at).
+    QString approveGridSelTitle = tr("Approve Grid of the &Selected Tracks");
+    QString approveGridSelText = tr(
+            "Approves BPM, beat grid and ONEs (downbeats) of the tracks selected "
+            "in the library (one or several), also while music is playing.");
+    auto* pApproveGridSel = new QAction(approveGridSelTitle, this);
+    pApproveGridSel->setShortcut(safeKeySequence(m_pKbdConfig->getValue(
+            ConfigKey("[KeyboardShortcuts]", "OptionsMenu_ApproveGridSelection"),
+            QStringLiteral("Ctrl+Alt+K"))));
+    pApproveGridSel->setShortcutContext(Qt::ApplicationShortcut);
+    pApproveGridSel->setStatusTip(approveGridSelText);
+    pApproveGridSel->setWhatsThis(buildWhatsThis(approveGridSelTitle, approveGridSelText));
+    connect(pApproveGridSel, &QAction::triggered, this, &WMainMenuBar::approveGridSelection);
+    pOptionsMenu->addAction(pApproveGridSel);
 
     // Application-wide, but a focused text field (search box, track editor)
     // still gets Ctrl+Z for its own text undo first.

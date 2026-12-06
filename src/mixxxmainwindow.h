@@ -79,6 +79,9 @@ class MixxxMainWindow : public QMainWindow {
     void slotDeveloperToolsClosed();
     /// andy-custom IDEA-29 step 4: Ctrl+Shift+K.
     void slotApproveGridPlaying();
+    /// andy-custom CP176: Ctrl+Alt+K = the library selection (also the Ctrl+Shift+K
+    /// fallback when nothing plays). Nothing selected -> silently nothing.
+    void slotApproveGridSelection();
 
     void slotUpdateWindowTitle(TrackPointer pTrack);
 
