@@ -762,28 +762,30 @@ TEST_F(HotcueControlTest, SavedLoopScale) {
     EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
             m_pHotcue1EndPosition);
 
-    // Double loop size (4 => 8 beats)
+    // andy-custom IDEA-28 (CP171): resizing an active hotcue loop detaches it.
+    // The deck loop doubles, the pad keeps its 4-beat loop and goes back to Set.
     m_pLoopDouble->set(1);
     m_pLoopDouble->set(0);
-    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1Position);
-    EXPECT_FRAMEPOS_EQ_CONTROL(
-            mixxx::audio::kStartFramePos + 2 * loopLengthFrames,
-            m_pHotcue1EndPosition);
-
-    // Halve loop size (8 => 4 beats)
-    m_pLoopHalve->set(1);
-    m_pLoopHalve->set(0);
+    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
     EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1Position);
     EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
             m_pHotcue1EndPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(
+            mixxx::audio::kStartFramePos + 2 * loopLengthFrames,
+            m_pLoopEndPosition);
 
-    // Halve loop size (4 => 2 beats)
+    // Halve twice (8 => 2 beats): only the plain deck loop changes.
     m_pLoopHalve->set(1);
     m_pLoopHalve->set(0);
+    m_pLoopHalve->set(1);
+    m_pLoopHalve->set(0);
+    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
     EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1Position);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
+            m_pHotcue1EndPosition);
     EXPECT_FRAMEPOS_EQ_CONTROL(
             mixxx::audio::kStartFramePos + loopLengthFrames / 2,
-            m_pHotcue1EndPosition);
+            m_pLoopEndPosition);
 
     m_pPlay->set(0);
 }
@@ -819,29 +821,43 @@ TEST_F(HotcueControlTest, SavedLoopMove) {
     EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
             m_pHotcue1EndPosition);
 
-    // Move loop right (0 => 4 beats)
+    // andy-custom IDEA-28 (CP171): moving an active hotcue loop detaches it.
+    // The deck loop moves right (0 => 4 beats), the pad's loop stays at 0.
     m_pLoopMove->set(loopSize);
     ProcessBuffer();
-    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active), m_pHotcue1Status->get());
-    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames, m_pHotcue1Position);
-    EXPECT_FRAMEPOS_EQ_CONTROL(
-            mixxx::audio::kStartFramePos + 2 * loopLengthFrames,
-            m_pHotcue1EndPosition);
-
-    // Move loop left (4 => 0 beats)
-    m_pLoopMove->set(-loopSize);
-    ProcessBuffer();
-    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active), m_pHotcue1Status->get());
+    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
     EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1Position);
     EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
             m_pHotcue1EndPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
+            m_pLoopStartPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(
+            mixxx::audio::kStartFramePos + 2 * loopLengthFrames,
+            m_pLoopEndPosition);
 
-    // Move loop left (0 => -4 beats)
+    // Further moves only move the plain loop.
     m_pLoopMove->set(-loopSize);
     ProcessBuffer();
+    m_pLoopMove->set(-loopSize);
+    ProcessBuffer();
+    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1Position);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
+            m_pHotcue1EndPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos - loopLengthFrames,
+            m_pLoopStartPosition);
+
+    // Pressing the pad again = back into the original loop, pad active again.
+    m_pHotcue1Activate->set(1);
+    m_pHotcue1Activate->set(0);
+    ProcessBuffer();
     EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active), m_pHotcue1Status->get());
-    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos - loopLengthFrames, m_pHotcue1Position);
-    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1EndPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pLoopStartPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
+            m_pLoopEndPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1Position);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos + loopLengthFrames,
+            m_pHotcue1EndPosition);
 
     m_pPlay->set(0);
 }
@@ -1512,6 +1528,10 @@ TEST_F(HotcueControlTest, SavedLoopUseLoopInOutWhileActive) {
                         .isValid());
 
     constexpr auto loopEndPosition = mixxx::audio::FramePos(1000);
+    const auto savedStart = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
+            m_pHotcue1Position->get());
+    const auto savedEnd = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(
+            m_pHotcue1EndPosition->get());
 
     setCurrentFramePosition(mixxx::audio::kStartFramePos);
 
@@ -1525,9 +1545,13 @@ TEST_F(HotcueControlTest, SavedLoopUseLoopInOutWhileActive) {
     pLoopOut->set(0);
 
     ProcessBuffer();
-    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active), m_pHotcue1Status->get());
-    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pHotcue1Position);
-    EXPECT_FRAMEPOS_EQ_CONTROL(loopEndPosition, m_pHotcue1EndPosition);
+    // andy-custom IDEA-28 (CP171): loop in/out adjusting an active hotcue loop
+    // detaches it - the pad keeps its beatloop, the deck gets the new plain loop.
+    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
+    EXPECT_FRAMEPOS_EQ_CONTROL(savedStart, m_pHotcue1Position);
+    EXPECT_FRAMEPOS_EQ_CONTROL(savedEnd, m_pHotcue1EndPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(mixxx::audio::kStartFramePos, m_pLoopStartPosition);
+    EXPECT_FRAMEPOS_EQ_CONTROL(loopEndPosition, m_pLoopEndPosition);
 }
 
 // andy-custom CP142/146: anti-loop = saved loop with the 🚫 label marker; pressing

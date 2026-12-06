@@ -2507,10 +2507,16 @@ void CueControl::slotLoopUpdated(mixxx::audio::FramePos startPosition,
         return;
     }
 
-    DEBUG_ASSERT(pSavedLoopControl->getStatus() == HotcueControl::Status::Active);
-    pCue->setStartPosition(startPosition);
-    pCue->setEndPosition(endPosition);
-    DEBUG_ASSERT(pSavedLoopControl->getStatus() == HotcueControl::Status::Active);
+    // andy-custom IDEA-28 (CP171): hotcue loops stay put. Upstream rewrote the
+    // saved cue here, so moving / beatjumping / halving / doubling / loop in-out
+    // adjusting an active hotcue loop silently moved the pad's loop. Now any
+    // change of start or end detaches first: the pad keeps its loop exactly
+    // (status back to Set), the deck keeps looping on the changed loop as a
+    // plain, unsaved loop. Pressing the pad again jumps back into the original.
+    if (pCue->getPosition() == startPosition && pCue->getEndPosition() == endPosition) {
+        return;
+    }
+    setCurrentSavedLoopControlAndActivate(nullptr);
 }
 
 void CueControl::setHotcueFocusIndex(int hotcueIndex) {
