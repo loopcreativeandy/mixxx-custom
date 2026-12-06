@@ -52,6 +52,10 @@ class WaveformRendererSignalBase : public QObject, public WaveformRendererAbstra
     std::unique_ptr<ControlProxy> m_pLowKillControlObject;
     std::unique_ptr<ControlProxy> m_pMidKillControlObject;
     std::unique_ptr<ControlProxy> m_pHighKillControlObject;
+    // Andy's custom build (F1): deck filter (quick effect) shown in the waveform.
+    std::unique_ptr<ControlProxy> m_pQuickEffectSuper;
+    std::unique_ptr<ControlProxy> m_pQuickEffectChainEnabled;
+    std::unique_ptr<ControlProxy> m_pQuickEffectEnabled;
 
     Qt::Alignment m_alignment;
     Qt::Orientation m_orientation;

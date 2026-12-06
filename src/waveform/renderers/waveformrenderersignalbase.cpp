@@ -3,12 +3,15 @@
 #include "control/controlproxy.h"
 #include "moc_waveformrenderersignalbase.cpp"
 #include "util/colorcomponents.h"
+#include "waveform/renderers/quickfiltergains.h"
 #include "waveform/waveform.h"
 #include "waveform/waveformwidgetfactory.h"
 #include "waveformwidgetrenderer.h"
 
 namespace {
 const QString kEffectGroupFormat = QStringLiteral("[EqualizerRack1_%1_Effect1]");
+const QString kQuickEffectChainFormat = QStringLiteral("[QuickEffectRack1_%1]");
+const QString kQuickEffectFormat = QStringLiteral("[QuickEffectRack1_%1_Effect1]");
 } // namespace
 
 WaveformRendererSignalBase::WaveformRendererSignalBase(
@@ -75,6 +78,19 @@ bool WaveformRendererSignalBase::init() {
             effectGroup, QStringLiteral("button_parameter2"));
     m_pHighKillControlObject = std::make_unique<ControlProxy>(
             effectGroup, QStringLiteral("button_parameter3"));
+
+    // F1: decks without a quick effect rack (preview deck, samplers) get
+    // invalid proxies -> no filter shown.
+    const QString quickChainGroup = kQuickEffectChainFormat.arg(m_waveformRenderer->getGroup());
+    m_pQuickEffectSuper = std::make_unique<ControlProxy>(
+            quickChainGroup, QStringLiteral("super1"), nullptr, ControlFlag::NoWarnIfMissing);
+    m_pQuickEffectChainEnabled = std::make_unique<ControlProxy>(
+            quickChainGroup, QStringLiteral("enabled"), nullptr, ControlFlag::NoWarnIfMissing);
+    m_pQuickEffectEnabled = std::make_unique<ControlProxy>(
+            kQuickEffectFormat.arg(m_waveformRenderer->getGroup()),
+            QStringLiteral("enabled"),
+            nullptr,
+            ControlFlag::NoWarnIfMissing);
 
     return onInit();
 }
@@ -198,6 +214,20 @@ void WaveformRendererSignalBase::getGains(float* pAllGain,
             if (m_pHighKillControlObject && m_pHighKillControlObject->get() > 0.0) {
                 highVisualGain = 0;
             }
+        }
+
+        // F1: the deck filter (quick effect super knob) dims the bands it
+        // cuts, independent of the EQ waveform switch above.
+        if (m_pQuickEffectSuper && m_pQuickEffectSuper->valid() &&
+                m_pQuickEffectChainEnabled && m_pQuickEffectChainEnabled->valid() &&
+                m_pQuickEffectChainEnabled->get() > 0.0 &&
+                (!m_pQuickEffectEnabled || !m_pQuickEffectEnabled->valid() ||
+                        m_pQuickEffectEnabled->get() > 0.0)) {
+            const auto filterGains = mixxx::quickfilter::bandGainsForSuper(
+                    m_pQuickEffectSuper->get());
+            lowVisualGain *= filterGains.low;
+            midVisualGain *= filterGains.mid;
+            highVisualGain *= filterGains.high;
         }
 
         if (pLowGain != nullptr) {
