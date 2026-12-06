@@ -1149,7 +1149,7 @@ TEST_F(StemCoverTest, embeddedCoverIsExtractedOnceAndNeverWrittenIntoFiles) {
     ASSERT_TRUE(QFileInfo::exists(originalPath));
     const QByteArray originalBytesBefore = [&] {
         QFile f(originalPath);
-        f.open(QIODevice::ReadOnly);
+        EXPECT_TRUE(f.open(QIODevice::ReadOnly));
         return f.readAll();
     }();
     TrackPointer pOriginal = newTrack(originalPath, 44100);

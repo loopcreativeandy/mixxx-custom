@@ -1502,7 +1502,10 @@ bool BoxSync::boxTagsWouldChangeLocal(const QJsonObject& song) {
                 m_pendingEditPaths.contains(pendingKey(localPath))) {
             continue; // applySongToLocalFile() leaves these alone as well
         }
-        const TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
+        // Audit 2026-12-06: look up only - this runs while planning, before Andy
+        // answers the pull question, so it must not add files to the library.
+        // A file that isn't in the library has no Mixxx row to compare with.
+        const TrackPointer pTrack = m_pTrackCollectionManager->getTrackByRef(
                 TrackRef::fromFilePath(localPath));
         if (!pTrack) {
             continue;

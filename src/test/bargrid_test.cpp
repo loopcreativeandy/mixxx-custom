@@ -56,7 +56,7 @@ TrackPointer newTrack() {
     pTrack->setAudioProperties(audio::ChannelCount(2),
             kSampleRate,
             audio::Bitrate(),
-            Duration::fromSeconds(180));
+            mixxx::Duration::fromSeconds(180));
     return pTrack;
 }
 
@@ -671,7 +671,7 @@ TEST_F(BarGridStoreTest, StoreAppliesOnesModeAndApproval) {
     pTrack->setAudioProperties(audio::ChannelCount(2),
             kSampleRate,
             audio::Bitrate(),
-            Duration::fromSeconds(180));
+            mixxx::Duration::fromSeconds(180));
     ASSERT_TRUE(pTrack->trySetBeats(grid()));
 
     // quick way 1: first cue → soft ONE (queued to the store's thread)
