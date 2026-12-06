@@ -199,6 +199,8 @@ class Library: public QObject {
   signals:
     /// andy-custom CP153: the outbox changed (tagged in Mixxx / pushed) - Box menu count.
     void unsyncedEditsChanged();
+    /// andy-custom CP170 (D1): the Lyrics view became (in)active.
+    void lyricsViewActiveChanged(bool active);
     /// Andy's side pane: emitted via requestOpenPlaylistInSidePane().
     void openPlaylistInSidePane(int playlistId);
     void showTrackModel(QAbstractItemModel* model, bool restoreState = true);
@@ -282,4 +284,11 @@ class Library: public QObject {
     QScopedPointer<ControlObject> m_pKeyNotation;
     // andy-custom: [Library],stem_search_mode (0 all, 1 stems only, 2 no stems)
     std::unique_ptr<ControlPushButton> m_pStemSearchMode;
+    // andy-custom CP170 (D3): [Library],history_practice_mode as a control, so the skin
+    // settings can switch it next to Zouk / Fusion. Mirrors the config key that
+    // SetlogFeature reads (written on every change).
+    std::unique_ptr<ControlPushButton> m_pPracticeMode;
+    // andy-custom CP170 (D1): the Lyrics view is showing -> search bar shows its ♪ button.
+    bool m_lyricsViewActive = false;
+    void setLyricsViewActive(bool active);
 };

@@ -8,6 +8,7 @@
 #include "library/basetrackcache.h"
 #include "library/dao/trackschema.h"
 #include "library/librarytablemodel.h"
+#include "library/mixxxlibraryfeature.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "test/librarytest.h"
@@ -116,6 +117,17 @@ TEST_F(StemSearchModeTest, browsingWithoutSearchTextIsNotFiltered) {
     const QSet<TrackId> expected{m_stemA->getId(), m_stemB->getId(), m_plain->getId()};
     EXPECT_EQ(expected, idsFor(1, QString()));
     EXPECT_EQ(expected, idsFor(2, QStringLiteral("   ")));
+}
+
+// andy-custom CP170 (D2): sidebar "Tracks (N)" while a search is typed.
+TEST(SearchCountLabelTest, countOnlyWhileSearching) {
+    const QString name = QStringLiteral("Tracks");
+    EXPECT_EQ(name, MixxxLibraryFeature::searchCountLabel(name, QString(), 2500));
+    EXPECT_EQ(name, MixxxLibraryFeature::searchCountLabel(name, QStringLiteral("  "), 2500));
+    EXPECT_EQ(QStringLiteral("Tracks (37)"),
+            MixxxLibraryFeature::searchCountLabel(name, QStringLiteral("kizomba"), 37));
+    EXPECT_EQ(QStringLiteral("Tracks (0)"),
+            MixxxLibraryFeature::searchCountLabel(name, QStringLiteral("zzz"), 0));
 }
 
 } // namespace

@@ -107,6 +107,26 @@ Library::Library(
             this,
             &Library::refreshSearch);
 
+    // andy-custom CP170 (D3): practice mode switch for the skin settings (top rows,
+    // next to Zouk / Fusion). Same key as Preferences > Library > Session History;
+    // the config is the truth SetlogFeature reads, so write it on every change.
+    m_pPracticeMode = std::make_unique<ControlPushButton>(
+            mixxx::library::prefs::kHistoryPracticeModeConfigKey);
+    m_pPracticeMode->setButtonMode(mixxx::control::ButtonMode::Toggle);
+    m_pPracticeMode->set(m_pConfig->getValue(
+                                 mixxx::library::prefs::kHistoryPracticeModeConfigKey,
+                                 mixxx::library::prefs::kHistoryPracticeModeDefault)
+                    ? 1.0
+                    : 0.0);
+    connect(m_pPracticeMode.get(),
+            &ControlObject::valueChanged,
+            this,
+            [this](double value) {
+                m_pConfig->setValue(mixxx::library::prefs::kHistoryPracticeModeConfigKey,
+                        value > 0.0);
+                qInfo() << "CP170 practice mode" << (value > 0.0 ? "on" : "off");
+            });
+
     connect(m_pTrackCollectionManager,
             &TrackCollectionManager::libraryScanFinished,
             this,
@@ -410,6 +430,20 @@ void Library::bindSearchboxWidget(WSearchLineEdit* pSearchboxWidget) {
             &WSearchLineEdit::lyricsSearchRequested,
             m_pLyricsFeature,
             &LyricsFeature::slotPromptForQuery);
+    // andy-custom CP170 (D1): the ♪ button only inside the Lyrics view.
+    connect(this,
+            &Library::lyricsViewActiveChanged,
+            pSearchboxWidget,
+            &WSearchLineEdit::slotSetLyricsButtonVisible);
+    pSearchboxWidget->slotSetLyricsButtonVisible(m_lyricsViewActive);
+}
+
+void Library::setLyricsViewActive(bool active) {
+    if (active == m_lyricsViewActive) {
+        return;
+    }
+    m_lyricsViewActive = active;
+    emit lyricsViewActiveChanged(active);
 }
 
 void Library::slotSwitchToTracks() {
@@ -639,11 +673,17 @@ void Library::slotShowTrackModel(QAbstractItemModel* model) {
     emit showTrackModel(model);
     emit switchToView(m_sTrackViewName);
     emit restoreSearch(trackModel->currentSearch());
+    setLyricsViewActive(m_pLyricsFeature && m_pLyricsFeature->isLyricsModel(model));
 }
 
 void Library::slotSwitchToView(const QString& view) {
     // qDebug() << "Library::slotSwitchToView" << view;
     emit switchToView(view);
+    // The track view's model decides in slotShowTrackModel(); any other view is
+    // the Lyrics view only if it is the Lyrics root page.
+    if (view != m_sTrackViewName) {
+        setLyricsViewActive(LyricsFeature::isLyricsRootView(view));
+    }
 }
 
 void Library::slotLoadTrack(TrackPointer pTrack) {

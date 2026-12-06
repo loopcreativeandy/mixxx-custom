@@ -113,6 +113,11 @@ QString LyricsFeature::getRootViewHtml() {
                     statusHtml);
 }
 
+// static
+bool LyricsFeature::isLyricsRootView(const QString& viewName) {
+    return viewName == kRootViewName;
+}
+
 void LyricsFeature::activate() {
     if (m_hasResults) {
         emit saveModelState();

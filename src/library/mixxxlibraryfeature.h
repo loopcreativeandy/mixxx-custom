@@ -47,6 +47,10 @@ class MixxxLibraryFeature final : public LibraryFeature {
 
     void searchAndActivate(const QString& query);
 
+    /// andy-custom CP170 (D2, Andy 2026-12-05): sidebar label while a search is
+    /// typed, like the playlist counts: "Tracks (37)". No search -> just the name.
+    static QString searchCountLabel(const QString& name, const QString& search, int hits);
+
   public slots:
     void activate() override;
     void activateChild(const QModelIndex& index) override;
@@ -73,6 +77,11 @@ class MixxxLibraryFeature final : public LibraryFeature {
 
     DlgMissing* m_pMissingView;
     DlgHidden* m_pHiddenView;
+
+    /// andy-custom CP170 (D2): last label handed to the sidebar; re-announced only
+    /// when the search or its hit count changes it.
+    QString m_shownTitle;
+    void updateSearchCountTitle();
 
 #ifdef __ENGINEPRIME__
     parented_ptr<QAction> m_pExportLibraryAction;

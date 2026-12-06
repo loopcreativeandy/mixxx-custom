@@ -10,6 +10,7 @@
 #include <QUrl>
 #include <QtGlobal>
 
+#include "control/controlobject.h"
 #include "control/controlproxy.h"
 #include "defs_urls.h"
 #include "library/basetracktablemodel.h"
@@ -530,6 +531,9 @@ void DlgPrefLibrary::slotApply() {
 
     m_pConfig->set(kHistoryPracticeModeConfigKey,
             ConfigValue{checkBox_history_practice_mode->isChecked()});
+    // andy-custom CP170 (D3): keep the skin settings' Practice switch in step.
+    ControlObject::set(kHistoryPracticeModeConfigKey,
+            checkBox_history_practice_mode->isChecked() ? 1.0 : 0.0);
     m_pConfig->set(kHistoryTrackDuplicateDistanceConfigKey,
             ConfigValue(spinbox_history_track_duplicate_distance->value()));
     m_pConfig->set(kHistoryMinTracksToKeepConfigKey,

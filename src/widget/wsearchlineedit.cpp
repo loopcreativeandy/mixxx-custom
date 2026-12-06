@@ -147,6 +147,18 @@ WSearchLineEdit::WSearchLineEdit(QWidget* pParent, UserSettingsPointer pConfig)
     // button, so the line edit sat on top of it and swallowed every click (Ctrl+G
     // still worked). Keep the button above the line edit.
     m_lyricsButton->raise();
+    // andy-custom CP170 (D1, Andy 2026-12-05): skin QSS rules for
+    // "WSearchLineEdit QToolButton" (meant for the clear button) painted the clear
+    // icon / dark text over it -> an invisible button. A widget's own style sheet
+    // wins over the skin's, so give it its own readable look. And it only shows in
+    // the Lyrics view (Library::lyricsViewActiveChanged); elsewhere Ctrl+G.
+    m_lyricsButton->setStyleSheet(QStringLiteral(
+            "QToolButton { image: none; color: #f2f2f2; font-weight: bold;"
+            " background-color: rgba(255, 255, 255, 40); border: none;"
+            " border-radius: 3px; padding: 0px; }"
+            "QToolButton:hover { background-color: rgba(255, 255, 255, 90); }"
+            "QToolButton:pressed { background-color: rgba(255, 255, 255, 140); }"));
+    m_lyricsButton->hide();
     QShortcut* lyricsShortcut = new QShortcut(
             QKeySequence(tr("Ctrl+G", "Search|Search lyrics")), this);
     connect(lyricsShortcut,
@@ -435,6 +447,13 @@ void WSearchLineEdit::resizeEvent(QResizeEvent* e) {
     }
     // andy-custom CP149: a skin reload can re-stack the children; stay clickable.
     m_lyricsButton->raise();
+}
+
+void WSearchLineEdit::slotSetLyricsButtonVisible(bool visible) {
+    m_lyricsButton->setVisible(visible);
+    if (visible) {
+        m_lyricsButton->raise();
+    }
 }
 
 QString WSearchLineEdit::getSearchText() const {

@@ -67,6 +67,8 @@ class WSearchLineEdit : public QComboBox, public WBaseWidget {
 
     void slotClearSearch();
     bool slotClearSearchIfClearButtonHasFocus();
+    /// andy-custom CP170 (D1): the ♪ button shows only in the Lyrics view.
+    void slotSetLyricsButtonVisible(bool visible);
 
     /// The function selects an entry relative to the currently selected
     /// entry in the history and executes the search.
@@ -125,7 +127,7 @@ class WSearchLineEdit : public QComboBox, public WBaseWidget {
     // Text the user typed before the selected tag suggestion was appended
     QString m_tagCompletionPrefix;
     parented_ptr<QToolButton> const m_clearButton;
-    /// andy-custom CP148: always visible, left of the clear button.
+    /// andy-custom CP148: left of the clear button; CP170: only in the Lyrics view.
     parented_ptr<QToolButton> const m_lyricsButton;
 
     QTimer m_debouncingTimer;

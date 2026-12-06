@@ -36,6 +36,13 @@ class LyricsFeature : public BaseTrackSetFeature {
     /// Runs a search and shows the result, selecting this item in the sidebar.
     void search(const QString& query);
 
+    /// andy-custom CP170 (D1): is this the Lyrics view - its result table or its root
+    /// page? The search bar shows the ♪ button only there.
+    bool isLyricsModel(const QAbstractItemModel* pModel) const {
+        return pModel == &m_lyricsTableModel;
+    }
+    static bool isLyricsRootView(const QString& viewName);
+
   public slots:
     void activate() override;
     /// The lyrics text field (♪ button / Ctrl+G): asks for a line, then search().

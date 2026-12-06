@@ -119,6 +119,21 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
     m_pLibraryTableModel = new LibraryTableModel(this,
             pLibrary->trackCollectionManager(),
             "mixxx.db.model.library");
+    // andy-custom CP170 (D2): "Tracks (N)" while searching. Every select() swaps the
+    // rows (clearRows / replaceRows), so these signals cover each new search result.
+    connect(m_pLibraryTableModel,
+            &QAbstractItemModel::rowsInserted,
+            this,
+            &MixxxLibraryFeature::updateSearchCountTitle);
+    connect(m_pLibraryTableModel,
+            &QAbstractItemModel::rowsRemoved,
+            this,
+            &MixxxLibraryFeature::updateSearchCountTitle);
+    connect(m_pLibraryTableModel,
+            &QAbstractItemModel::modelReset,
+            this,
+            &MixxxLibraryFeature::updateSearchCountTitle);
+    m_shownTitle = tr("Tracks");
 
     std::unique_ptr<TreeItem> pRootItem = TreeItem::newRoot(this);
     pRootItem->appendChild(kMissingTitle);
@@ -169,7 +184,32 @@ void MixxxLibraryFeature::bindLibraryWidget(WLibrary* pLibraryWidget,
 }
 
 QVariant MixxxLibraryFeature::title() {
-    return tr("Tracks");
+    return m_shownTitle;
+}
+
+// static
+QString MixxxLibraryFeature::searchCountLabel(
+        const QString& name, const QString& search, int hits) {
+    if (search.trimmed().isEmpty()) {
+        return name;
+    }
+    return QStringLiteral("%1 (%2)").arg(name, QString::number(hits));
+}
+
+void MixxxLibraryFeature::updateSearchCountTitle() {
+    if (!m_pLibraryTableModel) {
+        return;
+    }
+    const QString label = searchCountLabel(tr("Tracks"),
+            m_pLibraryTableModel->currentSearch(),
+            m_pLibraryTableModel->rowCount());
+    if (label == m_shownTitle) {
+        return;
+    }
+    m_shownTitle = label;
+    // The sidebar's "title changed" hook (SidebarModel::featureRenamed); false =
+    // don't select the item, it only repaints the label.
+    emit featureIsLoading(this, false);
 }
 
 TreeItemModel* MixxxLibraryFeature::sidebarModel() const {

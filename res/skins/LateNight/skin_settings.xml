@@ -81,6 +81,70 @@ Description:
             </Children>
           </WidgetGroup>
 
+<!-- andy-custom CP170 (D3, Andy 2026-12-05): practice mode = [Library],history_practice_mode,
+     the same setting as Preferences > Library > Session History > Practice mode
+     (plays don't count, no history entry). -->
+          <WidgetGroup>
+            <Layout>horizontal</Layout>
+            <Size>0me,23min</Size>
+            <Children>
+              <Label>
+                <ObjectName>SkinSettingsLabelButton</ObjectName>
+                <Size>74f,23f</Size>
+                <Text>Practice</Text>
+                <Alignment>left</Alignment>
+              </Label>
+              <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
+                <SetVariable name="Text">Off</SetVariable>
+                <SetVariable name="Setting">[Library],history_practice_mode</SetVariable>
+                <SetVariable name="IsEqual">0</SetVariable>
+                <SetVariable name="Width">60f</SetVariable>
+              </Template>
+              <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
+                <SetVariable name="Text">On</SetVariable>
+                <SetVariable name="Setting">[Library],history_practice_mode</SetVariable>
+                <SetVariable name="IsEqual">1</SetVariable>
+                <SetVariable name="Width">70f</SetVariable>
+              </Template>
+              <WidgetGroup><Size>0me,0f</Size></WidgetGroup>
+            </Children>
+          </WidgetGroup>
+
+<!-- andy-custom CP170 (D3): stem search mode moved up here from the Library section
+     (same control as the ALL / STEMS / NO STEMS button next to the search box):
+     All tracks / Stems only / Normal = no stems. -->
+          <WidgetGroup>
+            <Layout>horizontal</Layout>
+            <Size>0me,23min</Size>
+            <Children>
+              <Label>
+                <ObjectName>SkinSettingsLabelButton</ObjectName>
+                <Size>74f,23f</Size>
+                <Text>Search</Text>
+                <Alignment>left</Alignment>
+              </Label>
+              <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
+                <SetVariable name="Text">All</SetVariable>
+                <SetVariable name="Setting">[Library],stem_search_mode</SetVariable>
+                <SetVariable name="IsEqual">0</SetVariable>
+                <SetVariable name="Width">38f</SetVariable>
+              </Template>
+              <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
+                <SetVariable name="Text">Stems</SetVariable>
+                <SetVariable name="Setting">[Library],stem_search_mode</SetVariable>
+                <SetVariable name="IsEqual">1</SetVariable>
+                <SetVariable name="Width">60f</SetVariable>
+              </Template>
+              <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
+                <SetVariable name="Text">Normal</SetVariable>
+                <SetVariable name="Setting">[Library],stem_search_mode</SetVariable>
+                <SetVariable name="IsEqual">2</SetVariable>
+                <SetVariable name="Width">64f</SetVariable>
+              </Template>
+              <WidgetGroup><Size>0me,0f</Size></WidgetGroup>
+            </Children>
+          </WidgetGroup>
+
           <!-- Decks -->
           <WidgetGroup>
             <Layout>horizontal</Layout>
@@ -796,27 +860,7 @@ Description:
                 <SetVariable name="Setting">[Skin],show_library_coverart</SetVariable>
               </Template>
 
-              <!-- andy-custom: stem search mode (same control as the
-                   ALL / STEMS / NO STEMS button next to the search box) -->
-              <Label>
-                <ObjectName>SkinSettingsText</ObjectName>
-                <Text>Search shows:</Text>
-              </Label>
-              <Template src="skins:LateNight/helpers/skin_settings_button_value.xml">
-                <SetVariable name="Text">All tracks</SetVariable>
-                <SetVariable name="Setting">[Library],stem_search_mode</SetVariable>
-                <SetVariable name="Value">0</SetVariable>
-              </Template>
-              <Template src="skins:LateNight/helpers/skin_settings_button_value.xml">
-                <SetVariable name="Text">Stems only</SetVariable>
-                <SetVariable name="Setting">[Library],stem_search_mode</SetVariable>
-                <SetVariable name="Value">1</SetVariable>
-              </Template>
-              <Template src="skins:LateNight/helpers/skin_settings_button_value.xml">
-                <SetVariable name="Text">No stems</SetVariable>
-                <SetVariable name="Setting">[Library],stem_search_mode</SetVariable>
-                <SetVariable name="Value">2</SetVariable>
-              </Template>
+              <!-- andy-custom: stem search mode moved to the top rows (CP170, "Search") -->
 
             </Children>
           </WidgetGroup><!-- /Library -->
