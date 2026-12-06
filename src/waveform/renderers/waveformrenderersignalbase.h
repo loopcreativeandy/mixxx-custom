@@ -18,13 +18,15 @@ class QuickFilterControls {
     explicit QuickFilterControls(const QString& channelGroup);
     ~QuickFilterControls();
     // Visual band gains for the current knob position (all 1 when the
-    // quick effect is off or missing).
+    // quick effect is off, missing, or not the built-in Filter - Balance,
+    // other effects etc. never change the waveform).
     mixxx::quickfilter::BandGains gains() const;
 
   private:
     std::unique_ptr<ControlProxy> m_pSuper;
     std::unique_ptr<ControlProxy> m_pChainEnabled;
     std::unique_ptr<ControlProxy> m_pEffectEnabled;
+    std::unique_ptr<ControlProxy> m_pFilterLoaded;
 };
 
 class WaveformRendererSignalBase : public QObject, public WaveformRendererAbstract {

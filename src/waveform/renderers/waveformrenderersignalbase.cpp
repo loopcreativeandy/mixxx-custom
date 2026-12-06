@@ -28,6 +28,11 @@ QuickFilterControls::QuickFilterControls(const QString& channelGroup)
                   kQuickEffectFormat.arg(channelGroup),
                   QStringLiteral("enabled"),
                   nullptr,
+                  ControlFlag::NoWarnIfMissing)),
+          m_pFilterLoaded(std::make_unique<ControlProxy>(
+                  kQuickEffectFormat.arg(channelGroup),
+                  QStringLiteral("andy_filter_loaded"),
+                  nullptr,
                   ControlFlag::NoWarnIfMissing)) {
 }
 
@@ -36,7 +41,10 @@ QuickFilterControls::~QuickFilterControls() = default;
 mixxx::quickfilter::BandGains QuickFilterControls::gains() const {
     if (!m_pSuper->valid() || !m_pChainEnabled->valid() ||
             m_pChainEnabled->get() <= 0.0 ||
-            (m_pEffectEnabled->valid() && m_pEffectEnabled->get() <= 0.0)) {
+            (m_pEffectEnabled->valid() && m_pEffectEnabled->get() <= 0.0) ||
+            !m_pFilterLoaded->valid() || m_pFilterLoaded->get() <= 0.0) {
+        // Only the built-in Filter is drawn; any other quick effect
+        // (Balance, Moog ladder, ...) leaves the waveform as it is.
         return {};
     }
     return mixxx::quickfilter::bandGainsForSuper(m_pSuper->get());

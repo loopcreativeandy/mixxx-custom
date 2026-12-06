@@ -180,6 +180,9 @@ class EffectSlot : public QObject {
     QMap<EffectParameterType, QList<EffectParameterSlotBasePointer>> m_parameterSlots;
 
     std::unique_ptr<ControlObject> m_pControlLoaded;
+    // Andy's custom build (F1 fix): 1 while the built-in Filter is loaded in
+    // this slot. The waveform only draws the quick effect as a filter then.
+    std::unique_ptr<ControlObject> m_pControlFilterLoaded;
     // Apparently QHash doesn't work with std::unique_ptr
     QHash<EffectParameterType, QSharedPointer<ControlObject>> m_pControlNumParameters;
     QHash<EffectParameterType, QSharedPointer<ControlObject>> m_pControlNumParameterSlots;

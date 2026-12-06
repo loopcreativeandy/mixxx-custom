@@ -4,6 +4,7 @@
 
 #include "control/controlencoder.h"
 #include "control/controlpushbutton.h"
+#include "effects/backends/builtin/filtereffect.h"
 #include "effects/backends/effectmanifest.h"
 #include "effects/defs.h"
 #include "effects/effectbuttonparameterslot.h"
@@ -44,6 +45,9 @@ EffectSlot::EffectSlot(const QString& group,
 
     m_pControlLoaded = std::make_unique<ControlObject>(ConfigKey(m_group, "loaded"));
     m_pControlLoaded->setReadOnly();
+    m_pControlFilterLoaded = std::make_unique<ControlObject>(
+            ConfigKey(m_group, "andy_filter_loaded"));
+    m_pControlFilterLoaded->setReadOnly();
 
     m_pControlNumParameters.insert(EffectParameterType::Knob,
             QSharedPointer<ControlObject>(
@@ -357,6 +361,8 @@ void EffectSlot::loadEffectInner(const EffectManifestPointer pManifest,
     m_pControlMetaParameter->setDefaultValue(pManifest->metaknobDefault());
 
     m_pControlLoaded->forceSet(1.0);
+    m_pControlFilterLoaded->forceSet(
+            m_pManifest->id() == FilterEffect::getId() ? 1.0 : 0.0);
 
     if (m_pEffectsManager->isAdoptMetaknobSettingEnabled()) {
         if (adoptMetaknobFromPreset) {
@@ -385,6 +391,7 @@ void EffectSlot::unloadEffect() {
     }
 
     m_pControlLoaded->forceSet(0.0);
+    m_pControlFilterLoaded->forceSet(0.0);
     m_pControlLoadedEffect->setAndConfirm(0.0);
     for (const auto& pControlNumParameters : std::as_const(m_pControlNumParameters)) {
         pControlNumParameters->forceSet(0.0);

@@ -3,7 +3,10 @@
 #include <bit>
 #include <cstdint>
 
+#include "control/controlobject.h"
+#include "test/mixxxtest.h"
 #include "waveform/renderers/quickfiltergains.h"
+#include "waveform/renderers/waveformrenderersignalbase.h"
 
 using namespace mixxx::quickfilter;
 
@@ -82,6 +85,60 @@ TEST(QuickFilterGainsTest, NanAndOutOfRangeAreNeutral) {
         EXPECT_FLOAT_EQ(1.0f, g.mid);
         EXPECT_FLOAT_EQ(1.0f, g.high);
     }
+}
+
+// F1 fix (Andy 2026-12-06): only the built-in Filter is drawn. Any other
+// quick effect (Balance, ...) must leave the waveform unchanged, for the
+// deck and for every stem group alike.
+class QuickFilterControlsTest : public MixxxTest {
+  protected:
+    void SetUp() override {
+        const QString group = QStringLiteral("[Channel1_Stem2]");
+        const QString chain = QStringLiteral("[QuickEffectRack1_%1]").arg(group);
+        const QString effect = QStringLiteral("[QuickEffectRack1_%1_Effect1]").arg(group);
+        m_pSuper = std::make_unique<ControlObject>(ConfigKey(chain, "super1"));
+        m_pChainEnabled = std::make_unique<ControlObject>(ConfigKey(chain, "enabled"));
+        m_pEffectEnabled = std::make_unique<ControlObject>(ConfigKey(effect, "enabled"));
+        m_pFilterLoaded = std::make_unique<ControlObject>(
+                ConfigKey(effect, "andy_filter_loaded"));
+        m_pChainEnabled->set(1.0);
+        m_pEffectEnabled->set(1.0);
+        m_pSuper->set(0.9); // highpass well past the dead zone
+        m_pControls = std::make_unique<QuickFilterControls>(group);
+    }
+
+    std::unique_ptr<ControlObject> m_pSuper;
+    std::unique_ptr<ControlObject> m_pChainEnabled;
+    std::unique_ptr<ControlObject> m_pEffectEnabled;
+    std::unique_ptr<ControlObject> m_pFilterLoaded;
+    std::unique_ptr<QuickFilterControls> m_pControls;
+};
+
+TEST_F(QuickFilterControlsTest, FilterLoadedChangesWaveform) {
+    m_pFilterLoaded->set(1.0);
+    const BandGains g = m_pControls->gains();
+    EXPECT_LT(g.low, 1.0f);
+}
+
+TEST_F(QuickFilterControlsTest, OtherEffectLeavesWaveform) {
+    m_pFilterLoaded->set(0.0); // e.g. Balance loaded as quick effect
+    for (double super1 : {0.0, 0.1, 0.9, 1.0}) {
+        m_pSuper->set(super1);
+        const BandGains g = m_pControls->gains();
+        EXPECT_FLOAT_EQ(1.0f, g.low);
+        EXPECT_FLOAT_EQ(1.0f, g.mid);
+        EXPECT_FLOAT_EQ(1.0f, g.high);
+    }
+}
+
+TEST_F(QuickFilterControlsTest, MissingFilterFlagLeavesWaveform) {
+    // Group whose effect slot has no flag control -> neutral.
+    m_pFilterLoaded.reset();
+    QuickFilterControls controls(QStringLiteral("[Channel1_Stem2]"));
+    const BandGains g = controls.gains();
+    EXPECT_FLOAT_EQ(1.0f, g.low);
+    EXPECT_FLOAT_EQ(1.0f, g.mid);
+    EXPECT_FLOAT_EQ(1.0f, g.high);
 }
 
 } // namespace
