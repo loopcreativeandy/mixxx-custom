@@ -5,6 +5,7 @@
 
 #include "control/controlobject.h"
 #include "moc_wcuemenupopup.cpp"
+#include "preferences/cuecolorprofile.h"
 #include "track/antiloop.h"
 #include "track/bargrid.h"
 #include "track/track.h"
@@ -290,33 +291,11 @@ void WCueMenuPopup::slotMarkerClicked(int kind) {
 }
 
 mixxx::RgbColor WCueMenuPopup::defaultHotcueColor() const {
-    const ColorPalette palette = m_colorPaletteSettings.getHotcueColorPalette();
-    if (m_pAndyConfig && m_pCue &&
-            m_pAndyConfig->getValue(ConfigKey("[Controls]", "auto_hotcue_colors"), false)) {
-        return palette.colorForHotcueIndex(m_pCue->getHotCue());
-    }
-    const int index = m_pAndyConfig
-            ? m_pAndyConfig->getValue(ConfigKey("[Controls]", "HotcueDefaultColorIndex"), -1)
-            : -1;
-    if (index < 0 || index >= palette.size()) {
-        return palette.defaultColor();
-    }
-    return palette.at(index);
+    return andycuecolor::newCueColor(m_pAndyConfig, false, m_pCue ? m_pCue->getHotCue() : 0);
 }
 
 mixxx::RgbColor WCueMenuPopup::defaultLoopColor() const {
-    const ColorPalette palette = m_colorPaletteSettings.getHotcueColorPalette();
-    if (m_pAndyConfig && m_pCue &&
-            m_pAndyConfig->getValue(ConfigKey("[Controls]", "auto_loop_colors"), false)) {
-        return palette.colorForHotcueIndex(m_pCue->getHotCue());
-    }
-    const int index = m_pAndyConfig
-            ? m_pAndyConfig->getValue(ConfigKey("[Controls]", "LoopDefaultColorIndex"), -1)
-            : -1;
-    if (index < 0 || index >= palette.size()) {
-        return palette.defaultColor();
-    }
-    return palette.at(index);
+    return andycuecolor::newCueColor(m_pAndyConfig, true, m_pCue ? m_pCue->getHotCue() : 0);
 }
 
 void WCueMenuPopup::slotChangeCueColor(mixxx::RgbColor::optional_t color) {

@@ -85,7 +85,6 @@ bool WaveformRenderBeat::preprocessInner() {
     const float devicePixelRatio = m_waveformRenderer->getDevicePixelRatio();
 
     const float alphaF = alpha / 100.0f;
-    const QVector4D beatColor{m_color.redF(), m_color.greenF(), m_color.blueF(), alphaF};
 
     const double trackSamples = m_waveformRenderer->getTrackSamples();
     if (trackSamples <= 0.0) {
@@ -113,14 +112,24 @@ bool WaveformRenderBeat::preprocessInner() {
     // andy-custom (IDEA-29): ONEs from the bar grid (cached, recomputed on change).
     const mixxx::bargrid::TrackBars& bars = m_barsCache.get(trackInfo);
     const QColor& barColorRef = bars.irregular ? m_barIrregularColor : m_barColor;
-    const QVector4D barColor{
-            barColorRef.redF(), barColorRef.greenF(), barColorRef.blueF(), alphaF};
+    const QVector4D barColor{barColorRef.redF(),
+            barColorRef.greenF(),
+            barColorRef.blueF(),
+            beatgridthinning::barAlpha(alphaF)};
 
     const beatgridthinning::Plan thinning = beatgridthinning::plan(
             trackBeats, m_waveformRenderer, startPosition, positionType, &bars.counter);
     if (thinning.stride == 0) {
         return false;
     }
+    // With ONEs the other beat lines go greyer (Andy 1205-135459).
+    const QColor beatColorRef = thinning.pBars
+            ? beatgridthinning::greyedBeatColor(m_color)
+            : m_color;
+    const QVector4D beatColor{beatColorRef.redF(),
+            beatColorRef.greenF(),
+            beatColorRef.blueF(),
+            thinning.pBars ? beatgridthinning::greyedBeatAlpha(alphaF) : alphaF};
 
     // Count the number of beats in the range to reserve space in the m_vertices vector.
     // Note that we could also use
@@ -165,10 +174,9 @@ bool WaveformRenderBeat::preprocessInner() {
 
         xBeatPoint = qRound(xBeatPoint * devicePixelRatio) / devicePixelRatio;
 
-        // ONE lines: kBarLineWidth wide, centred on the beat.
-        const float lineWidth = isOne ? beatgridthinning::kBarLineWidth : 1.f;
-        const float x1 = static_cast<float>(xBeatPoint) - std::floor(lineWidth / 2.f);
-        const float x2 = x1 + lineWidth;
+        // ONE lines are as wide as beat lines (Andy 1205-135459), only brighter.
+        const float x1 = static_cast<float>(xBeatPoint);
+        const float x2 = x1 + 1.f;
 
         if (m_isSlipRenderer && splitStemTracks) {
             for (int stemIdx = 0; stemIdx < mixxx::kMaxSupportedStems; ++stemIdx) {

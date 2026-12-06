@@ -358,15 +358,7 @@ TEST(BarGridTest, ThinningKeepsRealBars) {
     EXPECT_EQ(Line::One, plan.line(8));
     EXPECT_EQ(Line::Skip, plan.line(10));
     EXPECT_EQ(Line::Skip, plan.line(7));
-    // phrases: every 4th bar from its governing ONE (and backwards)
-    plan.stride = 16;
-    EXPECT_EQ(Line::One, plan.line(8));
-    EXPECT_EQ(Line::Skip, plan.line(12));
-    EXPECT_EQ(Line::One, plan.line(24));
-    EXPECT_EQ(Line::One, plan.line(2));
-    EXPECT_EQ(Line::Skip, plan.line(6));
-    EXPECT_EQ(Line::One, plan.line(-14));
-    EXPECT_EQ(Line::Skip, plan.line(-2));
+    // further out: nothing (no phrase level any more, Andy 1205-233729)
     plan.stride = 0;
     EXPECT_EQ(Line::Skip, plan.line(8));
     // no bars: the old behaviour, counted from the first marker
@@ -377,6 +369,28 @@ TEST(BarGridTest, ThinningKeepsRealBars) {
     EXPECT_EQ(Line::Skip, plan.line(2));
     plan.stride = 1;
     EXPECT_EQ(Line::Beat, plan.line(3));
+}
+
+TEST(BarGridTest, ZoomLevelsBeatsThenBarsThenNothing) {
+    using beatgridthinning::strideFor;
+    EXPECT_EQ(1, strideFor(40.0));
+    EXPECT_EQ(1, strideFor(beatgridthinning::kMinBeatSpacingPx));
+    // beats too close → bars only, kicks in well before the old 6 px
+    EXPECT_EQ(4, strideFor(10.0));
+    EXPECT_EQ(4, strideFor(beatgridthinning::kMinBarSpacingPx / 4));
+    // bars too close too → no lines at all
+    EXPECT_EQ(0, strideFor(4.0));
+    EXPECT_EQ(0, strideFor(0.5));
+}
+
+TEST(BarGridTest, OneLinesWhiteBeatsGreyer) {
+    EXPECT_EQ(QColor(0xFF, 0xFF, 0xFF), beatgridthinning::kDefaultBarColor);
+    const QColor greyed = beatgridthinning::greyedBeatColor(QColor(0xFF, 0xFF, 0xFF));
+    EXPECT_LT(greyed.value(), 0xFF);
+    EXPECT_GT(greyed.value(), 0x80);
+    EXPECT_LT(beatgridthinning::greyedBeatAlpha(1.f), 1.f);
+    EXPECT_FLOAT_EQ(1.f, beatgridthinning::barAlpha(1.f));
+    EXPECT_GT(beatgridthinning::barAlpha(0.5f), 0.5f);
 }
 
 // ---- step 3 (IDEA-29): setting ONEs ----
@@ -411,6 +425,50 @@ TEST(BarGridTest, MarkerLabelsAndFlagging) {
             QString(),
             grid());
     EXPECT_EQ(Source::FirstBeat, r.source);
+}
+
+TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
+    // Andy 2026-12-06 (note 1205-141235): a ❶ ONE that lands a multiple of 4
+    // beats after the previous ONE keeps the normal colour; red only when off.
+    const BeatsPointer pBeats = grid();
+    const CuePointer first = cue(1, beatPos(2), kOneMarker);           // first ONE
+    const CuePointer onCount = cue(2, beatPos(10), kOneMarker);        // 8 after 2
+    const CuePointer off = cue(3, beatPos(16), kOneMarker);            // 6 after 10
+    const CuePointer afterOff = cue(4, beatPos(20), kOneMarker);       // 4 after 16
+    const CuePointer key = cue(5, beatPos(30), kKeyChangeMarker);
+    const CuePointer plain = cue(6, beatPos(33));
+    for (const CuePointer& c : {first, onCount, off, afterOff, key}) {
+        c->setColor(kMarkerColor); // freshly flagged = red
+    }
+    const QList<CuePointer> cues{first, onCount, off, afterOff, key, plain};
+    Resolved resolved = resolve(nullptr, cues, QString(), pBeats);
+    const BarCounter counter = BarCounter::fromResolved(*pBeats, resolved);
+    EXPECT_FALSE(counter.restartsCount(2));
+    EXPECT_FALSE(counter.restartsCount(10));
+    EXPECT_TRUE(counter.restartsCount(16));
+    EXPECT_FALSE(counter.restartsCount(20));
+    EXPECT_FALSE(counter.restartsCount(11)); // not a ONE
+    const auto normal = [](int hotcue) { return RgbColor(0x000100 * hotcue); };
+    EXPECT_EQ(3, applyOneMarkerColours(cues, *pBeats, counter, normal));
+    EXPECT_EQ(RgbColor(0x000100), first->getColor());
+    EXPECT_EQ(RgbColor(0x000200), onCount->getColor());
+    EXPECT_EQ(kMarkerColor, off->getColor());
+    EXPECT_EQ(RgbColor(0x000400), afterOff->getColor());
+    EXPECT_EQ(kMarkerColor, key->getColor()); // 🔑/⏱ always red
+    EXPECT_EQ(RgbColor(0x00FF00), plain->getColor());
+    // idempotent: nothing left to change
+    EXPECT_EQ(0, applyOneMarkerColours(cues, *pBeats, counter, normal));
+    // a custom colour on an on-count ONE is kept; moving the off ONE onto the
+    // count turns it normal, moving an on-count one off turns it red
+    onCount->setColor(RgbColor(0x123456));
+    off->setStartPosition(audio::FramePos(beatPos(18)));      // 8 after 10
+    afterOff->setStartPosition(audio::FramePos(beatPos(23))); // 5 after 18
+    resolved = resolve(nullptr, cues, QString(), pBeats);
+    const BarCounter moved = BarCounter::fromResolved(*pBeats, resolved);
+    EXPECT_EQ(2, applyOneMarkerColours(cues, *pBeats, moved, normal));
+    EXPECT_EQ(RgbColor(0x123456), onCount->getColor());
+    EXPECT_EQ(RgbColor(0x000300), off->getColor());
+    EXPECT_EQ(kMarkerColor, afterOff->getColor());
 }
 
 TEST(BarGridTest, FirstCueBecomesSoftOne) {

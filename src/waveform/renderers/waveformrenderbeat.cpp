@@ -83,7 +83,7 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
     // andy-custom (IDEA-29): ONEs from the bar grid (cached, recomputed on change).
     const mixxx::bargrid::TrackBars& bars = m_barsCache.get(pTrackInfo);
     QColor barColor = bars.irregular ? m_barIrregularColor : m_barColor;
-    barColor.setAlphaF(barAlpha);
+    barColor.setAlphaF(beatgridthinning::barAlpha(static_cast<float>(barAlpha)));
     const beatgridthinning::Plan thinning = beatgridthinning::plan(trackBeats,
             m_waveformRenderer,
             startPosition,
@@ -103,7 +103,16 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
     painter->setRenderHint(QPainter::Antialiasing);
 
-    QPen beatPen(m_beatColor);
+    // With ONEs the other beat lines go greyer (Andy 1205-135459).
+    QColor beatColor = m_beatColor;
+    if (thinning.pBars) {
+        beatColor = beatgridthinning::greyedBeatColor(m_beatColor);
+#ifndef MIXXX_USE_QOPENGL // alpha must stay 1 there (see above)
+        beatColor.setAlphaF(beatgridthinning::greyedBeatAlpha(
+                static_cast<float>(m_beatColor.alphaF())));
+#endif
+    }
+    QPen beatPen(beatColor);
     beatPen.setWidthF(std::max(1.0, scaleFactor()));
     painter->setPen(beatPen);
 
@@ -144,7 +153,7 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
     painter->drawLines(m_beats.constData(), beatCount);
     if (oneCount > 0) {
         QPen barPen(barColor);
-        barPen.setWidthF(std::max(1.0, scaleFactor()) * beatgridthinning::kBarLineWidth);
+        barPen.setWidthF(std::max(1.0, scaleFactor())); // same width as beats
         painter->setPen(barPen);
         painter->drawLines(m_ones.constData(), oneCount);
     }

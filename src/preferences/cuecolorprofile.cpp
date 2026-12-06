@@ -2,6 +2,9 @@
 
 #include <algorithm>
 
+#include "preferences/colorpalettesettings.h"
+#include "util/color/predefinedcolorpalettes.h"
+
 namespace {
 
 const QString kControlsGroup = QStringLiteral("[Controls]");
@@ -58,6 +61,22 @@ void switchProfile(const UserSettingsPointer& pConfig,
     // else: Tagging never stashed (only possible if a config started in
     // Live) -> keep the active colors.
     pConfig->setValue(kLiveConfigKey, toLive);
+}
+
+mixxx::RgbColor newCueColor(const UserSettingsPointer& pConfig, bool loop, int hotcueIndex) {
+    if (!pConfig) {
+        return mixxx::PredefinedColorPalettes::kDefaultCueColor;
+    }
+    const ColorPalette palette = ColorPaletteSettings(pConfig).getHotcueColorPalette();
+    if (pConfig->getValue(ConfigKey(kControlsGroup, loop ? kAutoLoop : kAutoHotcue), false)) {
+        return palette.colorForHotcueIndex(hotcueIndex);
+    }
+    const int index = pConfig->getValue(
+            ConfigKey(kControlsGroup, loop ? kLoopIndex : kHotcueIndex), -1);
+    if (index < 0 || index >= palette.size()) {
+        return palette.defaultColor();
+    }
+    return palette.at(index);
 }
 
 } // namespace andycuecolor

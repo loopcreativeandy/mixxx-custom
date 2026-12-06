@@ -220,6 +220,43 @@ bool BarCounter::isIrregular() const {
     return false;
 }
 
+bool BarCounter::restartsCount(long long beatIndex) const {
+    const auto it = std::lower_bound(m_ones.begin(), m_ones.end(), beatIndex);
+    if (it == m_ones.end() || *it != beatIndex || it == m_ones.begin()) {
+        return false;
+    }
+    return (beatIndex - *(it - 1)) % kBeatsPerBar != 0;
+}
+
+int applyOneMarkerColours(const QList<CuePointer>& cues,
+        const Beats& beats,
+        const BarCounter& counter,
+        const std::function<mixxx::RgbColor(int hotcueIndex)>& normalColor) {
+    int changed = 0;
+    for (const CuePointer& pCue : cues) {
+        if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
+                markerKindOf(pCue->getLabel()) != MarkerKind::One) {
+            continue;
+        }
+        const audio::FramePos position = pCue->getPosition();
+        if (!position.isValid()) {
+            continue;
+        }
+        const mixxx::RgbColor color = pCue->getColor();
+        mixxx::RgbColor wanted = color;
+        if (counter.restartsCount(beatIndexOf(beats, position))) {
+            wanted = kMarkerColor;
+        } else if (color == kMarkerColor) {
+            wanted = normalColor(pCue->getHotCue());
+        }
+        if (wanted != color) {
+            pCue->setColor(wanted);
+            ++changed;
+        }
+    }
+    return changed;
+}
+
 std::optional<Row> rowAfterCueSet(const Row* pRow,
         const Resolved& resolved,
         audio::FramePos position) {

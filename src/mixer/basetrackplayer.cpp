@@ -20,6 +20,7 @@
 #include "library/stemswap.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
+#include "preferences/cuecolorprofile.h"
 #include "moc_basetrackplayer.cpp"
 #include "track/track.h"
 #include "util/sandbox.h"
@@ -631,6 +632,27 @@ void BaseTrackPlayerImpl::slotUpdateBarWarnings() {
                 Qt::UniqueConnection);
         const TrackPointer pTrack = m_pLoadedTrack;
         if (pTrack) {
+            // ❶ markers: red only when off the count (Andy 2026-12-06). Queued:
+            // this runs inside cue/beat signals; the recolour re-emits cuesUpdated
+            // and lands here again with nothing left to change.
+            QMetaObject::invokeMethod(
+                    this,
+                    [this, pWeak = TrackWeakPointer(pTrack)]() {
+                        const TrackPointer pLive = pWeak.lock();
+                        const mixxx::BeatsPointer pBeats = pLive ? pLive->getBeats() : nullptr;
+                        if (!pBeats) {
+                            return;
+                        }
+                        const bg::TrackBars bars = bg::barsForTrack(*pLive);
+                        bg::applyOneMarkerColours(pLive->getCuePoints(),
+                                *pBeats,
+                                bars.counter,
+                                [this](int hotcueIndex) {
+                                    return andycuecolor::newCueColor(
+                                            m_pConfig, false, hotcueIndex);
+                                });
+                    },
+                    Qt::QueuedConnection);
             const bg::Warnings warnings = bg::warningsForTrack(*pTrack);
             pStore->noteLive(pTrack->getId(), warnings); // the library follows the deck
             bpmTint = static_cast<int>(bg::bpmTint(warnings));

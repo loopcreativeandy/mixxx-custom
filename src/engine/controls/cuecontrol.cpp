@@ -10,6 +10,7 @@
 #include "moc_cuecontrol.cpp"
 #include "track/antiloop.h"
 #include "preferences/colorpalettesettings.h"
+#include "preferences/cuecolorprofile.h"
 #include "track/track.h"
 #include "util/color/predefinedcolorpalettes.h"
 #include "util/defs.h"
@@ -857,16 +858,6 @@ void CueControl::quantizeChanged(double v) {
     }
 }
 
-mixxx::RgbColor CueControl::colorFromConfig(const ConfigKey& configKey) {
-    auto hotcueColorPalette =
-            m_colorPaletteSettings.getHotcueColorPalette();
-    int colorIndex = m_pConfig->getValue(configKey, -1);
-    if (colorIndex < 0 || colorIndex >= hotcueColorPalette.size()) {
-        return hotcueColorPalette.defaultColor();
-    }
-    return hotcueColorPalette.at(colorIndex);
-};
-
 void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode mode) {
     // qDebug() << "CueControl::hotcueSet" << value;
 
@@ -961,22 +952,9 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
 
     int hotcueIndex = pControl->getHotcueIndex();
 
-    mixxx::RgbColor color = mixxx::PredefinedColorPalettes::kDefaultCueColor;
-    if (cueType == mixxx::CueType::Loop) {
-        ConfigKey autoLoopColorsKey("[Controls]", "auto_loop_colors");
-        if (getConfig()->getValue(autoLoopColorsKey, false)) {
-            color = m_colorPaletteSettings.getHotcueColorPalette().colorForHotcueIndex(hotcueIndex);
-        } else {
-            color = colorFromConfig(ConfigKey("[Controls]", "LoopDefaultColorIndex"));
-        }
-    } else {
-        ConfigKey autoHotcueColorsKey("[Controls]", "auto_hotcue_colors");
-        if (getConfig()->getValue(autoHotcueColorsKey, false)) {
-            color = m_colorPaletteSettings.getHotcueColorPalette().colorForHotcueIndex(hotcueIndex);
-        } else {
-            color = colorFromConfig(ConfigKey("[Controls]", "HotcueDefaultColorIndex"));
-        }
-    }
+    // andy-custom: one shared rule for new cue colours (cue popup, ❶ markers too).
+    const mixxx::RgbColor color = andycuecolor::newCueColor(
+            getConfig(), cueType == mixxx::CueType::Loop, hotcueIndex);
 
     m_pLoadedTrack->createAndAddCue(
             cueType,

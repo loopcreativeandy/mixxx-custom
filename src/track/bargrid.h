@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <functional>
 #include <QList>
 #include <QString>
 #include <optional>
@@ -124,6 +125,9 @@ class BarCounter {
     Pos at(long long beatIndex) const;
     /// Two consecutive ONEs whose distance is not a multiple of four beats.
     bool isIrregular() const;
+    /// The ONE at `beatIndex` restarts the count: it is NOT a multiple of four
+    /// beats after the previous ONE. False for the first ONE and for non-ONEs.
+    bool restartsCount(long long beatIndex) const;
     const std::vector<long long>& ones() const {
         return m_ones;
     }
@@ -165,6 +169,16 @@ Row rowWithOneSet(const Row* pRow,
 std::optional<Row> rowWithOneRemoved(const Row* pRow,
         const Beats& beats,
         audio::FramePos position);
+
+/// ❶ ONE-marker hotcue colours (Andy 2026-12-06, note 1205-141235): red only
+/// when the marker is off the count (restartsCount), else the normal hotcue
+/// colour `normalColor(hotcueIndex)` (a red one turns back to it; any other
+/// colour is kept). 🔑/⏱ markers are not touched (always red). Returns how
+/// many cues changed.
+int applyOneMarkerColours(const QList<CuePointer>& cues,
+        const Beats& beats,
+        const BarCounter& counter,
+        const std::function<mixxx::RgbColor(int hotcueIndex)>& normalColor);
 
 /// True when the beat nearest `position` is a ONE in `counter`.
 bool isOneAt(const Beats& beats, const BarCounter& counter, audio::FramePos position);
