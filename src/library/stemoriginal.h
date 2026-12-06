@@ -154,5 +154,35 @@ ImportResult importFromOriginal(Track& target,
         const Track& source,
         std::optional<double> audioOffsetSeconds = std::nullopt);
 
+/// Outcome of copyCoverFromOriginal().
+enum class CoverCopyResult {
+    /// The target now shows the source's cover.
+    Copied,
+    /// The target already pointed at that cover, nothing changed.
+    Unchanged,
+    /// The source has no cover, the target was left alone.
+    NoCoverOnSource,
+    /// The source's cover could not be read or stored.
+    Failed,
+};
+
+/// Andy's B2 (2026-12-06): let a stem track show its original's cover art,
+/// in Mixxx only - nothing is ever written into either audio file.
+///
+/// The target gets a user-selected FILE cover with an absolute path:
+/// - source cover is an image file (folder.jpg, ...) -> that same file;
+/// - source cover is embedded in the audio file -> the image is extracted once
+///   into `coverDirectory` as `<digest>.jpg` (album art is shared, so one file
+///   per distinct image) and the target points there.
+/// Official Mixxx reads such a cover the same way (same database, only the
+/// stem track's existing cover columns change).
+CoverCopyResult copyCoverFromOriginal(Track& target,
+        const Track& source,
+        const QString& coverDirectory);
+
+/// Where copyCoverFromOriginal() keeps extracted covers:
+/// `<settingsPath>/andy_stem_covers`.
+QString stemCoverDirectory(const QString& settingsPath);
+
 } // namespace stemoriginal
 } // namespace mixxx

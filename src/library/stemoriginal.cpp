@@ -1,6 +1,9 @@
 #include "library/stemoriginal.h"
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -8,6 +11,7 @@
 #include <cmath>
 #include <vector>
 
+#include "library/coverart.h"
 #include "track/beats.h"
 #include "track/cue.h"
 #include "track/track.h"
@@ -596,6 +600,95 @@ ImportResult importFromOriginal(Track& target,
     target.setRating(source.getRating());
 
     return result;
+}
+
+QString stemCoverDirectory(const QString& settingsPath) {
+    return QDir(settingsPath).filePath(QStringLiteral("andy_stem_covers"));
+}
+
+CoverCopyResult copyCoverFromOriginal(Track& target,
+        const Track& source,
+        const QString& coverDirectory) {
+    const CoverInfo sourceInfo = source.getCoverInfoWithLocation();
+    if (!sourceInfo.hasImage()) {
+        return CoverCopyResult::NoCoverOnSource;
+    }
+
+    CoverInfoRelative newInfo;
+    newInfo.source = CoverInfoRelative::USER_SELECTED;
+    newInfo.type = CoverInfoRelative::FILE;
+
+    if (sourceInfo.type == CoverInfoRelative::FILE) {
+        // The original uses an image file next to it (or anywhere): point the
+        // stem at that very file. Its own location is relative to the
+        // original's directory, which is not the stem's, so make it absolute.
+        QFileInfo coverFile(sourceInfo.coverLocation);
+        if (coverFile.isRelative()) {
+            coverFile = QFileInfo(
+                    QFileInfo(sourceInfo.trackLocation).absoluteDir(),
+                    sourceInfo.coverLocation);
+        }
+        if (!coverFile.exists()) {
+            kLogger.warning() << "Cover file of" << sourceInfo.trackLocation
+                              << "does not exist:" << coverFile.filePath();
+            return CoverCopyResult::Failed;
+        }
+        newInfo.coverLocation = coverFile.absoluteFilePath();
+        if (sourceInfo.hasCacheKey()) {
+            // Same image, same digest and background colour.
+            newInfo.setImageDigest(sourceInfo.imageDigest(), sourceInfo.legacyHash());
+            newInfo.color = sourceInfo.color;
+        } else {
+            QImage image(newInfo.coverLocation);
+            if (image.isNull()) {
+                return CoverCopyResult::Failed;
+            }
+            newInfo.setImageDigest(image);
+        }
+    } else {
+        // Embedded in the original's audio file. Extract it once into our own
+        // folder - never into the stem file (Andy: Mixxx only).
+        const CoverInfo::LoadedImage loaded = sourceInfo.loadImage(TrackPointer());
+        if (loaded.image.isNull()) {
+            return loaded.result == CoverInfo::LoadedImage::Result::NoImage
+                    ? CoverCopyResult::NoCoverOnSource
+                    : CoverCopyResult::Failed;
+        }
+        if (!QDir().mkpath(coverDirectory)) {
+            kLogger.warning() << "Cannot create" << coverDirectory;
+            return CoverCopyResult::Failed;
+        }
+        const QByteArray sourceDigest = CoverImageUtils::calculateDigest(loaded.image);
+        const QString coverPath = QDir(coverDirectory)
+                                          .filePath(QString::fromLatin1(
+                                                            sourceDigest.toHex()) +
+                                                  QStringLiteral(".jpg"));
+        if (!QFileInfo::exists(coverPath)) {
+            // Write to a temporary name first so a half-written file never
+            // gets picked up as the cover.
+            const QString tempPath = coverPath + QStringLiteral(".part");
+            if (!loaded.image.save(tempPath, "JPG", 92) ||
+                    !QFile::rename(tempPath, coverPath)) {
+                QFile::remove(tempPath);
+                kLogger.warning() << "Cannot write cover" << coverPath;
+                return CoverCopyResult::Failed;
+            }
+        }
+        // Digest of what is actually on disk (JPEG re-encoding changes the
+        // pixels slightly), so the cover cache key matches the loaded image.
+        const QImage stored(coverPath);
+        if (stored.isNull()) {
+            return CoverCopyResult::Failed;
+        }
+        newInfo.coverLocation = coverPath;
+        newInfo.setImageDigest(stored);
+    }
+
+    if (target.getCoverInfo() == newInfo) {
+        return CoverCopyResult::Unchanged;
+    }
+    target.setCoverInfo(newInfo);
+    return CoverCopyResult::Copied;
 }
 
 } // namespace stemoriginal

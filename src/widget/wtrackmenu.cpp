@@ -488,12 +488,23 @@ void WTrackMenu::createActions() {
         m_pImportFromOriginalTrackAct =
                 make_parented<QAction>(tr("Import From Original Track"), m_pMetadataMenu);
         m_pImportFromOriginalTrackAct->setToolTip(
-                tr("Copy hot cues, loops, beat grid, BPM, key and tags from the "
-                   "non-stem track this stem file was made from"));
+                tr("Copy hot cues, loops, beat grid, BPM, key, tags and cover "
+                   "art from the non-stem track this stem file was made from"));
         connect(m_pImportFromOriginalTrackAct,
                 &QAction::triggered,
                 this,
                 &WTrackMenu::slotImportFromOriginalTrack);
+
+        m_pCopyCoverFromOriginalTrackAct = make_parented<QAction>(
+                tr("Copy Cover From Original Track"), m_pMetadataMenu);
+        m_pCopyCoverFromOriginalTrackAct->setToolTip(
+                tr("Show the cover art of the non-stem track this stem file was "
+                   "made from. Only the cover changes, in Mixxx only - nothing "
+                   "is written into the files"));
+        connect(m_pCopyCoverFromOriginalTrackAct,
+                &QAction::triggered,
+                this,
+                &WTrackMenu::slotCopyCoverFromOriginalTrack);
 
         m_pImportMetadataFromMusicBrainzAct =
                 make_parented<QAction>(tr("Import From MusicBrainz"), m_pMetadataMenu);
@@ -867,6 +878,7 @@ void WTrackMenu::setupActions() {
         m_pMetadataMenu->addSeparator();
         m_pMetadataMenu->addAction(m_pImportMetadataFromFileAct);
         m_pMetadataMenu->addAction(m_pImportFromOriginalTrackAct);
+        m_pMetadataMenu->addAction(m_pCopyCoverFromOriginalTrackAct);
         m_pMetadataMenu->addAction(m_pImportMetadataFromMusicBrainzAct);
         m_pMetadataMenu->addAction(m_pExportMetadataAct);
 
@@ -1314,6 +1326,7 @@ void WTrackMenu::updateMenus() {
             }
         }
         m_pImportFromOriginalTrackAct->setEnabled(anyStemSelected);
+        m_pCopyCoverFromOriginalTrackAct->setEnabled(anyStemSelected);
 
         // We use the last selected track for the cover art context to be
         // consistent with selectionChanged above.
@@ -2018,15 +2031,19 @@ struct ImportFromOriginalSummary {
     /// delay can be - a strong hint that their beat grid is wrong. Each entry
     /// carries the offending shift so it can be reported without a lookup.
     QStringList implausibleShiftTracks;
+    /// B2: stem tracks that now show their original's cover.
+    int coversCopied = 0;
 };
 
 class ImportFromOriginalTrackPointerOperation : public mixxx::TrackPointerOperation {
   public:
     ImportFromOriginalTrackPointerOperation(
             QHash<QString, TrackPointer> originalsByStemLocation,
-            std::shared_ptr<ImportFromOriginalSummary> pSummary)
+            std::shared_ptr<ImportFromOriginalSummary> pSummary,
+            QString coverDirectory)
             : m_originalsByStemLocation(std::move(originalsByStemLocation)),
-              m_pSummary(std::move(pSummary)) {
+              m_pSummary(std::move(pSummary)),
+              m_coverDirectory(std::move(coverDirectory)) {
     }
 
   private:
@@ -2049,8 +2066,14 @@ class ImportFromOriginalTrackPointerOperation : public mixxx::TrackPointerOperat
                         *it.value(),
                         audioOffset ? std::optional<double>(audioOffset->seconds)
                                     : std::nullopt);
+        // B2: the cover comes along too (Mixxx only, never into the file).
+        const auto coverResult = mixxx::stemoriginal::copyCoverFromOriginal(
+                *pTrack, *it.value(), m_coverDirectory);
         if (!m_pSummary) {
             return;
+        }
+        if (coverResult == mixxx::stemoriginal::CoverCopyResult::Copied) {
+            m_pSummary->coversCopied++;
         }
         if (result.alignedToAudio) {
             m_pSummary->audioAligned.add(result.alignmentShiftMillis);
@@ -2089,6 +2112,61 @@ class ImportFromOriginalTrackPointerOperation : public mixxx::TrackPointerOperat
 
     const QHash<QString, TrackPointer> m_originalsByStemLocation;
     const std::shared_ptr<ImportFromOriginalSummary> m_pSummary;
+    const QString m_coverDirectory;
+};
+
+/// B2: what "Copy Cover From Original Track" did, reported once at the end.
+struct CopyCoverSummary {
+    int copied = 0;
+    int unchanged = 0;
+    QStringList noCoverOnOriginal;
+    QStringList failed;
+};
+
+/// B2: only the cover of the original, nothing else - safe to run on the whole
+/// stem library to backfill stems that were imported before CP172.
+class CopyCoverFromOriginalTrackPointerOperation : public mixxx::TrackPointerOperation {
+  public:
+    CopyCoverFromOriginalTrackPointerOperation(
+            QHash<QString, TrackPointer> originalsByStemLocation,
+            std::shared_ptr<CopyCoverSummary> pSummary,
+            QString coverDirectory)
+            : m_originalsByStemLocation(std::move(originalsByStemLocation)),
+              m_pSummary(std::move(pSummary)),
+              m_coverDirectory(std::move(coverDirectory)) {
+    }
+
+  private:
+    void doApply(
+            const TrackPointer& pTrack) const override {
+        VERIFY_OR_DEBUG_ASSERT(pTrack) {
+            return;
+        }
+        const auto it = m_originalsByStemLocation.constFind(pTrack->getLocation());
+        if (it == m_originalsByStemLocation.constEnd() || !it.value()) {
+            return;
+        }
+        const auto result = mixxx::stemoriginal::copyCoverFromOriginal(
+                *pTrack, *it.value(), m_coverDirectory);
+        switch (result) {
+        case mixxx::stemoriginal::CoverCopyResult::Copied:
+            m_pSummary->copied++;
+            break;
+        case mixxx::stemoriginal::CoverCopyResult::Unchanged:
+            m_pSummary->unchanged++;
+            break;
+        case mixxx::stemoriginal::CoverCopyResult::NoCoverOnSource:
+            m_pSummary->noCoverOnOriginal.append(pTrack->getInfo());
+            break;
+        case mixxx::stemoriginal::CoverCopyResult::Failed:
+            m_pSummary->failed.append(pTrack->getInfo());
+            break;
+        }
+    }
+
+    const QHash<QString, TrackPointer> m_originalsByStemLocation;
+    const std::shared_ptr<CopyCoverSummary> m_pSummary;
+    const QString m_coverDirectory;
 };
 
 /// Joins at most `maxCount` track descriptions into a bullet list for a
@@ -2186,7 +2264,10 @@ void WTrackMenu::slotImportFromOriginalTrack() {
                     originalsByStemLocation.size());
     const auto pSummary = std::make_shared<ImportFromOriginalSummary>();
     const auto trackOperator =
-            ImportFromOriginalTrackPointerOperation(originalsByStemLocation, pSummary);
+            ImportFromOriginalTrackPointerOperation(originalsByStemLocation,
+                    pSummary,
+                    mixxx::stemoriginal::stemCoverDirectory(
+                            m_pConfig->getSettingsPath()));
     applyTrackPointerOperation(
             progressLabelText,
             &trackOperator,
@@ -2260,6 +2341,11 @@ void WTrackMenu::slotImportFromOriginalTrack() {
                               pSummary->unalignedTracks.size()) +
                 QStringLiteral("\n") + formatTrackList(pSummary->unalignedTracks));
     }
+    if (pSummary->coversCopied > 0) {
+        report.append(tr("%n track(s) now show the cover of their original.",
+                "",
+                pSummary->coversCopied));
+    }
     if (!missingOriginals.isEmpty()) {
         report.append(
                 tr("No matching non-stem track was found in the library for:") +
@@ -2270,6 +2356,91 @@ void WTrackMenu::slotImportFromOriginalTrack() {
                 tr("Import From Original Track"),
                 report.join(QStringLiteral("\n\n")));
     }
+}
+
+void WTrackMenu::slotCopyCoverFromOriginalTrack() {
+    auto* pTrackCollectionManager = m_pLibrary->trackCollectionManager();
+    VERIFY_OR_DEBUG_ASSERT(pTrackCollectionManager) {
+        return;
+    }
+    const QSqlDatabase database =
+            pTrackCollectionManager->internalCollection()->database();
+
+    QHash<QString, TrackPointer> originalsByStemLocation;
+    QStringList missingOriginals;
+    const TrackPointerList trackPointers = getTrackPointers();
+    for (const auto& pTrack : trackPointers) {
+        if (!pTrack) {
+            continue;
+        }
+        const QString location = pTrack->getLocation();
+        if (!mixxx::stemoriginal::isStemFileLocation(location)) {
+            continue;
+        }
+        const TrackId originalTrackId =
+                mixxx::stemoriginal::findOriginalTrackId(database, *pTrack);
+        TrackPointer pOriginalTrack;
+        if (originalTrackId.isValid()) {
+            pOriginalTrack = pTrackCollectionManager->getTrackById(originalTrackId);
+        }
+        if (!pOriginalTrack) {
+            missingOriginals.append(pTrack->getInfo());
+            continue;
+        }
+        originalsByStemLocation.insert(location, pOriginalTrack);
+    }
+
+    const QString title = tr("Copy Cover From Original Track");
+    if (originalsByStemLocation.isEmpty()) {
+        QMessageBox::information(this,
+                title,
+                missingOriginals.isEmpty()
+                        ? tr("No stem tracks are selected.")
+                        : tr("No matching non-stem track was found in the "
+                             "library for:") +
+                                QStringLiteral("\n\n") +
+                                formatTrackList(missingOriginals));
+        return;
+    }
+
+    const auto pSummary = std::make_shared<CopyCoverSummary>();
+    const auto trackOperator = CopyCoverFromOriginalTrackPointerOperation(
+            originalsByStemLocation,
+            pSummary,
+            mixxx::stemoriginal::stemCoverDirectory(m_pConfig->getSettingsPath()));
+    applyTrackPointerOperation(
+            tr("Copying the cover of %n stem track(s) from their original",
+                    "",
+                    originalsByStemLocation.size()),
+            &trackOperator,
+            mixxx::ModalTrackBatchOperationProcessor::Mode::ApplyAndSave);
+
+    QStringList report;
+    report.append(tr("%n stem track(s) now show the cover of their original.",
+            "",
+            pSummary->copied));
+    if (pSummary->unchanged > 0) {
+        report.append(tr("%n already had it.", "", pSummary->unchanged));
+    }
+    if (!pSummary->noCoverOnOriginal.isEmpty()) {
+        report.append(tr("The original of %n track(s) has no cover:",
+                              "",
+                              pSummary->noCoverOnOriginal.size()) +
+                QStringLiteral("\n") +
+                formatTrackList(pSummary->noCoverOnOriginal));
+    }
+    if (!pSummary->failed.isEmpty()) {
+        report.append(tr("The cover of %n track(s) could not be read or stored:",
+                              "",
+                              pSummary->failed.size()) +
+                QStringLiteral("\n") + formatTrackList(pSummary->failed));
+    }
+    if (!missingOriginals.isEmpty()) {
+        report.append(
+                tr("No matching non-stem track was found in the library for:") +
+                QStringLiteral("\n") + formatTrackList(missingOriginals));
+    }
+    QMessageBox::information(this, title, report.join(QStringLiteral("\n\n")));
 }
 
 namespace {

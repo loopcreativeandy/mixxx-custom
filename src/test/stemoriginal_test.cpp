@@ -4,8 +4,13 @@
 
 #include <QColor>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QTemporaryDir>
 #include <QString>
 
+#include "library/coverart.h"
 #include "library/dao/playlistdao.h"
 #include "library/playlisttablemodel.h"
 #include "library/stemaudioalign.h"
@@ -1075,4 +1080,107 @@ TEST(StemAudioAlignTest, realFilePairsFromEnvironment) {
         }
         fflush(stdout);
     }
+}
+
+// B2 (CP172): a stem track shows its original's cover art, Mixxx only.
+// LibraryTest for the sound source providers (embedded cover extraction).
+class StemCoverTest : public LibraryTest {
+  protected:
+    void SetUp() override {
+        ASSERT_TRUE(m_tempDir.isValid());
+        m_coverDir = QDir(m_tempDir.path()).filePath(QStringLiteral("andy_stem_covers"));
+    }
+
+    QTemporaryDir m_tempDir;
+    QString m_coverDir;
+};
+
+TEST_F(StemCoverTest, noCoverOnOriginalLeavesStemAlone) {
+    TrackPointer pOriginal = newTrack(kOriginalLocation, 44100);
+    TrackPointer pStem = newTrack(kStemLocation, 44100);
+    const CoverInfoRelative before = pStem->getCoverInfo();
+    EXPECT_EQ(mixxx::stemoriginal::CoverCopyResult::NoCoverOnSource,
+            mixxx::stemoriginal::copyCoverFromOriginal(*pStem, *pOriginal, m_coverDir));
+    EXPECT_EQ(before, pStem->getCoverInfo());
+    EXPECT_FALSE(QDir(m_coverDir).exists());
+}
+
+TEST_F(StemCoverTest, fileCoverIsSharedByAbsolutePath) {
+    // Original next to its folder cover, referenced relatively like Mixxx's
+    // cover guesser does.
+    const QDir musicDir(m_tempDir.path());
+    QImage image(32, 32, QImage::Format_RGB32);
+    image.fill(QColor(200, 30, 40));
+    ASSERT_TRUE(image.save(musicDir.filePath(QStringLiteral("folder.png"))));
+    TrackPointer pOriginal = newTrack(
+            musicDir.filePath(QStringLiteral("Artist - Title.mp3")), 44100);
+    CoverInfoRelative originalInfo;
+    originalInfo.source = CoverInfoRelative::GUESSED;
+    originalInfo.type = CoverInfoRelative::FILE;
+    originalInfo.coverLocation = QStringLiteral("folder.png");
+    originalInfo.setImageDigest(QImage(musicDir.filePath(QStringLiteral("folder.png"))));
+    pOriginal->setCoverInfo(originalInfo);
+
+    // The stem lives in another directory, so the relative path would break.
+    TrackPointer pStem = newTrack(kStemLocation, 44100);
+    EXPECT_EQ(mixxx::stemoriginal::CoverCopyResult::Copied,
+            mixxx::stemoriginal::copyCoverFromOriginal(*pStem, *pOriginal, m_coverDir));
+    const CoverInfo stemInfo = pStem->getCoverInfoWithLocation();
+    EXPECT_EQ(CoverInfoRelative::USER_SELECTED, stemInfo.source);
+    EXPECT_EQ(CoverInfoRelative::FILE, stemInfo.type);
+    EXPECT_EQ(QFileInfo(musicDir.filePath(QStringLiteral("folder.png"))).absoluteFilePath(),
+            stemInfo.coverLocation);
+    EXPECT_EQ(originalInfo.imageDigest(), stemInfo.imageDigest());
+    EXPECT_EQ(originalInfo.color, stemInfo.color);
+    // Nothing extracted for a file cover.
+    EXPECT_FALSE(QDir(m_coverDir).exists());
+    // And Mixxx can actually load it from the stem's point of view.
+    const auto loaded = stemInfo.loadImage(TrackPointer());
+    EXPECT_EQ(CoverInfo::LoadedImage::Result::Ok, loaded.result);
+
+    // Second run: nothing to do.
+    EXPECT_EQ(mixxx::stemoriginal::CoverCopyResult::Unchanged,
+            mixxx::stemoriginal::copyCoverFromOriginal(*pStem, *pOriginal, m_coverDir));
+}
+
+TEST_F(StemCoverTest, embeddedCoverIsExtractedOnceAndNeverWrittenIntoFiles) {
+    const QString originalPath = getTestDir().filePath(
+            QStringLiteral("id3-test-data/cover-test-øé~ł€˚-jpg.mp3"));
+    ASSERT_TRUE(QFileInfo::exists(originalPath));
+    const QByteArray originalBytesBefore = [&] {
+        QFile f(originalPath);
+        f.open(QIODevice::ReadOnly);
+        return f.readAll();
+    }();
+    TrackPointer pOriginal = newTrack(originalPath, 44100);
+    CoverInfoRelative originalInfo;
+    originalInfo.source = CoverInfoRelative::GUESSED;
+    originalInfo.type = CoverInfoRelative::METADATA;
+    pOriginal->setCoverInfo(originalInfo);
+
+    TrackPointer pStem = newTrack(kStemLocation, 44100);
+    EXPECT_EQ(mixxx::stemoriginal::CoverCopyResult::Copied,
+            mixxx::stemoriginal::copyCoverFromOriginal(*pStem, *pOriginal, m_coverDir));
+    const CoverInfo stemInfo = pStem->getCoverInfoWithLocation();
+    EXPECT_EQ(CoverInfoRelative::USER_SELECTED, stemInfo.source);
+    EXPECT_EQ(CoverInfoRelative::FILE, stemInfo.type);
+    EXPECT_TRUE(stemInfo.coverLocation.startsWith(m_coverDir));
+    EXPECT_TRUE(stemInfo.coverLocation.endsWith(QStringLiteral(".jpg")));
+    EXPECT_TRUE(stemInfo.hasCacheKey());
+    const auto loaded = stemInfo.loadImage(TrackPointer());
+    ASSERT_EQ(CoverInfo::LoadedImage::Result::Ok, loaded.result);
+    // Cache key matches what is on disk.
+    EXPECT_EQ(CoverImageUtils::calculateDigest(loaded.image), stemInfo.imageDigest());
+
+    // A second stem of the same album art reuses the one file.
+    TrackPointer pStem2 = newTrack(QStringLiteral("/music/stems/Other.stem.m4a"), 44100);
+    EXPECT_EQ(mixxx::stemoriginal::CoverCopyResult::Copied,
+            mixxx::stemoriginal::copyCoverFromOriginal(*pStem2, *pOriginal, m_coverDir));
+    EXPECT_EQ(stemInfo.coverLocation, pStem2->getCoverInfo().coverLocation);
+    EXPECT_EQ(1, QDir(m_coverDir).entryList(QDir::Files).size());
+
+    // The original's audio file was not touched.
+    QFile f(originalPath);
+    ASSERT_TRUE(f.open(QIODevice::ReadOnly));
+    EXPECT_EQ(originalBytesBefore, f.readAll());
 }

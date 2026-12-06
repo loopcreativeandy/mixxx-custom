@@ -166,6 +166,8 @@ class WTrackMenu : public QMenu {
     // Stem tracks: adopt cues/beats/BPM/key/tags from the non-stem track the
     // stem file was generated from
     void slotImportFromOriginalTrack();
+    // B2: only the original's cover art (Mixxx only, never into the file)
+    void slotCopyCoverFromOriginalTrack();
 
     // Played status (Andy: mark a selection played/unplayed like the
     // playlist-level actions, but per track)
@@ -359,6 +361,7 @@ class WTrackMenu : public QMenu {
 
     // Import a stem track's DJ state from its non-stem original
     parented_ptr<QAction> m_pImportFromOriginalTrackAct;
+    parented_ptr<QAction> m_pCopyCoverFromOriginalTrackAct;
 
     // Save Track Metadata Action:
     parented_ptr<QAction> m_pExportMetadataAct;
