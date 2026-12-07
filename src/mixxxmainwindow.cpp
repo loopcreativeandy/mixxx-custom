@@ -42,6 +42,7 @@
 #include "library/boxsync/boxsync.h"
 #include "library/settracklistwatcher.h"
 #include "mixer/loopundo.h"
+#include "mixer/markertypewindow.h"
 #include "library/library.h"
 #include "library/library_decl.h"
 #include "library/library_prefs.h"
@@ -358,6 +359,9 @@ void MixxxMainWindow::initialize() {
             m_pCoreServices->getSettings(), this);
     // andy-custom: decks exist by now (PlayerManager), so it sees all of them.
     m_pLoopUndo = std::make_unique<LoopUndo>(this);
+    // andy-custom A4: hotcue + letter type window.
+    m_pMarkerTypeWindow = std::make_unique<MarkerTypeWindow>(
+            m_pCoreServices->getSettings(), this);
     // andy-custom CP129: undo also covers the loaded tracks' hotcues and
     // intro/outro markers, so it needs to know which track is on which deck.
     connect(&PlayerInfo::instance(),
@@ -644,6 +648,7 @@ MixxxMainWindow::~MixxxMainWindow() {
     // PlayerInfo it uses still exist.
     m_pCrowdRatingSession.reset();
     m_pLoopUndo.reset();
+    m_pMarkerTypeWindow.reset();
     m_pSetTracklistWatcher.reset();
     m_pBoxSync.reset();
 

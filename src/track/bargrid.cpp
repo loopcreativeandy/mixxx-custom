@@ -42,6 +42,17 @@ MarkerKind markerKindOf(const QString& label) {
     if (label.startsWith(kTempoChangeMarker)) {
         return MarkerKind::TempoChange;
     }
+    // andy-custom A4
+    for (MarkerKind kind : {MarkerKind::Start,
+                 MarkerKind::Chorus,
+                 MarkerKind::Phrase,
+                 MarkerKind::Drop,
+                 MarkerKind::VocalStart,
+                 MarkerKind::Alert}) {
+        if (label.startsWith(markerOf(kind))) {
+            return kind;
+        }
+    }
     return MarkerKind::None;
 }
 
@@ -53,10 +64,97 @@ QString markerOf(MarkerKind kind) {
         return kKeyChangeMarker;
     case MarkerKind::TempoChange:
         return kTempoChangeMarker;
+    case MarkerKind::Start:
+        return kStartMarker;
+    case MarkerKind::Chorus:
+        return kChorusMarker;
+    case MarkerKind::Phrase:
+        return kPhraseMarker;
+    case MarkerKind::Drop:
+        return kDropMarker;
+    case MarkerKind::VocalStart:
+        return kVocalStartMarker;
+    case MarkerKind::Alert:
+        return kAlertMarker;
     case MarkerKind::None:
         break;
     }
     return QString();
+}
+
+std::optional<mixxx::RgbColor> markerColor(MarkerKind kind) {
+    switch (kind) {
+    case MarkerKind::One:
+        return kOneColor;
+    case MarkerKind::KeyChange:
+    case MarkerKind::TempoChange:
+    case MarkerKind::Alert:
+        return kMarkerColor;
+    case MarkerKind::Start:
+    case MarkerKind::Chorus:
+        return kStartChorusColor;
+    case MarkerKind::Phrase:
+        return kPhraseColor;
+    case MarkerKind::Drop:
+        return kDropColor;
+    case MarkerKind::VocalStart:
+        return kVocalStartColor;
+    case MarkerKind::None:
+        break;
+    }
+    return std::nullopt;
+}
+
+QString markerName(MarkerKind kind) {
+    switch (kind) {
+    case MarkerKind::One:
+        return QObject::tr("ONE");
+    case MarkerKind::KeyChange:
+        return QObject::tr("Key change");
+    case MarkerKind::TempoChange:
+        return QObject::tr("Tempo change");
+    case MarkerKind::Start:
+        return QObject::tr("Start");
+    case MarkerKind::Chorus:
+        return QObject::tr("Chorus");
+    case MarkerKind::Phrase:
+        return QObject::tr("Phrase");
+    case MarkerKind::Drop:
+        return QObject::tr("Drop");
+    case MarkerKind::VocalStart:
+        return QObject::tr("Vocal start");
+    case MarkerKind::Alert:
+        return QObject::tr("Alert");
+    case MarkerKind::None:
+        break;
+    }
+    return QString();
+}
+
+MarkerKind markerKindForKey(int qtKey) {
+    switch (qtKey) {
+    case Qt::Key_1:
+        return MarkerKind::One;
+    case Qt::Key_S:
+        return MarkerKind::Start;
+    case Qt::Key_C:
+        return MarkerKind::Chorus;
+    case Qt::Key_P:
+        return MarkerKind::Phrase;
+    case Qt::Key_D:
+        return MarkerKind::Drop;
+    case Qt::Key_V:
+        return MarkerKind::VocalStart;
+    case Qt::Key_W:
+        return MarkerKind::Alert;
+    case Qt::Key_K:
+        return MarkerKind::KeyChange;
+    case Qt::Key_T:
+        return MarkerKind::TempoChange;
+    default:
+        break;
+    }
+    return MarkerKind::None;
 }
 
 QString plainLabel(const QString& label) {
@@ -79,15 +177,43 @@ bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
     if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
         return false;
     }
+    const MarkerKind previous = markerKindOf(pCue->getLabel());
     const QString plain = plainLabel(pCue->getLabel());
     pCue->setLabel(markedLabel(kind, plain));
-    if (kind != MarkerKind::None) {
-        pCue->setColor(kMarkerColor);
-    } else if (pCue->getColor() == kMarkerColor) {
-        // Un-flagged: a red plain cue would still look like a marker.
+    if (const auto color = markerColor(kind)) {
+        pCue->setColor(*color);
+    } else if (pCue->getColor() == kMarkerColor ||
+            (previous != MarkerKind::None && pCue->getColor() == markerColor(previous))) {
+        // Un-flagged: a plain cue in marker colour would still look like a marker.
         pCue->setColor(unflaggedColor);
     }
     return true;
+}
+
+TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor) {
+    if (!pCue) {
+        return TypeKeyResult::NotHandled;
+    }
+    const bool enter = qtKey == Qt::Key_Return || qtKey == Qt::Key_Enter;
+    if (pCue->getType() == mixxx::CueType::Loop) {
+        if (!enter) {
+            return TypeKeyResult::NotHandled;
+        }
+        pCue->setColor(kSafeLoopColor);
+        return TypeKeyResult::SafeLoop;
+    }
+    if (pCue->getType() != mixxx::CueType::HotCue) {
+        return TypeKeyResult::NotHandled;
+    }
+    if (enter) {
+        return TypeKeyResult::Checked;
+    }
+    const MarkerKind kind = markerKindForKey(qtKey);
+    if (kind == MarkerKind::None) {
+        return TypeKeyResult::NotHandled;
+    }
+    setMarker(pCue, kind, unflaggedColor);
+    return TypeKeyResult::Typed;
 }
 
 bool hasNoOnesTag(const QString& comment) {

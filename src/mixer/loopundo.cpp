@@ -80,18 +80,11 @@ LoopUndo::LoopUndo(QWidget* pMainWindow, int settleMs)
     });
     addDecks(static_cast<int>(m_pNumDecks->get()));
 
-    m_toastTimer.setSingleShot(true);
-    m_toastTimer.setInterval(kToastMs);
-    connect(&m_toastTimer, &QTimer::timeout, this, [this]() {
-        if (m_pToast) {
-            m_pToast->hide();
-        }
-    });
+    m_pToast = std::make_unique<AndyToast>(
+            pMainWindow, QStringLiteral("LoopUndoToast"), kToastMs);
 }
 
-LoopUndo::~LoopUndo() {
-    delete m_pToast;
-}
+LoopUndo::~LoopUndo() = default;
 
 void LoopUndo::addDecks(int count) {
     for (int i = static_cast<int>(m_decks.size()); i < count; ++i) {
@@ -389,28 +382,5 @@ void LoopUndo::applyState(Deck* pDeck, const LoopState& state) {
 }
 
 void LoopUndo::showToast(const QString& text) {
-    if (!m_pMainWindow) {
-        return;
-    }
-    if (!m_pToast) {
-        // Owned by the main window; floats over the skin, ignores the mouse.
-        m_pToast = new QLabel(m_pMainWindow);
-        m_pToast->setObjectName(QStringLiteral("LoopUndoToast"));
-        m_pToast->setAttribute(Qt::WA_TransparentForMouseEvents);
-        m_pToast->setFocusPolicy(Qt::NoFocus);
-        m_pToast->setAlignment(Qt::AlignCenter);
-        m_pToast->setTextFormat(Qt::PlainText);
-        m_pToast->setStyleSheet(QStringLiteral(
-                "#LoopUndoToast { background-color: rgba(20, 20, 20, 230);"
-                " color: #FFFFFF; font-size: 16px; font-weight: bold;"
-                " border: 2px solid #3FA9F5; border-radius: 6px;"
-                " padding: 10px 18px; }"));
-    }
-    m_pToast->setText(text);
-    m_pToast->adjustSize();
-    m_pToast->move((m_pMainWindow->width() - m_pToast->width()) / 2,
-            m_pMainWindow->height() / 3 - m_pToast->height() / 2);
-    m_pToast->raise();
-    m_pToast->show();
-    m_toastTimer.start();
+    m_pToast->show(text);
 }

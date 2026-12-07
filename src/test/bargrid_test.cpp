@@ -1,3 +1,4 @@
+#include <QSet>
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
@@ -406,7 +407,7 @@ TEST(BarGridTest, MarkerLabelsAndFlagging) {
     const CuePointer pCue = cue(2, beatPos(8), QStringLiteral("Drop"));
     ASSERT_TRUE(setMarker(pCue.get(), MarkerKind::One, RgbColor(0x0000FF)));
     EXPECT_EQ(kOneMarker + QStringLiteral(" Drop"), pCue->getLabel());
-    EXPECT_EQ(kMarkerColor, pCue->getColor());
+    EXPECT_EQ(kOneColor, pCue->getColor()); // A4: ONE = cyan
     // switching kind replaces the symbol, no double markers
     ASSERT_TRUE(setMarker(pCue.get(), MarkerKind::KeyChange, RgbColor(0x0000FF)));
     EXPECT_EQ(kKeyChangeMarker + QStringLiteral(" Drop"), pCue->getLabel());
@@ -469,6 +470,79 @@ TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
     EXPECT_EQ(RgbColor(0x123456), onCount->getColor());
     EXPECT_EQ(RgbColor(0x000300), off->getColor());
     EXPECT_EQ(kMarkerColor, afterOff->getColor());
+}
+
+// ---- A4 marker types (Andy 2026-12-07) ----
+
+TEST(BarGridTest, A4MarkerTypes) {
+    const struct {
+        MarkerKind kind;
+        int key;
+        RgbColor color;
+    } kinds[] = {
+            {MarkerKind::One, Qt::Key_1, kOneColor},
+            {MarkerKind::KeyChange, Qt::Key_K, kMarkerColor},
+            {MarkerKind::TempoChange, Qt::Key_T, kMarkerColor},
+            {MarkerKind::Start, Qt::Key_S, RgbColor(0xF8D200)},
+            {MarkerKind::Chorus, Qt::Key_C, RgbColor(0xF8D200)},
+            {MarkerKind::Phrase, Qt::Key_P, RgbColor(0x0044FF)},
+            {MarkerKind::Drop, Qt::Key_D, RgbColor(0xFCA6D7)},
+            {MarkerKind::VocalStart, Qt::Key_V, RgbColor(0xAF00CC)},
+            {MarkerKind::Alert, Qt::Key_W, RgbColor(0xC50A08)},
+    };
+    QSet<QString> symbols;
+    for (const auto& k : kinds) {
+        const QString symbol = markerOf(k.kind);
+        EXPECT_FALSE(symbol.isEmpty());
+        symbols.insert(symbol);
+        EXPECT_EQ(k.kind, markerKindOf(markedLabel(k.kind, QStringLiteral("x"))));
+        EXPECT_EQ(QStringLiteral("x"), plainLabel(markedLabel(k.kind, QStringLiteral("x"))));
+        EXPECT_EQ(k.kind, markerKindForKey(k.key));
+        EXPECT_EQ(k.color, markerColor(k.kind));
+        EXPECT_FALSE(markerName(k.kind).isEmpty());
+        const CuePointer pCue = cue(4, beatPos(8), QStringLiteral("sync"));
+        ASSERT_TRUE(setMarker(pCue.get(), k.kind, kNoTypeColor));
+        EXPECT_EQ(k.color, pCue->getColor());
+        ASSERT_TRUE(setMarker(pCue.get(), MarkerKind::None, kNoTypeColor));
+        EXPECT_EQ(QStringLiteral("sync"), pCue->getLabel());
+        EXPECT_EQ(kNoTypeColor, pCue->getColor());
+    }
+    EXPECT_EQ(kMarkerKindCount, symbols.size()); // all distinct
+    // his existing labels are not markers (no plain-letter symbols)
+    for (const char* label : {"sync", "skip64", "smooth over", "Chorus", "Drop", "-8x4", "W"}) {
+        EXPECT_EQ(MarkerKind::None, markerKindOf(QString::fromUtf8(label))) << label;
+    }
+    EXPECT_EQ(MarkerKind::None, markerKindForKey(Qt::Key_X));
+    EXPECT_EQ(MarkerKind::None, markerKindForKey(Qt::Key_Return));
+    EXPECT_FALSE(markerColor(MarkerKind::None).has_value());
+    // a hand-picked colour survives un-flagging
+    const CuePointer pCue = cue(4, beatPos(8), QString());
+    setMarker(pCue.get(), MarkerKind::Drop, kNoTypeColor);
+    pCue->setColor(RgbColor(0x123456));
+    setMarker(pCue.get(), MarkerKind::None, kNoTypeColor);
+    EXPECT_EQ(RgbColor(0x123456), pCue->getColor());
+}
+
+TEST(BarGridTest, A4TypeKeys) {
+    const CuePointer pCue = cue(2, beatPos(8), QStringLiteral("sync"));
+    EXPECT_EQ(TypeKeyResult::Typed, applyTypeKey(pCue.get(), Qt::Key_C, kNoTypeColor));
+    EXPECT_EQ(kChorusMarker + QStringLiteral(" sync"), pCue->getLabel());
+    EXPECT_EQ(kStartChorusColor, pCue->getColor());
+    // a second letter retypes (no double symbols)
+    EXPECT_EQ(TypeKeyResult::Typed, applyTypeKey(pCue.get(), Qt::Key_D, kNoTypeColor));
+    EXPECT_EQ(kDropMarker + QStringLiteral(" sync"), pCue->getLabel());
+    EXPECT_EQ(TypeKeyResult::NotHandled, applyTypeKey(pCue.get(), Qt::Key_X, kNoTypeColor));
+    EXPECT_EQ(kDropMarker + QStringLiteral(" sync"), pCue->getLabel());
+    EXPECT_EQ(TypeKeyResult::Checked, applyTypeKey(pCue.get(), Qt::Key_Return, kNoTypeColor));
+    EXPECT_EQ(TypeKeyResult::Checked, applyTypeKey(pCue.get(), Qt::Key_Enter, kNoTypeColor));
+    // loops: Enter = safe (green), letters are not for loops
+    const CuePointer pLoop = cue(3, beatPos(8), QString(), CueType::Loop);
+    pLoop->setColor(kOtherLoopColor);
+    EXPECT_EQ(TypeKeyResult::NotHandled, applyTypeKey(pLoop.get(), Qt::Key_C, kNoTypeColor));
+    EXPECT_EQ(kOtherLoopColor, pLoop->getColor());
+    EXPECT_EQ(TypeKeyResult::SafeLoop, applyTypeKey(pLoop.get(), Qt::Key_Return, kNoTypeColor));
+    EXPECT_EQ(kSafeLoopColor, pLoop->getColor());
+    EXPECT_EQ(TypeKeyResult::NotHandled, applyTypeKey(nullptr, Qt::Key_C, kNoTypeColor));
 }
 
 TEST(BarGridTest, FirstCueBecomesSoftOne) {

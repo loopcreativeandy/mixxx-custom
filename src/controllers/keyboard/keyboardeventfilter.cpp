@@ -1,5 +1,7 @@
 #include "controllers/keyboard/keyboardeventfilter.h"
 
+#include "mixer/markertypewindow.h"
+
 #include <QEvent>
 #include <QKeyEvent>
 #include <QtDebug>
@@ -40,6 +42,10 @@ bool KeyboardEventFilter::eventFilter(QObject*, QEvent* e) {
 #endif
 
         if (shouldSkipHeldKey(keyId)) {
+            return true;
+        }
+        // andy-custom A4: hotcue + letter - the type window gets the key first.
+        if (MarkerTypeWindow::handleKeyPress(ke)) {
             return true;
         }
 

@@ -99,36 +99,77 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
             this,
             &WCueMenuPopup::slotAntiLoopToggled);
 
-    // andy-custom IDEA-29 step 3: marker toggles for plain hotcues
-    // (red + label symbol like anti-loops; the pad still jumps there).
+    // andy-custom IDEA-29 step 3 / A4: marker toggles for plain hotcues
+    // (label symbol + type colour; the pad still jumps there). Fast entry:
+    // hotcue + letter (A4 type window), the letter is in each tooltip.
+    using mixxx::bargrid::MarkerKind;
     const struct {
-        mixxx::bargrid::MarkerKind kind;
+        MarkerKind kind;
         QString objectName;
+        QString key;
         QString tooltip;
-    } markerButtons[3] = {
-            {mixxx::bargrid::MarkerKind::One,
+    } markerButtons[mixxx::bargrid::kMarkerKindCount] = {
+            {MarkerKind::One,
                     QStringLiteral("CueOneMarkerButton"),
+                    QStringLiteral("1"),
                     tr("ONE marker: this hotcue is a ONE (downbeat) of the bar grid") +
                             "\n\n" +
                             tr("As long as the hotcue exists it is a ONE; moving it moves the "
-                               "ONE. Several ONE markers = bars restart at each of them.")},
-            {mixxx::bargrid::MarkerKind::KeyChange,
+                               "ONE. Several ONE markers = bars restart at each of them. "
+                               "Cyan; red when it is off the count. Inside a loop it is "
+                               "that loop's ONE: the loop's pad starts there.")},
+            {MarkerKind::KeyChange,
                     QStringLiteral("CueKeyChangeMarkerButton"),
+                    QStringLiteral("K"),
                     tr("Key-change marker: the key changes here") + "\n\n" +
                             tr("Shows the key-change warning for this song.")},
-            {mixxx::bargrid::MarkerKind::TempoChange,
+            {MarkerKind::TempoChange,
                     QStringLiteral("CueTempoChangeMarkerButton"),
+                    QStringLiteral("T"),
                     tr("Tempo-change marker: the tempo changes here") + "\n\n" +
                             tr("Shows the tempo-change warning for this song.")},
+            {MarkerKind::Start,
+                    QStringLiteral("CueStartMarkerButton"),
+                    QStringLiteral("S"),
+                    tr("Start marker: the song starts here (past the intro)")},
+            {MarkerKind::Chorus,
+                    QStringLiteral("CueChorusMarkerButton"),
+                    QStringLiteral("C"),
+                    tr("Chorus marker")},
+            {MarkerKind::Phrase,
+                    QStringLiteral("CuePhraseMarkerButton"),
+                    QStringLiteral("P"),
+                    tr("Phrase / verse marker")},
+            {MarkerKind::Drop,
+                    QStringLiteral("CueDropMarkerButton"),
+                    QStringLiteral("D"),
+                    tr("Drop marker")},
+            {MarkerKind::VocalStart,
+                    QStringLiteral("CueVocalStartMarkerButton"),
+                    QStringLiteral("V"),
+                    tr("Vocal start marker: the vocals start here")},
+            {MarkerKind::Alert,
+                    QStringLiteral("CueAlertMarkerButton"),
+                    QStringLiteral("W"),
+                    tr("Alert marker: something weird happens here")},
     };
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < mixxx::bargrid::kMarkerKindCount; ++i) {
         const auto kind = markerButtons[i].kind;
+        DEBUG_ASSERT(static_cast<int>(kind) == i + 1);
         auto& pButton = m_pMarkerButtons[i];
         pButton = std::make_unique<QPushButton>(mixxx::bargrid::markerOf(kind), this);
-        pButton->setFixedSize(30, 22);
-        pButton->setToolTip(markerButtons[i].tooltip);
+        pButton->setFixedSize(26, 22);
+        pButton->setToolTip(mixxx::bargrid::markerName(kind) + QStringLiteral(" (") +
+                tr("hotcue + %1").arg(markerButtons[i].key) + QStringLiteral(")\n\n") +
+                markerButtons[i].tooltip);
         pButton->setObjectName(markerButtons[i].objectName);
         pButton->setCheckable(true);
+        // The type colour as a thin underline, so the menu shows what it will look like.
+        const auto color = mixxx::bargrid::markerColor(kind);
+        if (color) {
+            pButton->setStyleSheet(QStringLiteral("QPushButton { border-bottom: 3px solid %1; }")
+                            .arg(mixxx::RgbColor::toQColor(*color).name()));
+        }
         connect(pButton.get(), &QPushButton::clicked, this, [this, kind]() {
             slotMarkerClicked(static_cast<int>(kind));
         });
@@ -139,12 +180,17 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     pLabelLayout->addStretch(1);
     pLabelLayout->addWidget(m_pCuePosition.get());
     pLabelLayout->addWidget(m_pAntiLoopCue.get()); // andy-custom CP146
+    // andy-custom IDEA-29 / A4: all marker types in their own row
+    QHBoxLayout* pMarkerLayout = new QHBoxLayout();
+    pMarkerLayout->setSpacing(2);
     for (const auto& pButton : m_pMarkerButtons) {
-        pLabelLayout->addWidget(pButton.get()); // andy-custom IDEA-29
+        pMarkerLayout->addWidget(pButton.get());
     }
+    pMarkerLayout->addStretch(1);
 
     QVBoxLayout* pLeftLayout = new QVBoxLayout();
     pLeftLayout->addLayout(pLabelLayout);
+    pLeftLayout->addLayout(pMarkerLayout);
     pLeftLayout->addWidget(m_pEditLabel.get());
     pLeftLayout->addWidget(m_pColorPicker.get());
 
@@ -229,7 +275,7 @@ void WCueMenuPopup::slotUpdate() {
         // IDEA-29: only plain hotcues can be markers.
         const bool plainHotcue = m_pCue->getType() == mixxx::CueType::HotCue;
         const auto currentKind = mixxx::bargrid::markerKindOf(m_pCue->getLabel());
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < mixxx::bargrid::kMarkerKindCount; ++i) {
             m_pMarkerButtons[i]->setVisible(plainHotcue);
             m_pMarkerButtons[i]->setChecked(
                     static_cast<int>(currentKind) == i + 1);

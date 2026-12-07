@@ -647,9 +647,8 @@ void BaseTrackPlayerImpl::slotUpdateBarWarnings() {
                         bg::applyOneMarkerColours(pLive->getCuePoints(),
                                 *pBeats,
                                 bars.counter,
-                                [this](int hotcueIndex) {
-                                    return andycuecolor::newCueColor(
-                                            m_pConfig, false, hotcueIndex);
+                                [](int) {
+                                    return bg::kOneColor; // A4: ONE = cyan
                                 });
                     },
                     Qt::QueuedConnection);

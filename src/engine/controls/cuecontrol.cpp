@@ -1,5 +1,7 @@
 #include "engine/controls/cuecontrol.h"
 
+#include "mixer/markertypewindow.h"
+
 #include "control/controlindicator.h"
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
@@ -970,6 +972,8 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
     if (cueType == mixxx::CueType::HotCue) {
         mixxx::bargrid::noteCueSet(m_pLoadedTrack, cueStartPosition);
     }
+    // andy-custom A4: a NEW hotcue opens the 3-s "hotcue + letter" type window.
+    MarkerTypeWindow::noteHotcueSet(m_pLoadedTrack, hotcueIndex, getGroup());
 
     if (cueType == mixxx::CueType::Loop) {
         setCurrentSavedLoopControlAndActivate(pControl);

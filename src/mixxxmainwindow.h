@@ -12,6 +12,7 @@
 class ControlObject;
 class CrowdRatingSession;
 class LoopUndo;
+class MarkerTypeWindow;
 class BoxSync;
 class SetTracklistWatcher;
 class DlgDeveloperTools;
@@ -163,6 +164,7 @@ class MixxxMainWindow : public QMainWindow {
     // andy-custom: live crowd rating session (Options > Start Live DJing)
     std::unique_ptr<CrowdRatingSession> m_pCrowdRatingSession;
     std::unique_ptr<LoopUndo> m_pLoopUndo;
+    std::unique_ptr<MarkerTypeWindow> m_pMarkerTypeWindow; // andy-custom A4
     std::unique_ptr<SetTracklistWatcher> m_pSetTracklistWatcher;
     std::unique_ptr<BoxSync> m_pBoxSync;
 

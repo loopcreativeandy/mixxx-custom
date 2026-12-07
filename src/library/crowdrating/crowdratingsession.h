@@ -1,5 +1,9 @@
 #pragma once
 
+#include <memory>
+
+#include "widget/andytoast.h"
+
 #include <QDateTime>
 #include <QFile>
 #include <QHash>
@@ -164,6 +168,5 @@ class CrowdRatingSession : public QObject {
     // Latest rating per track in this session; drives the deck tint.
     QHash<TrackId, Kind> m_latestRating;
 
-    QLabel* m_pToast;
-    QTimer m_toastTimer;
+    std::unique_ptr<AndyToast> m_pToast; // andy-custom A4: shared toast
 };

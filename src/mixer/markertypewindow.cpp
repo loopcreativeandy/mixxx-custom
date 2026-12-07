@@ -1,0 +1,154 @@
+#include "mixer/markertypewindow.h"
+
+#include <QAbstractSpinBox>
+#include <QApplication>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QRegularExpression>
+#include <QTextEdit>
+
+#include "moc_markertypewindow.cpp"
+#include "preferences/cuecolorprofile.h"
+#include "track/bargrid.h"
+#include "track/track.h"
+#include "widget/andytoast.h"
+
+namespace {
+
+QPointer<MarkerTypeWindow> s_pInstance;
+
+bool typingIntoTextField() {
+    const QWidget* pFocus = QApplication::focusWidget();
+    return pFocus &&
+            (qobject_cast<const QLineEdit*>(pFocus) ||
+                    qobject_cast<const QTextEdit*>(pFocus) ||
+                    qobject_cast<const QPlainTextEdit*>(pFocus) ||
+                    qobject_cast<const QAbstractSpinBox*>(pFocus));
+}
+
+QString deckName(const QString& group) {
+    static const QRegularExpression kChannel(QStringLiteral("^\\[Channel(\\d+)\\]$"));
+    const auto match = kChannel.match(group);
+    if (match.hasMatch()) {
+        return QObject::tr("Deck %1").arg(match.captured(1));
+    }
+    return group;
+}
+
+} // namespace
+
+MarkerTypeWindow::MarkerTypeWindow(UserSettingsPointer pConfig, QWidget* pMainWindow)
+        : m_pConfig(pConfig),
+          m_pToast(std::make_unique<AndyToast>(
+                  pMainWindow, QStringLiteral("MarkerTypeToast"), kWindowMs)) {
+    DEBUG_ASSERT(!s_pInstance);
+    s_pInstance = this;
+    m_timer.setSingleShot(true);
+    m_timer.setInterval(kWindowMs);
+    connect(&m_timer, &QTimer::timeout, this, &MarkerTypeWindow::close);
+}
+
+MarkerTypeWindow::~MarkerTypeWindow() {
+    if (s_pInstance == this) {
+        s_pInstance = nullptr;
+    }
+}
+
+// static
+void MarkerTypeWindow::noteHotcueSet(
+        const TrackPointer& pTrack, int hotcueIndex, const QString& group) {
+    MarkerTypeWindow* pWindow = s_pInstance.data();
+    if (!pWindow || !pTrack) {
+        return;
+    }
+    QMetaObject::invokeMethod(
+            pWindow,
+            [pWindow, pWeak = TrackWeakPointer(pTrack), hotcueIndex, group]() {
+                if (const TrackPointer pLive = pWeak.lock()) {
+                    pWindow->open(pLive, hotcueIndex, group);
+                }
+            },
+            Qt::QueuedConnection);
+}
+
+// static
+bool MarkerTypeWindow::handleKeyPress(QKeyEvent* pEvent) {
+    MarkerTypeWindow* pWindow = s_pInstance.data();
+    if (!pWindow || !pWindow->isOpen() || !pEvent || pEvent->isAutoRepeat() ||
+            typingIntoTextField()) {
+        return false;
+    }
+    return pWindow->handleKey(pEvent->key(), pEvent->modifiers());
+}
+
+void MarkerTypeWindow::open(const TrackPointer& pTrack, int hotcueIndex, const QString& group) {
+    const CuePointer pCue = pTrack ? pTrack->findHotcueByIndex(hotcueIndex) : CuePointer();
+    if (!pCue) {
+        return;
+    }
+    m_pTrack = pTrack;
+    m_hotcueIndex = hotcueIndex;
+    m_deckName = deckName(group);
+    const bool loop = pCue->getType() == mixxx::CueType::Loop;
+    const QString prompt = loop
+            ? tr("%1 · loop %2 - safe loop? Enter")
+            : tr("%1 · hotcue %2 - type? 1 S C P D V W K T · Enter = checked");
+    m_pToast->show(prompt.arg(m_deckName).arg(hotcueIndex + 1),
+            QColor(0xFF, 0x80, 0x00),
+            kWindowMs);
+    m_timer.start();
+}
+
+void MarkerTypeWindow::close() {
+    m_timer.stop();
+    m_pTrack.reset();
+    m_hotcueIndex = -1;
+    m_pToast->hide();
+}
+
+bool MarkerTypeWindow::handleKey(int qtKey, Qt::KeyboardModifiers modifiers) {
+    if (!isOpen()) {
+        return false;
+    }
+    // Shift/Ctrl/Alt combos are deck shortcuts, never type keys (keypad Enter is fine).
+    if ((modifiers & ~Qt::KeypadModifier) != Qt::NoModifier) {
+        close();
+        return false;
+    }
+    const CuePointer pCue = m_pTrack->findHotcueByIndex(m_hotcueIndex);
+    const mixxx::RgbColor unflagged = andycuecolor::newCueColor(m_pConfig, false, m_hotcueIndex);
+    namespace bg = mixxx::bargrid;
+    const bg::TypeKeyResult result = bg::applyTypeKey(pCue.get(), qtKey, unflagged);
+    const QString cueName = tr("%1 · hotcue %2").arg(m_deckName).arg(m_hotcueIndex + 1);
+    switch (result) {
+    case bg::TypeKeyResult::NotHandled:
+        close();
+        return false;
+    case bg::TypeKeyResult::Typed: {
+        const bg::MarkerKind kind = bg::markerKindOf(pCue->getLabel());
+        const auto color = bg::markerColor(kind);
+        close();
+        m_pToast->show(cueName + QStringLiteral(": ") + bg::markerOf(kind) +
+                        QChar(' ') + bg::markerName(kind),
+                color ? mixxx::RgbColor::toQColor(*color) : QColor(Qt::white),
+                1200);
+        return true;
+    }
+    case bg::TypeKeyResult::SafeLoop:
+        close();
+        m_pToast->show(cueName + QStringLiteral(": ") + tr("safe loop"),
+                mixxx::RgbColor::toQColor(bg::kSafeLoopColor),
+                1200);
+        return true;
+    case bg::TypeKeyResult::Checked:
+        close();
+        m_pToast->show(cueName + QStringLiteral(": ") + tr("checked"),
+                mixxx::RgbColor::toQColor(bg::kNoTypeColor),
+                1200);
+        return true;
+    }
+    close();
+    return false;
+}

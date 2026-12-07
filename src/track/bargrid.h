@@ -40,13 +40,47 @@ enum class MarkerKind {
     One,
     KeyChange,
     TempoChange,
+    // andy-custom A4 (Andy 2026-12-07): song-structure marker types.
+    Start,      // song start / past the intro (yellow, S)
+    Chorus,     // chorus (yellow, C)
+    Phrase,     // phrase / verse (blue, P)
+    Drop,       // drop (pink, D)
+    VocalStart, // vocals start (purple, V)
+    Alert,      // generic "something weird here" (red, W)
 };
+/// Number of MarkerKind values without None (menu buttons, loops over all kinds).
+constexpr int kMarkerKindCount = 9;
 
 inline const QString kOneMarker = QString::fromUtf8("\xE2\x9D\xB6");            // U+2776 ❶
 inline const QString kKeyChangeMarker = QString::fromUtf8("\xF0\x9F\x94\x91");  // U+1F511 🔑
 inline const QString kTempoChangeMarker = QString::fromUtf8("\xE2\x8F\xB1");    // U+23F1 ⏱
-/// All flagged marker hotcues are red, like anti-loops (Andy 2026-12-05 10:54).
+// andy-custom A4: circled letters - a plain letter would clash with labels like
+// "sync"/"skip64"; these are in DejaVu / Segoe UI Symbol (waveform label fonts).
+inline const QString kStartMarker = QString::fromUtf8("\xE2\x93\x88");      // U+24C8 Ⓢ
+inline const QString kChorusMarker = QString::fromUtf8("\xE2\x92\xB8");     // U+24B8 Ⓒ
+inline const QString kPhraseMarker = QString::fromUtf8("\xE2\x93\x85");     // U+24C5 Ⓟ
+inline const QString kDropMarker = QString::fromUtf8("\xE2\x92\xB9");       // U+24B9 Ⓓ
+inline const QString kVocalStartMarker = QString::fromUtf8("\xE2\x93\x8B"); // U+24CB Ⓥ
+inline const QString kAlertMarker = QString::fromUtf8("\xE2\x9A\xA0");      // U+26A0 ⚠
+/// Red = warning: 🔑 / ⏱ / ⚠ markers and a ❶ that is off the count (A3).
 inline constexpr mixxx::RgbColor kMarkerColor = mixxx::RgbColor(0xC50A08);
+// andy-custom A4 colours (Andy 2026-12-07 17:28-17:46).
+inline constexpr mixxx::RgbColor kOneColor = mixxx::RgbColor(0x42D4F4);       // cyan
+inline constexpr mixxx::RgbColor kStartChorusColor = mixxx::RgbColor(0xF8D200); // yellow
+inline constexpr mixxx::RgbColor kPhraseColor = mixxx::RgbColor(0x0044FF);    // blue
+inline constexpr mixxx::RgbColor kDropColor = mixxx::RgbColor(0xFCA6D7);      // pink
+inline constexpr mixxx::RgbColor kVocalStartColor = mixxx::RgbColor(0xAF00CC); // purple
+inline constexpr mixxx::RgbColor kSafeLoopColor = mixxx::RgbColor(0x32BE44);  // green loop
+inline constexpr mixxx::RgbColor kOtherLoopColor = mixxx::RgbColor(0xF2F2FF); // white loop
+inline constexpr mixxx::RgbColor kNoTypeColor = mixxx::RgbColor(0xFF8000);    // orange cue
+
+/// The colour a hotcue of `kind` gets (None → invalid/nullopt).
+std::optional<mixxx::RgbColor> markerColor(MarkerKind kind);
+/// Short name for menus / toasts ("ONE", "Chorus", ...). Empty for None.
+QString markerName(MarkerKind kind);
+/// A4 type window: the kind for a typed letter (1 S C P D V W K T,
+/// case-insensitive; Qt::Key values). None = not a type key.
+MarkerKind markerKindForKey(int qtKey);
 
 MarkerKind markerKindOf(const QString& label);
 QString markerOf(MarkerKind kind);
@@ -54,10 +88,22 @@ QString markerOf(MarkerKind kind);
 QString plainLabel(const QString& label);
 /// `plain` with the marker of `kind` in front (None → plain).
 QString markedLabel(MarkerKind kind, const QString& plain);
-/// Flags a plain hotcue as a marker (label symbol + red) or removes the flag
-/// (kind None). Returns false (and changes nothing) for loops / main cue etc.
-/// `unflaggedColor` = the colour an un-flagged red cue gets back.
+/// Flags a plain hotcue as a marker (label symbol + the kind's colour, A4) or
+/// removes the flag (kind None). Returns false (and changes nothing) for loops /
+/// main cue etc. `unflaggedColor` = the colour an un-flagged cue gets back when
+/// it still has its marker colour.
 bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor);
+
+/// A4 type window: what a key did to the hotcue that was just set.
+enum class TypeKeyResult {
+    NotHandled, ///< not a type key for this cue: the window closes, the key goes on
+    Typed,      ///< letter: the cue got that marker type (symbol + colour)
+    SafeLoop,   ///< Enter on a loop: green = checked, usable loop
+    Checked,    ///< Enter on a plain cue: checked as it is (no type needed)
+};
+/// Applies a type-window key to `pCue` (no modifiers: the caller filters).
+/// Letters only type plain hotcues; Enter/Return marks loops safe / cues checked.
+TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor);
 
 /// One row of `andy_bar_grid` (see library/bargrid/bargridstore.h).
 struct Row {
@@ -171,9 +217,8 @@ std::optional<Row> rowWithOneRemoved(const Row* pRow,
         audio::FramePos position);
 
 /// ❶ ONE-marker hotcue colours (Andy 2026-12-06, note 1205-141235): red only
-/// when the marker is off the count (restartsCount), else the normal hotcue
-/// colour `normalColor(hotcueIndex)` (a red one turns back to it; any other
-/// colour is kept). 🔑/⏱ markers are not touched (always red). Returns how
+/// when the marker is off the count (restartsCount), else `normalColor(hotcueIndex)`
+/// (A4: cyan kOneColor; a red one turns back to it; any other colour is kept). 🔑/⏱ markers are not touched (always red). Returns how
 /// many cues changed.
 int applyOneMarkerColours(const QList<CuePointer>& cues,
         const Beats& beats,

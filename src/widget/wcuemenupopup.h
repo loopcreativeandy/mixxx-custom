@@ -1,5 +1,7 @@
 #pragma once
 
+#include "track/bargrid.h"
+
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -97,8 +99,8 @@ class WCueMenuPopup : public QWidget {
     std::unique_ptr<QPushButton> m_pDeleteCue;
     std::unique_ptr<CueTypePushButton> m_pSavedLoopCue;
     std::unique_ptr<QPushButton> m_pAntiLoopCue; // andy-custom CP142
-    // andy-custom IDEA-29 step 3: marker toggles (index = bargrid::MarkerKind - 1)
-    std::unique_ptr<QPushButton> m_pMarkerButtons[3];
+    // andy-custom IDEA-29 step 3 / A4: marker toggles (index = bargrid::MarkerKind - 1)
+    std::unique_ptr<QPushButton> m_pMarkerButtons[mixxx::bargrid::kMarkerKindCount];
     /// The color an un-flagged marker cue gets back.
     mixxx::RgbColor defaultHotcueColor() const;
     UserSettingsPointer m_pAndyConfig; // andy-custom CP146: loop color on un-mark

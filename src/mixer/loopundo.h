@@ -1,5 +1,7 @@
 #pragma once
 
+#include "widget/andytoast.h"
+
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -141,6 +143,5 @@ class LoopUndo : public QObject {
     std::vector<Step> m_steps;
     std::unique_ptr<ControlProxy> m_pNumDecks;
     std::unique_ptr<ControlPushButton> m_pUndo;
-    QPointer<QLabel> m_pToast;
-    QTimer m_toastTimer;
+    std::unique_ptr<AndyToast> m_pToast; // andy-custom A4: shared toast
 };

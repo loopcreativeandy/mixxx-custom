@@ -88,7 +88,8 @@ CrowdRatingSession::CrowdRatingSession(UserSettingsPointer pConfig, QWidget* pMa
                   ConfigKey(kGroup, QStringLiteral("session_active")))),
           m_xfader(QStringLiteral("[Master]"), QStringLiteral("crossfader")),
           m_active(false),
-          m_pToast(nullptr) {
+          m_pToast(std::make_unique<AndyToast>(
+                  pMainWindow, QStringLiteral("CrowdRatingToast"), kToastMillis)) {
     DEBUG_ASSERT(!s_pInstance);
     s_pInstance = this;
 
@@ -128,14 +129,6 @@ CrowdRatingSession::CrowdRatingSession(UserSettingsPointer pConfig, QWidget* pMa
 
     m_tickTimer.setInterval(kTickMillis);
     connect(&m_tickTimer, &QTimer::timeout, this, &CrowdRatingSession::slotTick);
-
-    m_toastTimer.setSingleShot(true);
-    m_toastTimer.setInterval(kToastMillis);
-    connect(&m_toastTimer, &QTimer::timeout, this, [this]() {
-        if (m_pToast) {
-            m_pToast->hide();
-        }
-    });
 }
 
 CrowdRatingSession::~CrowdRatingSession() {
@@ -658,38 +651,5 @@ void CrowdRatingSession::showToast(const QString& text, Kind kind) {
 }
 
 void CrowdRatingSession::showToast(const QString& text, const QColor& accent) {
-    if (!m_pMainWindow) {
-        return;
-    }
-    if (!m_pToast) {
-        // Owned by the main window; floats over the skin, ignores the mouse.
-        m_pToast = new QLabel(m_pMainWindow);
-        m_pToast->setObjectName(QStringLiteral("CrowdRatingToast"));
-        m_pToast->setAttribute(Qt::WA_TransparentForMouseEvents);
-        m_pToast->setFocusPolicy(Qt::NoFocus);
-        m_pToast->setAlignment(Qt::AlignCenter);
-        m_pToast->setTextFormat(Qt::PlainText);
-    }
-    m_pToast->setStyleSheet(QStringLiteral(
-            "#CrowdRatingToast { background-color: rgba(20, 20, 20, 230);"
-            " color: #FFFFFF; font-size: 16px; font-weight: bold;"
-            " border: 2px solid %1; border-radius: 6px; padding: 10px 18px; }")
-                    .arg(accent.name()));
-    m_pToast->setWordWrap(false);
-    m_pToast->setMinimumWidth(0);
-    m_pToast->setMaximumWidth(QWIDGETSIZE_MAX);
-    m_pToast->setText(text);
-    m_pToast->adjustSize();
-    const QSize size = m_pToast->size();
-    const int maxWidth = m_pMainWindow->width() - 40;
-    if (size.width() > maxWidth) {
-        m_pToast->setWordWrap(true);
-        m_pToast->setFixedWidth(maxWidth);
-        m_pToast->adjustSize();
-    }
-    m_pToast->move((m_pMainWindow->width() - m_pToast->width()) / 2,
-            m_pMainWindow->height() / 3 - m_pToast->height() / 2);
-    m_pToast->raise();
-    m_pToast->show();
-    m_toastTimer.start();
+    m_pToast->show(text, accent);
 }
