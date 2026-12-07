@@ -214,8 +214,11 @@ MarkerMap loadMarkerWarnings(const QSqlDatabase& db) {
         return markers;
     }
     while (query.next()) {
-        const MarkerKind kind = markerKindOf(query.value(1).toString());
-        if (kind != MarkerKind::KeyChange && kind != MarkerKind::TempoChange) {
+        const QString label = query.value(1).toString();
+        const MarkerKind kind = markerKindOf(label);
+        // AUTO MARKERS (CP181): an unchecked auto marker is still "to do".
+        if ((kind != MarkerKind::KeyChange && kind != MarkerKind::TempoChange) ||
+                label.startsWith(kUncheckedMark)) {
             continue;
         }
         const TrackId id(query.value(0));

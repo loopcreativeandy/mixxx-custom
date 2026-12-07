@@ -3,6 +3,7 @@
 #include <QColor>
 #include <functional>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <optional>
 #include <vector>
@@ -115,6 +116,59 @@ QColor fadedColor(const QColor& color,
         const QColor& base = QColor(0x2A, 0x2A, 0x2A));
 /// What waveform / overview / on-screen pads draw for `cue`.
 QColor displayColor(const Cue& cue);
+
+// ---- AUTO MARKERS (CP181, Andy 2026-12-07 23:44–23:55, AUTO_MARKERS_HANDOVER.md §6).
+// The box suggests rough tempo-change (later key-change) positions; Ctrl+B places
+// them as typed AND unchecked hotcues ("◌ ⏱ 123>102", faded) — Andy confirms with
+// ✓ / a type, or deletes them. Each suggestion is placed at most once ever
+// (own table andy_auto_marker_placed), so a deleted one never comes back.
+/// Pads 1–4 stay his: auto markers start at pad 5 (0-based slot 4)…
+constexpr int kAutoMarkerFirstSlot = 4;
+/// …and end at pad 16 (the two 8-pad banks he can see / press).
+constexpr int kAutoMarkerSlotCount = 16;
+/// An existing same-kind marker this close (checked or not) = already marked.
+constexpr double kAutoMarkerNearSeconds = 15.0;
+
+struct AutoMarkerSuggestion {
+    MarkerKind kind = MarkerKind::None;
+    double seconds = 0;
+    QString detail; ///< "123>102" (tempo) / "+2" (key) — shown after the symbol
+};
+
+struct ExistingHotcue {
+    int slot = -1; ///< 0-based hotcue index
+    MarkerKind kind = MarkerKind::None;
+    double seconds = 0;
+};
+
+struct AutoMarkerPlacement {
+    int slot = -1;        ///< 0-based hotcue index (free, ≥ firstSlot)
+    double seconds = 0;   ///< snapped position
+    QString label;        ///< autoMarkerLabel()
+    AutoMarkerSuggestion suggestion; ///< as the box sent it (key for "placed")
+};
+
+struct AutoMarkerPlan {
+    QList<AutoMarkerPlacement> placements;
+    int alreadyMarked = 0; ///< a same-kind marker within ±15 s exists
+    int alreadyPlaced = 0; ///< placed before (confirmed, kept or deleted)
+    int noFreePad = 0;     ///< every pad from firstSlot to the last is taken
+};
+
+/// "◌ ⏱ 123>102": the kind's symbol + detail, behind the unchecked mark.
+QString autoMarkerLabel(MarkerKind kind, const QString& detail);
+/// Stable key of a suggestion for andy_auto_marker_placed ("tempo:18").
+QString autoMarkerKey(const AutoMarkerSuggestion& suggestion);
+/// Pure planner: which suggestions become which hotcue. `snap` maps seconds to
+/// the nearest beat (identity if no grid). Never touches a taken slot.
+AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
+        const QList<ExistingHotcue>& existing,
+        const QSet<QString>& placedKeys,
+        const std::function<double(double)>& snap,
+        int firstSlot = kAutoMarkerFirstSlot,
+        int slotCount = kAutoMarkerSlotCount);
+/// Parses the box's "18:123>102;112:107>78" (tempo_points.csv `points`).
+QList<AutoMarkerSuggestion> parseTempoPoints(const QString& points);
 
 // ---- A4 step 5: one-off conversion of his old colour habits (spec §4).
 // Until now his colours meant CHECKED STATUS: cyan = the ONE inside a loop,

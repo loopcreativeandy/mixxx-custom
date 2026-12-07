@@ -47,6 +47,7 @@
 #include "moc_boxsync.cpp"
 #include "sources/metadatasourcetaglib.h"
 #include "track/keyutils.h"
+#include "track/bargrid.h"
 #include "track/track.h"
 #include "track/trackmetadata.h"
 #include "track/trackref.h"
@@ -826,6 +827,10 @@ void BoxSync::start() {
     m_bpmApprovedAuto = 0;
     m_bpmMismatches.clear();
     m_bpmApprovalProblem.clear();
+    m_autoMarkersPlaced = 0;
+    m_autoMarkerTracks = 0;
+    m_autoMarkersNoFreePad = 0;
+    m_autoMarkerProblem.clear();
     m_laptopQueued = 0;
     m_laptopRemembered = -1;
     m_laptopUnreadable = 0;
@@ -1276,7 +1281,7 @@ void BoxSync::finishPush(const QString& error) {
 
 void BoxSync::fetchBoxBpms() {
     if (!mixxx::bpmapproval::Store::instance() || m_libraryRoot.isEmpty()) {
-        fetchChanges(m_lastRev);
+        fetchBoxMarkers();
         return;
     }
     setState(State::Fetching, tr("Comparing BPMs with the box…"));
@@ -1301,8 +1306,186 @@ void BoxSync::fetchBoxBpms() {
             }
             approveFromBox(box);
         }
+        fetchBoxMarkers();
+    });
+}
+
+// ---------- CP181 AUTO MARKERS (Andy 2026-12-07 23:44–23:55) ----------
+
+void BoxSync::fetchBoxMarkers() {
+    if (m_libraryRoot.isEmpty()) {
+        fetchChanges(m_lastRev);
+        return;
+    }
+    setState(State::Fetching, tr("Placing suggested tempo-change markers…"));
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/markers")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply] {
+        pReply->deleteLater();
+        if (pReply->error() != QNetworkReply::NoError) {
+            // An older box server has no /api/markers: placed next time, the sync goes on.
+            m_autoMarkerProblem = pReply->errorString();
+            kLogger.warning() << "box marker suggestions not loaded:" << m_autoMarkerProblem;
+        } else {
+            QHash<QString, QJsonArray> box;
+            const QJsonObject markers = QJsonDocument::fromJson(pReply->readAll())
+                                                .object()
+                                                .value(QStringLiteral("markers"))
+                                                .toObject();
+            for (auto it = markers.constBegin(); it != markers.constEnd(); ++it) {
+                box.insert(it.key(), it.value().toArray());
+            }
+            placeAutoMarkers(box);
+        }
         fetchChanges(m_lastRev);
     });
+}
+
+void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
+    namespace bg = mixxx::bargrid;
+    if (boxMarkers.isEmpty()) {
+        return;
+    }
+    QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
+    QSqlQuery query(db);
+    // Own table (DB rule 2026-12-05: andy_ tables pre-approved, official tables untouched).
+    // Every suggestion placed once is remembered: confirmed, kept or deleted, it never comes back.
+    if (!query.exec(QStringLiteral(
+                "CREATE TABLE IF NOT EXISTS andy_auto_marker_placed ("
+                "track_id INTEGER NOT NULL, suggestion TEXT NOT NULL, placed_at TEXT, "
+                "PRIMARY KEY (track_id, suggestion))"))) {
+        m_autoMarkerProblem = query.lastError().text();
+        return;
+    }
+    QHash<int, QSet<QString>> placedKeys;
+    if (query.exec(QStringLiteral("SELECT track_id, suggestion FROM andy_auto_marker_placed"))) {
+        while (query.next()) {
+            placedKeys[query.value(0).toInt()].insert(query.value(1).toString());
+        }
+    }
+    struct Candidate {
+        TrackId id;
+        QList<bg::AutoMarkerSuggestion> suggestions;
+    };
+    QList<Candidate> candidates;
+    if (!query.exec(QStringLiteral(
+                "SELECT library.id, track_locations.location FROM library "
+                "JOIN track_locations ON track_locations.id = library.location "
+                "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0"))) {
+        m_autoMarkerProblem = query.lastError().text();
+        return;
+    }
+    while (query.next()) {
+        const auto it = boxMarkers.constFind(
+                boxsync::relpathOf(m_libraryRoot, query.value(1).toString()));
+        if (it == boxMarkers.constEnd()) {
+            continue;
+        }
+        Candidate candidate{TrackId(query.value(0)), {}};
+        for (const QJsonValue& value : it.value()) {
+            const QJsonObject point = value.toObject();
+            const QString kind = point.value(QStringLiteral("kind")).toString();
+            candidate.suggestions.append(bg::AutoMarkerSuggestion{
+                    kind == QLatin1String("key") ? bg::MarkerKind::KeyChange
+                                                 : bg::MarkerKind::TempoChange,
+                    point.value(QStringLiteral("sec")).toDouble(),
+                    point.value(QStringLiteral("detail")).toString()});
+        }
+        candidates.append(candidate);
+    }
+    // Pads 1–4 stay Andy's (23:50 "pad five and onwards … as a default"); mixxx.cfg can move it.
+    const int firstSlot = std::clamp(
+            m_pConfig->getValue(ConfigKey(QStringLiteral("[BoxSync]"),
+                                        QStringLiteral("auto_marker_first_pad")),
+                    bg::kAutoMarkerFirstSlot + 1) -
+                    1,
+            0,
+            bg::kAutoMarkerSlotCount - 1);
+    const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    for (const Candidate& candidate : std::as_const(candidates)) {
+        QSet<QString> placed = placedKeys.value(candidate.id.toVariant().toInt());
+        bool anyNew = false;
+        for (const auto& suggestion : candidate.suggestions) {
+            anyNew = anyNew || !placed.contains(bg::autoMarkerKey(suggestion));
+        }
+        if (!anyNew) {
+            continue; // nothing new: don't even load the track
+        }
+        // Through the Track object: a deck that has the song loaded shows it at once.
+        const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(candidate.id);
+        const double sampleRate = pTrack ? pTrack->getSampleRate().toDouble() : 0.0;
+        if (!pTrack || sampleRate <= 0) {
+            continue; // not analysed yet: tried again next sync
+        }
+        QList<bg::ExistingHotcue> existing;
+        for (const CuePointer& pCue : pTrack->getCuePoints()) {
+            if (!pCue || pCue->getHotCue() < 0) {
+                continue;
+            }
+            const auto position = pCue->getPosition();
+            existing.append(bg::ExistingHotcue{pCue->getHotCue(),
+                    pCue->getType() == mixxx::CueType::HotCue ? bg::markerKindOf(pCue->getLabel())
+                                                              : bg::MarkerKind::None,
+                    position.isValid() ? position.value() / sampleRate : 0.0});
+        }
+        const mixxx::BeatsPointer pBeats = pTrack->getBeats();
+        const auto snap = [&](double seconds) {
+            if (!pBeats) {
+                return seconds;
+            }
+            const auto beat = pBeats->findClosestBeat(mixxx::audio::FramePos(seconds * sampleRate));
+            return beat.isValid() ? beat.value() / sampleRate : seconds;
+        };
+        const bg::AutoMarkerPlan plan =
+                bg::planAutoMarkers(candidate.suggestions, existing, placed, snap, firstSlot);
+        m_autoMarkersNoFreePad += plan.noFreePad;
+        QStringList done;
+        for (const bg::AutoMarkerPlacement& placement : plan.placements) {
+            const CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::HotCue,
+                    placement.slot,
+                    mixxx::audio::FramePos(placement.seconds * sampleRate),
+                    mixxx::audio::kInvalidFramePos,
+                    bg::markerColor(placement.suggestion.kind).value_or(bg::kNoTypeColor));
+            if (!pCue) {
+                continue;
+            }
+            pCue->setLabel(placement.label);
+            done.append(bg::autoMarkerKey(placement.suggestion));
+        }
+        // Already marked by hand near the point = handled too: never offered again.
+        for (const auto& suggestion : candidate.suggestions) {
+            const QString key = bg::autoMarkerKey(suggestion);
+            if (!placed.contains(key) && !done.contains(key)) {
+                const bool noPad = std::none_of(plan.placements.cbegin(),
+                                           plan.placements.cend(),
+                                           [&](const auto& p) {
+                                               return bg::autoMarkerKey(p.suggestion) == key;
+                                           }) &&
+                        plan.noFreePad > 0;
+                if (!noPad) {
+                    done.append(key);
+                }
+            }
+        }
+        QSqlQuery insert(db);
+        insert.prepare(QStringLiteral(
+                "INSERT OR IGNORE INTO andy_auto_marker_placed (track_id, suggestion, placed_at) "
+                "VALUES (?, ?, ?)"));
+        for (const QString& key : std::as_const(done)) {
+            insert.bindValue(0, candidate.id.toVariant());
+            insert.bindValue(1, key);
+            insert.bindValue(2, now);
+            insert.exec();
+        }
+        if (!plan.placements.isEmpty()) {
+            m_autoMarkersPlaced += static_cast<int>(plan.placements.size());
+            ++m_autoMarkerTracks;
+        }
+    }
+    kLogger.info() << "auto markers:" << m_autoMarkersPlaced << "placed on" << m_autoMarkerTracks
+                   << "tracks," << m_autoMarkersNoFreePad << "without a free pad";
 }
 
 void BoxSync::approveFromBox(const QHash<QString, double>& boxHighBpms) {
@@ -2120,6 +2303,20 @@ void BoxSync::finish() {
     }
     if (!m_bpmApprovalProblem.isEmpty()) {
         fromBox << tr("BPM approval not compared with the box: %1").arg(m_bpmApprovalProblem);
+    }
+    // CP181 AUTO MARKERS: faded = unchecked; ✓ in the hotcue menu or T confirms, delete = gone for good.
+    if (m_autoMarkersPlaced > 0) {
+        fromBox << tr("%1 suggested tempo-change marker(s) placed on %2 track(s) - faded until "
+                      "you confirm them (hotcue menu checkmark), delete the wrong ones")
+                           .arg(m_autoMarkersPlaced)
+                           .arg(m_autoMarkerTracks);
+    }
+    if (m_autoMarkersNoFreePad > 0) {
+        fromBox << tr("%n suggested marker(s) not placed: pads 5-16 are all taken", "",
+                m_autoMarkersNoFreePad);
+    }
+    if (!m_autoMarkerProblem.isEmpty()) {
+        fromBox << tr("Suggested markers not placed: %1").arg(m_autoMarkerProblem);
     }
     // CP156: laptop MP3s (their edits are counted in the lines above as well).
     if (m_laptopQueued > 0) {

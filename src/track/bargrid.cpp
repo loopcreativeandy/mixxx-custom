@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QStringList>
 #include <algorithm>
+#include <cmath>
 #include <optional>
 
 #include "track/antiloop.h"
@@ -32,7 +33,10 @@ long long floorDiv(long long a, long long b) {
 
 } // namespace
 
-MarkerKind markerKindOf(const QString& label) {
+MarkerKind markerKindOf(const QString& rawLabel) {
+    // AUTO MARKERS (CP181): an auto-set marker is typed AND unchecked
+    // ("◌ ⏱ 123>102") — the kind sits behind the unchecked mark.
+    const QString label = withoutUncheckedMark(rawLabel);
     if (label.startsWith(kOneMarker)) {
         return MarkerKind::One;
     }
@@ -157,7 +161,8 @@ MarkerKind markerKindForKey(int qtKey) {
     return MarkerKind::None;
 }
 
-QString plainLabel(const QString& label) {
+QString plainLabel(const QString& rawLabel) {
+    const QString label = withoutUncheckedMark(rawLabel);
     const MarkerKind kind = markerKindOf(label);
     if (kind == MarkerKind::None) {
         return label;
@@ -208,8 +213,13 @@ QString uncheckedLabel(const QString& label) {
 }
 
 bool setUnchecked(Cue* pCue, bool unchecked) {
-    if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
-            markerKindOf(pCue->getLabel()) != MarkerKind::None) {
+    if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
+        return false;
+    }
+    // Typed cues are checked by definition — only auto markers are typed AND
+    // unchecked, and they are created that way (autoMarkerLabel). Checking
+    // one (Enter / ✓) works for every hotcue.
+    if (unchecked && markerKindOf(pCue->getLabel()) != MarkerKind::None) {
         return false;
     }
     const QString label = pCue->getLabel();
@@ -236,6 +246,89 @@ QColor fadedColor(const QColor& color, float keep, const QColor& base) {
 QColor displayColor(const Cue& cue) {
     const QColor color = mixxx::RgbColor::toQColor(cue.getColor());
     return isUnchecked(cue) ? fadedColor(color) : color;
+}
+
+QString autoMarkerLabel(MarkerKind kind, const QString& detail) {
+    return uncheckedLabel(markedLabel(kind, detail.trimmed()));
+}
+
+QString autoMarkerKey(const AutoMarkerSuggestion& suggestion) {
+    const QString kind = suggestion.kind == MarkerKind::KeyChange
+            ? QStringLiteral("key")
+            : QStringLiteral("tempo");
+    return kind + QLatin1Char(':') +
+            QString::number(static_cast<long long>(std::llround(suggestion.seconds)));
+}
+
+AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
+        const QList<ExistingHotcue>& existing,
+        const QSet<QString>& placedKeys,
+        const std::function<double(double)>& snap,
+        int firstSlot,
+        int slotCount) {
+    AutoMarkerPlan plan;
+    QSet<int> taken;
+    QList<ExistingHotcue> markers = existing;
+    for (const ExistingHotcue& cue : existing) {
+        taken.insert(cue.slot);
+    }
+    QList<AutoMarkerSuggestion> sorted = suggestions;
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+        return a.seconds < b.seconds;
+    });
+    for (const AutoMarkerSuggestion& suggestion : std::as_const(sorted)) {
+        if (suggestion.kind != MarkerKind::TempoChange &&
+                suggestion.kind != MarkerKind::KeyChange) {
+            continue;
+        }
+        if (placedKeys.contains(autoMarkerKey(suggestion))) {
+            ++plan.alreadyPlaced;
+            continue;
+        }
+        const double seconds = snap ? snap(suggestion.seconds) : suggestion.seconds;
+        const bool near = std::any_of(markers.cbegin(),
+                markers.cend(),
+                [&](const ExistingHotcue& cue) {
+                    return cue.kind == suggestion.kind &&
+                            std::abs(cue.seconds - seconds) <= kAutoMarkerNearSeconds;
+                });
+        if (near) {
+            ++plan.alreadyMarked;
+            continue;
+        }
+        int slot = firstSlot;
+        while (slot < slotCount && taken.contains(slot)) {
+            ++slot;
+        }
+        if (slot >= slotCount) {
+            ++plan.noFreePad;
+            continue;
+        }
+        taken.insert(slot);
+        markers.append(ExistingHotcue{slot, suggestion.kind, seconds});
+        plan.placements.append(AutoMarkerPlacement{
+                slot, seconds, autoMarkerLabel(suggestion.kind, suggestion.detail), suggestion});
+    }
+    return plan;
+}
+
+QList<AutoMarkerSuggestion> parseTempoPoints(const QString& points) {
+    QList<AutoMarkerSuggestion> result;
+    const QStringList parts = points.split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    for (const QString& part : parts) {
+        const int colon = part.indexOf(QLatin1Char(':'));
+        if (colon <= 0) {
+            continue;
+        }
+        bool ok = false;
+        const double seconds = part.left(colon).trimmed().toDouble(&ok);
+        if (!ok || seconds < 0) {
+            continue;
+        }
+        result.append(AutoMarkerSuggestion{
+                MarkerKind::TempoChange, seconds, part.mid(colon + 1).trimmed()});
+    }
+    return result;
 }
 
 CueConversion planCueConversion(mixxx::CueType type,
@@ -831,6 +924,11 @@ void addMarkerWarnings(Warnings* pWarnings, const QList<CuePointer>& cues, doubl
         const double seconds = (position.isValid() && sampleRate > 0)
                 ? position.value() / sampleRate
                 : 0.0;
+        // AUTO MARKERS (Andy 2026-12-07 23:53): an unchecked auto marker is
+        // still "to do" — only a checked one counts as a marker.
+        if (isUnchecked(*pCue)) {
+            continue;
+        }
         switch (markerKindOf(pCue->getLabel())) {
         case MarkerKind::KeyChange:
             pWarnings->keyChangeSeconds.append(seconds);

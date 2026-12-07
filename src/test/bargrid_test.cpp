@@ -1,3 +1,4 @@
+#include <cmath>
 #include <QSet>
 #include <gtest/gtest.h>
 
@@ -1130,4 +1131,75 @@ TEST_F(BarGridStoreTest, SmartPlaylistRulesSelectTheRightTracks) {
     EXPECT_TRUE(store.tracksMatching(PlaylistRule::KeyChangeNoMarker).isEmpty());
     EXPECT_EQ((QList<TrackId>{keyTodo, keyMarker}),
             store.tracksMatching(PlaylistRule::KeyChangeMarker));
+}
+
+TEST(BarGridTest, AutoMarkersAreTypedAndUnchecked) {
+    const CuePointer pCue = cue(5, 48000.0 * 18,
+            autoMarkerLabel(MarkerKind::TempoChange, QStringLiteral("123>102")));
+    EXPECT_EQ(kUncheckedMark + QChar(' ') + kTempoChangeMarker + QStringLiteral(" 123>102"),
+            pCue->getLabel());
+    EXPECT_TRUE(isUnchecked(*pCue));
+    EXPECT_EQ(MarkerKind::TempoChange, markerKindOf(pCue->getLabel()));
+    EXPECT_EQ(QStringLiteral("123>102"), plainLabel(pCue->getLabel()));
+    // faded like any unchecked cue
+    EXPECT_EQ(fadedColor(RgbColor::toQColor(pCue->getColor())), displayColor(*pCue));
+    // still "to do": an unchecked marker gives no warning position
+    Warnings w;
+    addMarkerWarnings(&w, {pCue}, 48000.0);
+    EXPECT_TRUE(w.tempoChangeSeconds.isEmpty());
+    // ✓ in the hotcue menu (= setUnchecked false) confirms it, type kept
+    ASSERT_TRUE(setUnchecked(pCue.get(), false));
+    EXPECT_EQ(kTempoChangeMarker + QStringLiteral(" 123>102"), pCue->getLabel());
+    EXPECT_FALSE(setUnchecked(pCue.get(), true)); // typed = checked for good
+    addMarkerWarnings(&w, {pCue}, 48000.0);
+    EXPECT_EQ(QList<double>{18.0}, w.tempoChangeSeconds);
+    // pressing T (or any type) on an unchecked auto marker confirms it too
+    const CuePointer pKey = cue(6, 48000.0 * 60,
+            autoMarkerLabel(MarkerKind::KeyChange, QStringLiteral("+2")));
+    setMarker(pKey.get(), MarkerKind::KeyChange, kNoTypeColor);
+    EXPECT_EQ(kKeyChangeMarker + QStringLiteral(" +2"), pKey->getLabel());
+    EXPECT_FALSE(isUnchecked(*pKey));
+}
+
+TEST(BarGridTest, AutoMarkerPlanUsesPadFiveUpAndNeverOverwrites) {
+    const QList<AutoMarkerSuggestion> suggestions =
+            parseTempoPoints(QStringLiteral("18:123>102;112:107>78;148:79>121"));
+    ASSERT_EQ(3, suggestions.size());
+    EXPECT_EQ(QStringLiteral("107>78"), suggestions[1].detail);
+    EXPECT_EQ(112.0, suggestions[1].seconds);
+    // pads 1, 2, 5 and 7 taken (0-based 0, 1, 4, 6); a checked ⏱ already near 150 s
+    const QList<ExistingHotcue> existing{
+            {0, MarkerKind::None, 5},
+            {1, MarkerKind::One, 10},
+            {4, MarkerKind::None, 30},
+            {6, MarkerKind::TempoChange, 150}};
+    const auto snap = [](double s) { return std::round(s * 2) / 2; };
+    AutoMarkerPlan plan = planAutoMarkers(suggestions, existing, {}, snap);
+    ASSERT_EQ(2, plan.placements.size());
+    EXPECT_EQ(5, plan.placements[0].slot); // pad 6: pad 5 is taken, pads 3–4 never used
+    EXPECT_EQ(18.0, plan.placements[0].seconds);
+    EXPECT_EQ(7, plan.placements[1].slot); // pad 8: pad 7 taken
+    EXPECT_EQ(autoMarkerLabel(MarkerKind::TempoChange, QStringLiteral("107>78")),
+            plan.placements[1].label);
+    EXPECT_EQ(1, plan.alreadyMarked); // 148 s is within 15 s of the ⏱ at 150 s
+    // placed before (kept, confirmed or deleted) = never again
+    plan = planAutoMarkers(suggestions,
+            existing,
+            {autoMarkerKey(suggestions[0]), QStringLiteral("tempo:112")},
+            snap);
+    EXPECT_TRUE(plan.placements.isEmpty());
+    EXPECT_EQ(2, plan.alreadyPlaced);
+    // full pads 5–16: skipped and counted, nothing overwritten
+    QList<ExistingHotcue> full;
+    for (int slot = kAutoMarkerFirstSlot; slot < kAutoMarkerSlotCount; ++slot) {
+        full.append({slot, MarkerKind::None, 1});
+    }
+    plan = planAutoMarkers(suggestions, full, {}, nullptr);
+    EXPECT_TRUE(plan.placements.isEmpty());
+    EXPECT_EQ(3, plan.noFreePad);
+    // two suggestions close together: the second sees the first as "already marked"
+    plan = planAutoMarkers(parseTempoPoints(QStringLiteral("40:120>100;50:100>90")), {}, {}, nullptr);
+    EXPECT_EQ(1, plan.placements.size());
+    EXPECT_EQ(kAutoMarkerFirstSlot, plan.placements[0].slot);
+    EXPECT_EQ(1, plan.alreadyMarked);
 }

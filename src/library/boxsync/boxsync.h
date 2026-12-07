@@ -315,6 +315,9 @@ class BoxSync : public QObject {
     // CP162 (IDEA-27): GET /api/bpms → approve BPMs that match Andy's box BPM, then fetchChanges
     void fetchBoxBpms();
     void approveFromBox(const QHash<QString, double>& boxHighBpms);
+    // CP181 AUTO MARKERS: GET /api/markers → unchecked ⏱ (later 🔑) hotcues from pad 5 up, then fetchChanges
+    void fetchBoxMarkers();
+    void placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers);
     // CP156: laptop MP3 scan (worker thread), then queueBpmKeyChanges + push.
     void scanLaptopFilesThenPush();
     void onLaptopScanDone(const boxsync::LaptopScan& scan, bool remember);
@@ -378,6 +381,10 @@ class BoxSync : public QObject {
     int m_bpmApprovedAuto = 0; // CP162: BPMs approved because they match the box
     QStringList m_bpmMismatches; // CP162: box has Andy's BPM, Mixxx's differs
     QString m_bpmApprovalProblem; // CP162: why the box BPMs could not be compared
+    int m_autoMarkersPlaced = 0;      // CP181: unchecked change markers placed this sync
+    int m_autoMarkerTracks = 0;       // CP181: on that many tracks
+    int m_autoMarkersNoFreePad = 0;   // CP181: skipped, pads 5–16 all taken
+    QString m_autoMarkerProblem;      // CP181: why the box suggestions were not placed
     int m_laptopQueued = 0;          // CP156: laptop file tag changes added to the outbox
     int m_laptopRemembered = -1;     // CP156: first scan: files remembered (-1 = not a first scan)
     int m_laptopUnreadable = 0;      // CP156: MP3s whose tags could not be read

@@ -327,10 +327,12 @@ TEST_F(BoxSyncPushFlowTest, PushConfirmsArchivesAndTakesTheBoxValues) {
 
     // push before anything else is asked of the box
     const QStringList paths = box.paths();
-    ASSERT_GE(paths.size(), 3);
+    ASSERT_GE(paths.size(), 4);
     EXPECT_EQ(QStringLiteral("/api/info"), paths[0]);
     EXPECT_EQ(QStringLiteral("/api/edits"), paths[1]);
-    EXPECT_EQ(QStringLiteral("/api/changes"), paths[2]);
+    // CP181: suggested change markers are fetched after the push, before the pull
+    EXPECT_EQ(QStringLiteral("/api/markers"), paths[2]);
+    EXPECT_EQ(QStringLiteral("/api/changes"), paths[3]);
 
     // wire format: only the box's keys, relpath filled in
     const QJsonArray sent = QJsonDocument::fromJson(box.requests()[1].body)

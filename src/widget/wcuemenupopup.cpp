@@ -294,8 +294,10 @@ void WCueMenuPopup::slotUpdate() {
         const bool plainHotcue = m_pCue->getType() == mixxx::CueType::HotCue;
         const auto currentKind = mixxx::bargrid::markerKindOf(m_pCue->getLabel());
         // A4: "checked" toggle for plain cues without a type.
-        m_pCheckedCue->setVisible(
-                plainHotcue && currentKind == mixxx::bargrid::MarkerKind::None);
+        // AUTO MARKERS (CP181): also for an unchecked auto marker (✓ = confirm).
+        m_pCheckedCue->setVisible(plainHotcue &&
+                (currentKind == mixxx::bargrid::MarkerKind::None ||
+                        mixxx::bargrid::isUnchecked(*m_pCue)));
         m_pCheckedCue->setChecked(!mixxx::bargrid::isUnchecked(*m_pCue));
         for (int i = 0; i < mixxx::bargrid::kMarkerKindCount; ++i) {
             m_pMarkerButtons[i]->setVisible(plainHotcue);
@@ -321,8 +323,12 @@ void WCueMenuPopup::slotEditLabel() {
         m_pCue->setLabel(andyantiloop::markedLabel(m_pEditLabel->text().trimmed()));
     } else if (markerKind != mixxx::bargrid::MarkerKind::None) {
         // andy-custom IDEA-29: keep the marker symbol in front.
-        m_pCue->setLabel(mixxx::bargrid::markedLabel(
-                markerKind, m_pEditLabel->text().trimmed()));
+        const QString marked = mixxx::bargrid::markedLabel(
+                markerKind, m_pEditLabel->text().trimmed());
+        // AUTO MARKERS (CP181): an unchecked auto marker stays unchecked.
+        m_pCue->setLabel(mixxx::bargrid::isUnchecked(*m_pCue)
+                        ? mixxx::bargrid::uncheckedLabel(marked)
+                        : marked);
     } else if (mixxx::bargrid::isUnchecked(*m_pCue)) {
         // andy-custom A4: keep the unchecked mark in front.
         m_pCue->setLabel(mixxx::bargrid::uncheckedLabel(m_pEditLabel->text().trimmed()));
@@ -356,7 +362,11 @@ void WCueMenuPopup::slotMarkerClicked(int kind) {
     const auto clicked = static_cast<mixxx::bargrid::MarkerKind>(kind);
     const auto current = mixxx::bargrid::markerKindOf(m_pCue->getLabel());
     // Clicking the active marker removes the flag; another one replaces it.
-    const auto target = clicked == current ? mixxx::bargrid::MarkerKind::None : clicked;
+    // AUTO MARKERS (CP181): on an unchecked auto marker the lit button confirms it
+    // (type kept, ◌ gone) instead of removing the type.
+    const auto target = clicked == current && !mixxx::bargrid::isUnchecked(*m_pCue)
+            ? mixxx::bargrid::MarkerKind::None
+            : clicked;
     mixxx::bargrid::setMarker(m_pCue.get(), target, defaultHotcueColor());
     slotUpdate();
 }
