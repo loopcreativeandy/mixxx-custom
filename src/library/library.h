@@ -42,6 +42,9 @@ class Store;
 }
 namespace mixxx::bargrid {
 class Store;
+} // namespace mixxx::bargrid
+namespace mixxx::stempair {
+class Follower;
 }
 class SimilarityIndex;
 class TrackCollectionManager;
@@ -195,6 +198,8 @@ class Library: public QObject {
     /// andy-custom CP152 (Ctrl+T): the tag box for the selected songs of the focused
     /// track table.
     void slotTagSelectedTracks();
+    /// andy-custom IDEA-36: one-off "stem and original agree" sync, preview first.
+    void slotSyncStemPairs();
     /// andy-custom CP152: re-read the outbox ("Unsynced (N)"), e.g. after a box push.
     void slotRefreshUnsynced();
     void onSkinLoadFinished();
@@ -280,6 +285,8 @@ class Library: public QObject {
     UnsyncedFeature* m_pUnsyncedFeature = nullptr; // andy-custom CP152
     mixxx::bpmapproval::Store* m_pBpmApproval = nullptr; // andy-custom CP162, child QObject
     mixxx::bargrid::Store* m_pBarGrid = nullptr; // andy-custom IDEA-29, child QObject
+    mixxx::stempair::Follower* m_pStemPairFollower = nullptr; // andy-custom IDEA-36, child
+    bool m_approvingGrid = false; // IDEA-36: approveGrid() follows itself
     std::unique_ptr<LyricsIndex> m_pLyricsIndex;
     AnalysisFeature* m_pAnalysisFeature;
     BrowseFeature* m_pBrowseFeature;

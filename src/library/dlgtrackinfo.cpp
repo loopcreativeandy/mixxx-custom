@@ -1,3 +1,4 @@
+#include "library/stempairfollower.h"
 #include "library/dlgtrackinfo.h"
 
 #include <QScrollArea>
@@ -641,7 +642,11 @@ void DlgTrackInfo::saveTrack() {
     // synchronized with the track. Otherwise the track has not been modified and
     // both members must remain valid. Do not use std::move() for passing arguments!
     // Else triggering apply twice in quick succession might clear the metadata.
+    const auto before = mixxx::stempair::snapshotOf(*m_pLoadedTrack); // IDEA-36
     m_pLoadedTrack->replaceRecord(m_trackRecord, m_pBeatsClone);
+    if (auto* pFollower = mixxx::stempair::Follower::instance()) {
+        pFollower->userEdited(m_pLoadedTrack, before);
+    }
 }
 
 void DlgTrackInfo::clear() {

@@ -37,6 +37,7 @@
 #include "broadcast/broadcastmanager.h"
 #endif
 #include "control/controlindicatortimer.h"
+#include "library/stempairfollower.h"
 #include "library/crowdrating/crowdratingsession.h"
 #include "library/boxsync/boxsync.h"
 #include "library/settracklistwatcher.h"
@@ -374,6 +375,30 @@ void MixxxMainWindow::initialize() {
         m_pLoopUndo->setTrack(i,
                 PlayerInfo::instance().getTrackInfo(
                         QStringLiteral("[Channel%1]").arg(i + 1)));
+    }
+    // andy-custom IDEA-36: Andy's grid / key edits on a deck reach the other half
+    // of a stem/original pair; its notices go to the deck notice line.
+    if (auto* pFollower = mixxx::stempair::Follower::instance()) {
+        connect(&PlayerInfo::instance(),
+                &PlayerInfo::trackChanged,
+                pFollower,
+                [pFollower](const QString& group, TrackPointer pNewTrack, TrackPointer) {
+                    if (group.startsWith(QStringLiteral("[Channel"))) {
+                        pFollower->watchDeck(group, pNewTrack);
+                    }
+                });
+        for (int i = 0; i < m_pLoopUndo->deckCount(); ++i) {
+            const QString group = QStringLiteral("[Channel%1]").arg(i + 1);
+            pFollower->watchDeck(group, PlayerInfo::instance().getTrackInfo(group));
+        }
+        connect(pFollower,
+                &mixxx::stempair::Follower::notice,
+                this,
+                [this](const QString& text) {
+                    if (m_pCrowdRatingSession) {
+                        m_pCrowdRatingSession->showNotice(text, QColor(0x4A, 0x90, 0xD9));
+                    }
+                });
     }
     // andy-custom CP130: playing a recorded set marks its songs played as the
     // play position reaches them.
@@ -1144,6 +1169,11 @@ void MixxxMainWindow::connectMenuBar() {
                 &WMainMenuBar::tagSelectedTracks,
                 m_pCoreServices->getLibrary().get(),
                 &Library::slotTagSelectedTracks,
+                Qt::UniqueConnection);
+        connect(m_pMenuBar,
+                &WMainMenuBar::syncStemPairs,
+                m_pCoreServices->getLibrary().get(),
+                &Library::slotSyncStemPairs,
                 Qt::UniqueConnection);
     }
 

@@ -642,14 +642,19 @@ GridCopyResult copyGridToCounterpart(Track& target,
         target.setBpmLocked(sourceLocked);
     }
     if (copyKey) {
-        const Keys sourceKeys = source.getKeys();
-        if (sourceKeys.getGlobalKey() != track::io::key::INVALID &&
-                target.getKeys().getGlobalKey() != sourceKeys.getGlobalKey()) {
-            target.setKeys(sourceKeys);
-            result.keyCopied = true;
-        }
+        result.keyCopied = copyKeyToCounterpart(target, source);
     }
     return result;
+}
+
+bool copyKeyToCounterpart(Track& target, const Track& source) {
+    const Keys sourceKeys = source.getKeys();
+    if (sourceKeys.getGlobalKey() == track::io::key::INVALID ||
+            target.getKeys().getGlobalKey() == sourceKeys.getGlobalKey()) {
+        return false;
+    }
+    target.setKeys(sourceKeys);
+    return true;
 }
 
 QString stemCoverDirectory(const QString& settingsPath) {

@@ -2,9 +2,15 @@
 
 #include <QApplication>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProgressDialog>
+#include <QVBoxLayout>
 
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
@@ -43,6 +49,7 @@
 #include "library/boxsync/boxsync.h"
 #include "library/bargrid/bargridstore.h"
 #include "library/bpmapproval/bpmapproval.h"
+#include "library/stempairfollower.h"
 #include "library/trackedits/dlgtagtracks.h"
 #include "library/trackedits/trackeditlog.h"
 #include "library/traktor/traktorfeature.h"
@@ -138,6 +145,11 @@ Library::Library(
     // andy-custom (IDEA-29): bar grid table (ONEs, Not 4/4, grid approval) + cache.
     m_pBarGrid = new mixxx::bargrid::Store(
             m_pTrackCollectionManager->internalCollection()->database(), this);
+    // andy-custom IDEA-36: stem <-> original follow each other's grid / key / approval.
+    m_pStemPairFollower = new mixxx::stempair::Follower(
+            m_pTrackCollectionManager->internalCollection()->database(),
+            m_pTrackCollectionManager,
+            this);
 
     // TODO(rryan) -- turn this construction / adding of features into a static
     // method or something -- CreateDefaultLibrary
@@ -752,6 +764,96 @@ TrackPointerList Library::selectedTracksForShortcut(QWidget** ppView) const {
     return tracks;
 }
 
+void Library::slotSyncStemPairs() {
+    // Andy 2026-12-07: "I don't wanna have discrepancies between them".
+    QWidget* pParent = QApplication::activeWindow();
+    if (!m_pStemPairFollower) {
+        return;
+    }
+    const QList<mixxx::stempair::SyncStep> steps = mixxx::stempair::planSync(
+            mixxx::stempair::loadPairs(
+                    m_pTrackCollectionManager->internalCollection()->database()));
+    const QString title = tr("Sync Stems With Their Originals");
+    if (steps.isEmpty()) {
+        QMessageBox::information(pParent,
+                title,
+                tr("Every stem already has the same BPM and key as its original."));
+        return;
+    }
+    QStringList lines;
+    lines.reserve(steps.size());
+    for (const auto& step : steps) {
+        lines.append(step.line);
+    }
+    QDialog dialog(pParent);
+    dialog.setWindowTitle(title);
+    auto* pLayout = new QVBoxLayout(&dialog);
+    auto* pLabel = new QLabel(
+            tr("%n stem/original pair(s) differ. Each line: the song, the half that "
+               "changes, old -> new. The approved half wins (both approved: the newer "
+               "approval, neither: the original). Only BPM / beat grid / key change - "
+               "cues, loops and tags stay.",
+                    "",
+                    static_cast<int>(steps.size())),
+            &dialog);
+    pLabel->setWordWrap(true);
+    pLayout->addWidget(pLabel);
+    auto* pList = new QPlainTextEdit(lines.join(QChar('\n')), &dialog);
+    pList->setReadOnly(true);
+    pList->setLineWrapMode(QPlainTextEdit::NoWrap);
+    pList->setMinimumSize(760, 420);
+    pLayout->addWidget(pList);
+    auto* pButtons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    pButtons->addButton(tr("Sync %n pair(s)", "", static_cast<int>(steps.size())),
+            QDialogButtonBox::AcceptRole);
+    connect(pButtons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(pButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    pLayout->addWidget(pButtons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    // Lining a pair up decodes both files the first time (then it's cached), so
+    // this takes a moment per pair.
+    QProgressDialog progress(tr("Syncing stems with their originals..."),
+            tr("Stop"),
+            0,
+            static_cast<int>(steps.size()),
+            pParent);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    int done = 0;
+    for (const auto& step : steps) {
+        if (progress.wasCanceled()) {
+            break;
+        }
+        progress.setValue(done);
+        QCoreApplication::processEvents();
+        const TrackPointer pWinner = m_pTrackCollectionManager->getTrackById(step.winner);
+        if (pWinner) {
+            // Approved winner -> both halves approved; otherwise only copied.
+            const auto* pStore = mixxx::bpmapproval::Store::instance();
+            const bool winnerApproved = pStore &&
+                    pStore->isApproved(pWinner->getId(), pWinner->getBpm());
+            m_pStemPairFollower->follow(pWinner,
+                    step.grid,
+                    step.key,
+                    winnerApproved,
+                    false,
+                    pWinner->getBeats(),
+                    false);
+        }
+        ++done;
+    }
+    progress.setValue(static_cast<int>(steps.size()));
+    QMessageBox::information(pParent,
+            title,
+            tr("%1 of %2 pair(s) synced. A pair that couldn't be lined up is in the "
+               "log (mixxx.log, StemPairFollower) - use Import From Original Track there.")
+                    .arg(done)
+                    .arg(steps.size()));
+}
+
 void Library::slotTagSelectedTracks() {
     QWidget* pView = nullptr;
     const TrackPointerList tracks = selectedTracksForShortcut(&pView);
@@ -864,6 +966,11 @@ int Library::approveBpm(const TrackPointerList& tracks, bool approve, QWidget* p
     }
     if (approve) {
         slotRefreshUnsynced();
+        // IDEA-36: the other half of a stem/original pair gets it too.
+        // approveGrid() does that itself, with the grid approval.
+        if (!m_approvingGrid && m_pStemPairFollower) {
+            m_pStemPairFollower->followApproval(withBpm, false);
+        }
     }
     return static_cast<int>(bpms.size());
 }
@@ -881,7 +988,10 @@ int Library::approveGrid(const TrackPointerList& tracks, bool approve, QWidget* 
     if (approve) {
         // A correct grid implies a correct BPM (Andy 2026-12-05 10:28).
         // approveBpm() shows its own warning when the outbox / DB fails.
-        if (approveBpm(withBeats, true, pParent) == 0) {
+        m_approvingGrid = true;
+        const int approved = approveBpm(withBeats, true, pParent);
+        m_approvingGrid = false;
+        if (approved == 0) {
             return 0;
         }
     }
@@ -890,6 +1000,9 @@ int Library::approveGrid(const TrackPointerList& tracks, bool approve, QWidget* 
         if (mixxx::bargrid::setGridApproved(pTrack, approve)) {
             ++changed;
         }
+    }
+    if (approve && m_pStemPairFollower) {
+        m_pStemPairFollower->followApproval(withBeats, true); // IDEA-36
     }
     return changed;
 }

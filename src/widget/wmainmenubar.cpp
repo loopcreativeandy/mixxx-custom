@@ -317,6 +317,17 @@ void WMainMenuBar::initialize() {
     connect(pLibraryTagTracks, &QAction::triggered, this, &WMainMenuBar::tagSelectedTracks);
     pLibraryMenu->addAction(pLibraryTagTracks);
 
+    // andy-custom IDEA-36: one-off sync of stems that disagree with their original.
+    QString syncStemsTitle = tr("Sync Stems With Their &Originals...");
+    QString syncStemsText = tr(
+            "Lists every stem whose BPM or key differs from its original track, then "
+            "gives both halves the same BPM, beat grid and key (approved half wins).");
+    auto* pLibrarySyncStems = new QAction(syncStemsTitle, this);
+    pLibrarySyncStems->setStatusTip(syncStemsText);
+    pLibrarySyncStems->setWhatsThis(buildWhatsThis(syncStemsTitle, syncStemsText));
+    connect(pLibrarySyncStems, &QAction::triggered, this, &WMainMenuBar::syncStemPairs);
+    pLibraryMenu->addAction(pLibrarySyncStems);
+
     addMenu(pLibraryMenu);
 
 #if defined(__APPLE__)

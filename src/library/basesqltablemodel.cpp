@@ -16,6 +16,7 @@
 #include "track/track.h"
 #include "track/trackmetadata.h"
 #include "util/assert.h"
+#include "library/stempairfollower.h"
 #include "util/datetime.h"
 #include "util/db/dbconnection.h"
 #include "util/duration.h"
@@ -733,7 +734,12 @@ bool BaseSqlTableModel::setTrackValueForColumn(
     } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_COMMENT) == column) {
         pTrack->setComment(value.toString());
     } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_BPM) == column) {
+        // IDEA-36: Andy's BPM on one half of a stem/original pair -> the other.
+        const auto before = mixxx::stempair::snapshotOf(*pTrack);
         pTrack->trySetBpm(static_cast<double>(value.toDouble()));
+        if (auto* pFollower = mixxx::stempair::Follower::instance()) {
+            pFollower->userEdited(pTrack, before);
+        }
     } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYED) == column) {
         // Update both the played flag and the number of times played
         pTrack->updatePlayCounter(value.toBool());
@@ -759,9 +765,13 @@ bool BaseSqlTableModel::setTrackValueForColumn(
         StarRating starRating = value.value<StarRating>();
         pTrack->setRating(starRating.starCount());
     } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_KEY) == column) {
+        const auto before = mixxx::stempair::snapshotOf(*pTrack); // IDEA-36
         pTrack->setKeyText(
                 value.toString(),
                 mixxx::track::io::key::USER);
+        if (auto* pFollower = mixxx::stempair::Follower::instance()) {
+            pFollower->userEdited(pTrack, before);
+        }
     } else if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_BPM_LOCK) == column) {
         pTrack->setBpmLocked(value.toBool());
     } else {

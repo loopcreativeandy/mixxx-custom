@@ -174,6 +174,10 @@ GridCopyResult copyGridToCounterpart(Track& target,
         double offsetSeconds,
         bool copyKey = true);
 
+/// IDEA-36: the source's key onto the target if the source has one and it
+/// differs. true = the target's key changed.
+bool copyKeyToCounterpart(Track& target, const Track& source);
+
 /// Outcome of copyCoverFromOriginal().
 enum class CoverCopyResult {
     /// The target now shows the source's cover.
