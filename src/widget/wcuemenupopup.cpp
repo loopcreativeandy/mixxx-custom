@@ -175,6 +175,22 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
         });
     }
 
+    // andy-custom A4: checked / unchecked (faded) for plain cues without a type.
+    m_pCheckedCue = std::make_unique<QPushButton>(QString::fromUtf8("\xE2\x9C\x93"), this); // ✓
+    m_pCheckedCue->setFixedSize(26, 22);
+    m_pCheckedCue->setObjectName(QStringLiteral("CueCheckedButton"));
+    m_pCheckedCue->setCheckable(true);
+    m_pCheckedCue->setToolTip(tr("Checked (hotcue + Enter)") + "\n\n" +
+            tr("An unchecked cue without a type is drawn faded. Setting a type "
+               "checks it too."));
+    connect(m_pCheckedCue.get(), &QPushButton::clicked, this, [this]() {
+        VERIFY_OR_DEBUG_ASSERT(m_pCue != nullptr) {
+            return;
+        }
+        mixxx::bargrid::setUnchecked(m_pCue.get(), !mixxx::bargrid::isUnchecked(*m_pCue));
+        slotUpdate();
+    });
+
     QHBoxLayout* pLabelLayout = new QHBoxLayout();
     pLabelLayout->addWidget(m_pCueNumber.get());
     pLabelLayout->addStretch(1);
@@ -186,6 +202,8 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     for (const auto& pButton : m_pMarkerButtons) {
         pMarkerLayout->addWidget(pButton.get());
     }
+    pMarkerLayout->addSpacing(6);
+    pMarkerLayout->addWidget(m_pCheckedCue.get());
     pMarkerLayout->addStretch(1);
 
     QVBoxLayout* pLeftLayout = new QVBoxLayout();
@@ -265,8 +283,8 @@ void WCueMenuPopup::slotUpdate() {
         // andy-custom CP142: the anti-loop marker is not part of the
         // editable label; the toggle button shows it instead.
         // IDEA-29: same for the ONE / key-change / tempo-change markers.
-        m_pEditLabel->setText(mixxx::bargrid::plainLabel(
-                andyantiloop::plainLabel(m_pCue->getLabel())));
+        m_pEditLabel->setText(mixxx::bargrid::withoutUncheckedMark(mixxx::bargrid::plainLabel(
+                andyantiloop::plainLabel(m_pCue->getLabel()))));
         m_pColorPicker->setSelectedColor(m_pCue->getColor());
         m_pSavedLoopCue->setChecked(m_pCue->getType() == mixxx::CueType::Loop);
         // CP146: only saved loops can be anti-loops; hidden otherwise.
@@ -275,6 +293,10 @@ void WCueMenuPopup::slotUpdate() {
         // IDEA-29: only plain hotcues can be markers.
         const bool plainHotcue = m_pCue->getType() == mixxx::CueType::HotCue;
         const auto currentKind = mixxx::bargrid::markerKindOf(m_pCue->getLabel());
+        // A4: "checked" toggle for plain cues without a type.
+        m_pCheckedCue->setVisible(
+                plainHotcue && currentKind == mixxx::bargrid::MarkerKind::None);
+        m_pCheckedCue->setChecked(!mixxx::bargrid::isUnchecked(*m_pCue));
         for (int i = 0; i < mixxx::bargrid::kMarkerKindCount; ++i) {
             m_pMarkerButtons[i]->setVisible(plainHotcue);
             m_pMarkerButtons[i]->setChecked(
@@ -301,6 +323,9 @@ void WCueMenuPopup::slotEditLabel() {
         // andy-custom IDEA-29: keep the marker symbol in front.
         m_pCue->setLabel(mixxx::bargrid::markedLabel(
                 markerKind, m_pEditLabel->text().trimmed()));
+    } else if (mixxx::bargrid::isUnchecked(*m_pCue)) {
+        // andy-custom A4: keep the unchecked mark in front.
+        m_pCue->setLabel(mixxx::bargrid::uncheckedLabel(m_pEditLabel->text().trimmed()));
     } else {
         m_pCue->setLabel(m_pEditLabel->text());
     }

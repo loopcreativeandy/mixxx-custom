@@ -14,6 +14,7 @@
 #include "waveform/widgets/waveformwidgetabstract.h"
 #include "widget/wcuemenupopup.h"
 #include "widget/wglwidget.h"
+#include "track/bargrid.h"
 
 WWaveformViewer::WWaveformViewer(
         const QString& group,
@@ -413,7 +414,7 @@ void WWaveformViewer::highlightMark(WaveformMarkPointer pMark) {
 void WWaveformViewer::unhighlightMark(WaveformMarkPointer pMark) {
     auto pCue = getCuePointerFromCueMark(pMark);
     if (pCue) {
-        QColor originalColor = mixxx::RgbColor::toQColor(pCue->getColor());
+        QColor originalColor = mixxx::bargrid::displayColor(*pCue); // andy-custom A4
         pMark->setBaseColor(originalColor, m_dimBrightThreshold);
     }
 }

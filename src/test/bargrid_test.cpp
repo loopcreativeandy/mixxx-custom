@@ -545,6 +545,63 @@ TEST(BarGridTest, A4TypeKeys) {
     EXPECT_EQ(TypeKeyResult::NotHandled, applyTypeKey(nullptr, Qt::Key_C, kNoTypeColor));
 }
 
+TEST(BarGridTest, A4LoopEntryIsTheOneInside) {
+    CuePointer pLoop = cue(1, beatPos(8), QString(), CueType::Loop);
+    pLoop->setStartAndEndPosition(audio::FramePos(beatPos(8)), audio::FramePos(beatPos(24)));
+    // no ONE inside → loop start
+    EXPECT_EQ(audio::FramePos(beatPos(8)), loopEntryPosition(*pLoop, {pLoop}));
+    const QList<CuePointer> cues = {pLoop,
+            cue(2, beatPos(4), kOneMarker),                  // before the loop
+            cue(3, beatPos(16), kOneMarker),                 // inside (second)
+            cue(4, beatPos(12), kOneMarker + QStringLiteral(" x")), // inside (first)
+            cue(5, beatPos(10), kChorusMarker),              // inside, not a ONE
+            cue(6, beatPos(24), kOneMarker)};                // at the end = outside
+    EXPECT_EQ(audio::FramePos(beatPos(12)), loopEntryPosition(*pLoop, cues));
+    // a ONE exactly on the loop start counts
+    EXPECT_EQ(audio::FramePos(beatPos(8)),
+            loopEntryPosition(*pLoop, {pLoop, cue(2, beatPos(8), kOneMarker)}));
+    // a plain cue isn't a loop: its own position
+    const CuePointer pPlain = cue(7, beatPos(30));
+    EXPECT_EQ(audio::FramePos(beatPos(30)), loopEntryPosition(*pPlain, cues));
+}
+
+TEST(BarGridTest, A4UncheckedCues) {
+    const CuePointer pCue = cue(2, beatPos(8), QStringLiteral("sync"));
+    EXPECT_FALSE(isUnchecked(*pCue));
+    ASSERT_TRUE(setUnchecked(pCue.get(), true));
+    EXPECT_EQ(kUncheckedMark + QStringLiteral(" sync"), pCue->getLabel());
+    EXPECT_TRUE(isUnchecked(*pCue));
+    EXPECT_FALSE(setUnchecked(pCue.get(), true)); // no double mark
+    EXPECT_EQ(MarkerKind::None, markerKindOf(pCue->getLabel()));
+    // faded only on screen: the stored colour stays
+    pCue->setColor(kNoTypeColor);
+    EXPECT_EQ(kNoTypeColor, pCue->getColor());
+    EXPECT_NE(RgbColor::toQColor(kNoTypeColor), displayColor(*pCue));
+    EXPECT_EQ(fadedColor(RgbColor::toQColor(kNoTypeColor)), displayColor(*pCue));
+    // Enter in the type window checks it
+    EXPECT_EQ(TypeKeyResult::Checked, applyTypeKey(pCue.get(), Qt::Key_Return, kNoTypeColor));
+    EXPECT_EQ(QStringLiteral("sync"), pCue->getLabel());
+    EXPECT_EQ(RgbColor::toQColor(kNoTypeColor), displayColor(*pCue));
+    // a type checks it too, and un-typing doesn't bring the mark back
+    setUnchecked(pCue.get(), true);
+    applyTypeKey(pCue.get(), Qt::Key_P, kNoTypeColor);
+    EXPECT_EQ(kPhraseMarker + QStringLiteral(" sync"), pCue->getLabel());
+    EXPECT_FALSE(isUnchecked(*pCue));
+    EXPECT_FALSE(setUnchecked(pCue.get(), true)); // typed cues are always checked
+    setMarker(pCue.get(), MarkerKind::None, kNoTypeColor);
+    EXPECT_EQ(QStringLiteral("sync"), pCue->getLabel());
+    // empty label
+    const CuePointer pEmpty = cue(3, beatPos(8));
+    setUnchecked(pEmpty.get(), true);
+    EXPECT_EQ(kUncheckedMark, pEmpty->getLabel());
+    setUnchecked(pEmpty.get(), false);
+    EXPECT_EQ(QString(), pEmpty->getLabel());
+    // loops are never "unchecked" (white/green says it)
+    const CuePointer pLoop = cue(4, beatPos(8), kUncheckedMark, CueType::Loop);
+    EXPECT_FALSE(isUnchecked(*pLoop));
+    EXPECT_FALSE(setUnchecked(pLoop.get(), false));
+}
+
 TEST(BarGridTest, FirstCueBecomesSoftOne) {
     const BeatsPointer pBeats = grid();
     // nothing set → the cue (main cue / hotcue 3) becomes a soft ONE

@@ -101,6 +101,7 @@ class WCueMenuPopup : public QWidget {
     std::unique_ptr<QPushButton> m_pAntiLoopCue; // andy-custom CP142
     // andy-custom IDEA-29 step 3 / A4: marker toggles (index = bargrid::MarkerKind - 1)
     std::unique_ptr<QPushButton> m_pMarkerButtons[mixxx::bargrid::kMarkerKindCount];
+    std::unique_ptr<QPushButton> m_pCheckedCue; // andy-custom A4
     /// The color an un-flagged marker cue gets back.
     mixxx::RgbColor defaultHotcueColor() const;
     UserSettingsPointer m_pAndyConfig; // andy-custom CP146: loop color on un-mark

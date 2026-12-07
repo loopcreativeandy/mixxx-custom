@@ -693,6 +693,7 @@ void CueControl::loadCuesFromTrack() {
                 pControl->setPosition(pos.startPosition);
                 pControl->setEndPosition(pos.endPosition);
                 pControl->setColor(pCue->getColor());
+                pControl->setUnchecked(mixxx::bargrid::isUnchecked(*pCue)); // andy-custom A4
                 pControl->setType(pCue->getType());
             }
             // Add the hotcue to the list of active hotcues
@@ -958,12 +959,15 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
     const mixxx::RgbColor color = andycuecolor::newCueColor(
             getConfig(), cueType == mixxx::CueType::Loop, hotcueIndex);
 
-    m_pLoadedTrack->createAndAddCue(
+    const CuePointer pNewCue = m_pLoadedTrack->createAndAddCue(
             cueType,
             hotcueIndex,
             cueStartPosition,
             cueEndPosition,
             color);
+    // andy-custom A4: a new plain hotcue is unchecked (faded) until he types it
+    // or confirms it with Enter in the type window.
+    mixxx::bargrid::setUnchecked(pNewCue.get(), true);
 
     // Note: createAndAddCue() emits cuesUpdated() connected to loadCuesFromTrack()
     // updating pControl with the created Cue.
@@ -990,11 +994,30 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
     }
 }
 
+mixxx::audio::FramePos CueControl::loopEntryPosition(const CuePointer& pLoopCue) {
+    if (!pLoopCue) {
+        return mixxx::audio::kInvalidFramePos;
+    }
+    QList<CuePointer> cues;
+    {
+        auto lock = lockMutex(&m_trackMutex);
+        if (m_pLoadedTrack) {
+            cues = m_pLoadedTrack->getCuePoints();
+        }
+    }
+    return mixxx::bargrid::loopEntryPosition(*pLoopCue, cues);
+}
+
 void CueControl::hotcueGoto(HotcueControl* pControl, double value) {
     if (value <= 0) {
         return;
     }
-    const mixxx::audio::FramePos position = pControl->getPosition();
+    mixxx::audio::FramePos position = pControl->getPosition();
+    // andy-custom A4: a saved loop with a ONE inside starts at that ONE.
+    const CuePointer pCue = pControl->getCue();
+    if (pCue && pCue->getType() == mixxx::CueType::Loop) {
+        position = loopEntryPosition(pCue);
+    }
     if (position.isValid()) {
         seekAbs(position);
     }
@@ -1054,7 +1077,7 @@ void CueControl::hotcueGotoAndLoop(HotcueControl* pControl, double value) {
     }
 
     if (pCue->getType() == mixxx::CueType::Loop) {
-        seekAbs(startPosition);
+        seekAbs(loopEntryPosition(pCue)); // andy-custom A4: the ONE inside
         setCurrentSavedLoopControlAndActivate(pControl);
     } else if (pCue->getType() == mixxx::CueType::HotCue) {
         seekAbs(startPosition);
@@ -1147,16 +1170,27 @@ void CueControl::hotcueActivate(HotcueControl* pControl, double value, HotcueSet
                 case mixxx::CueType::HotCue:
                     hotcueGoto(pControl, value);
                     break;
-                case mixxx::CueType::Loop:
+                case mixxx::CueType::Loop: {
+                    // andy-custom A4: when activating jumps back (playhead behind
+                    // the loop end), land on the loop's ONE, not its start.
+                    const Cue::StartAndEndPositions pos = pCue->getStartAndEndPosition();
+                    const mixxx::audio::FramePos now = frameInfo().currentPosition;
+                    const bool behindEnd = pos.endPosition.isValid() && now.isValid() &&
+                            now > pos.endPosition;
+                    bool activating = true;
                     if (m_pCurrentSavedLoopControl != pControl) {
                         setCurrentSavedLoopControlAndActivate(pControl);
                     } else {
                         bool loopActive = pControl->getStatus() ==
                                 HotcueControl::Status::Active;
-                        Cue::StartAndEndPositions pos = pCue->getStartAndEndPosition();
+                        activating = !loopActive;
                         setLoop(pos.startPosition, pos.endPosition, !loopActive);
                     }
-                    break;
+                    const mixxx::audio::FramePos entry = loopEntryPosition(pCue);
+                    if (activating && behindEnd && entry != pos.startPosition) {
+                        seekAbs(entry);
+                    }
+                } break;
                 default:
                     DEBUG_ASSERT(!"Invalid CueType!");
                 }
@@ -1182,8 +1216,11 @@ void CueControl::hotcueActivatePreview(HotcueControl* pControl, double value) {
     if (value > 0) {
         if (m_currentlyPreviewingIndex != index) {
             pControl->cachePreviewingStartState();
-            const mixxx::audio::FramePos position = pControl->getPreviewingPosition();
             mixxx::CueType type = pControl->getPreviewingType();
+            // andy-custom A4: a loop with a ONE inside previews from that ONE.
+            const mixxx::audio::FramePos position = type == mixxx::CueType::Loop
+                    ? loopEntryPosition(pCue)
+                    : pControl->getPreviewingPosition();
             if (type != mixxx::CueType::Invalid && position.isValid()) {
                 updateCurrentlyPreviewingIndex(index);
                 m_bypassCueSetByPlay = true;
@@ -1201,7 +1238,14 @@ void CueControl::hotcueActivatePreview(HotcueControl* pControl, double value) {
         }
     } else if (m_currentlyPreviewingIndex == index) {
         // This is a release of a previewing hotcue
-        const mixxx::audio::FramePos position = pControl->getPreviewingPosition();
+        // andy-custom A4: back to the loop's ONE (where the preview started).
+        mixxx::audio::FramePos position =
+                pControl->getPreviewingType() == mixxx::CueType::Loop
+                ? loopEntryPosition(pCue)
+                : mixxx::audio::kInvalidFramePos;
+        if (!position.isValid()) {
+            position = pControl->getPreviewingPosition();
+        }
         updateCurrentlyPreviewingIndex(Cue::kNoHotCue);
         m_pPlay->set(0.0);
         if (position.isValid()) {
@@ -2574,6 +2618,9 @@ HotcueControl::HotcueControl(const QString& group, int hotcueIndex)
 
     m_hotcueType = std::make_unique<ControlObject>(keyForControl(QStringLiteral("type")));
     m_hotcueType->setReadOnly();
+    m_hotcueUnchecked = std::make_unique<ControlObject>(
+            keyForControl(QStringLiteral("andy_unchecked")));
+    m_hotcueUnchecked->setReadOnly();
 
     // The rgba value  of the color assigned to this color.
     m_hotcueColor = std::make_unique<ControlObject>(keyForControl(QStringLiteral("color")));
@@ -2793,6 +2840,7 @@ void HotcueControl::setCue(const CuePointer& pCue) {
     setEndPosition(pos.endPosition);
     // qDebug() << "HotcueControl::setCue";
     setColor(pCue->getColor());
+    setUnchecked(mixxx::bargrid::isUnchecked(*pCue)); // andy-custom A4
     setStatus((pCue->getType() == mixxx::CueType::Invalid)
                     ? HotcueControl::Status::Empty
                     : HotcueControl::Status::Set);
@@ -2812,10 +2860,15 @@ void HotcueControl::setColor(mixxx::RgbColor::optional_t newColor) {
     }
 }
 
+void HotcueControl::setUnchecked(bool unchecked) {
+    m_hotcueUnchecked->forceSet(unchecked ? 1.0 : 0.0);
+}
+
 void HotcueControl::resetCue() {
     // clear pCue first because we have a null check for valid data else where
     // in the code
     m_pCue.reset();
+    setUnchecked(false);
     setPosition(mixxx::audio::kInvalidFramePos);
     setEndPosition(mixxx::audio::kInvalidFramePos);
     setType(mixxx::CueType::Invalid);

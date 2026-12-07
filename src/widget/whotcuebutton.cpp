@@ -18,6 +18,7 @@
 #include "util/valuetransformer.h"
 #include "widget/controlwidgetconnection.h"
 #include "widget/wbasewidget.h"
+#include "track/bargrid.h"
 
 namespace {
 constexpr int kDefaultDimBrightThreshold = 127;
@@ -84,6 +85,17 @@ void WHotcueButton::setup(const QDomNode& node, const SkinContext& context) {
             ControlFlag::NoAssertIfMissing);
     m_pCoColor->connectValueChanged(this, &WHotcueButton::slotColorChanged);
     slotColorChanged(m_pCoColor->get());
+
+    // andy-custom A4: unchecked plain cue → faded pad
+    m_pCoUnchecked = make_parented<ControlProxy>(
+            createConfigKey(QStringLiteral("andy_unchecked")),
+            this,
+            ControlFlag::NoAssertIfMissing);
+    m_pCoUnchecked->connectValueChanged(this, [this](double value) {
+        m_unchecked = value > 0;
+        updateStyleSheet();
+    });
+    m_unchecked = m_pCoUnchecked->get() > 0;
 
     // andy-custom CP146: anti-loop look (faint when off, striped when armed)
     m_pCoAntiLoop = make_parented<ControlProxy>(
@@ -282,12 +294,11 @@ void WHotcueButton::updateStyleSheet() {
     // same color.
     QString background;
     if (m_antiLoopState == 1) {
-        const QColor base(0x1c, 0x1c, 0x1c);
-        constexpr double kTint = 0.3;
-        cueColor = QColor::fromRgbF(
-                static_cast<float>(base.redF() * (1 - kTint) + m_cueColor.redF() * kTint),
-                static_cast<float>(base.greenF() * (1 - kTint) + m_cueColor.greenF() * kTint),
-                static_cast<float>(base.blueF() * (1 - kTint) + m_cueColor.blueF() * kTint));
+        cueColor = mixxx::bargrid::fadedColor(m_cueColor, 0.3f, QColor(0x1c, 0x1c, 0x1c));
+        background = cueColor.name();
+    } else if (m_unchecked) {
+        // andy-custom A4: unchecked plain cue = faded, like on the waveform.
+        cueColor = mixxx::bargrid::fadedColor(m_cueColor);
         background = cueColor.name();
     } else if (m_antiLoopState == 2) {
         background = QStringLiteral(
@@ -297,7 +308,7 @@ void WHotcueButton::updateStyleSheet() {
     } else {
         background = cueColor.name();
     }
-    m_bCueColorDimmed = m_antiLoopState != 0 ||
+    m_bCueColorDimmed = m_antiLoopState != 0 || m_unchecked ||
             Color::isDimColorCustom(cueColor, m_cueColorDimThreshold);
 
     QString style =

@@ -3,6 +3,7 @@
 #include "moc_waveformrendermarkbase.cpp"
 #include "track/track.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
+#include "track/bargrid.h"
 
 WaveformRenderMarkBase::WaveformRenderMarkBase(
         WaveformWidgetRenderer* pWaveformWidgetRenderer,
@@ -70,7 +71,7 @@ void WaveformRenderMarkBase::updateMarksFromCues() {
         }
 
         QString newLabel = pCue->getLabel();
-        QColor newColor = mixxx::RgbColor::toQColor(pCue->getColor());
+        QColor newColor = mixxx::bargrid::displayColor(*pCue); // andy-custom A4: faded = unchecked
         pMark->setText(newLabel);
         pMark->setBaseColor(newColor, dimBrightThreshold);
     }

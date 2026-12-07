@@ -1,6 +1,7 @@
 #include "engine/controls/cuecontrol.h"
 #include "test/signalpathtest.h"
 #include "track/antiloop.h"
+#include "track/bargrid.h"
 
 namespace {
 mixxx::audio::FrameDiff_t getBeatLengthFrames(TrackPointer pTrack) {
@@ -678,6 +679,54 @@ TEST_F(HotcueControlTest, SavedLoopGotoAndLoop) {
     EXPECT_DOUBLE_EQ(1.0, m_pLoopEnabled->get());
     EXPECT_FRAMEPOS_EQ_CONTROL(cuePosition, m_pLoopStartPosition);
     EXPECT_FRAMEPOS_EQ_CONTROL(cuePosition + loopLengthFrames, m_pLoopEndPosition);
+}
+
+// andy-custom A4 (Andy 2026-12-07): a ONE-marker hotcue inside a saved loop is
+// that loop's ONE - the loop's pad starts there instead of at the loop start.
+TEST_F(HotcueControlTest, A4LoopPadStartsAtTheOneInside) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    const mixxx::audio::FrameDiff_t beat = getBeatLengthFrames(pTrack);
+    const auto loopStart = mixxx::audio::FramePos(8 * beat);
+    const auto loopEnd = mixxx::audio::FramePos(24 * beat);
+    const auto one = mixxx::audio::FramePos(12 * beat);
+    pTrack->createAndAddCue(mixxx::CueType::Loop, 0, loopStart, loopEnd);
+    CuePointer pOne = pTrack->createAndAddCue(
+            mixxx::CueType::HotCue, 1, one, mixxx::audio::kInvalidFramePos);
+    pOne->setLabel(mixxx::bargrid::kOneMarker);
+    ProcessBuffer();
+
+    // goto-and-loop (controller pad when the deck is not audible)
+    setCurrentFramePosition(mixxx::audio::kStartFramePos);
+    ProcessBuffer();
+    m_pHotcue1GotoAndLoop->set(1);
+    m_pHotcue1GotoAndLoop->set(0);
+    ProcessBuffer();
+    EXPECT_LE(one, currentFramePosition());
+    EXPECT_GT(one + beat, currentFramePosition());
+    EXPECT_DOUBLE_EQ(1.0, m_pLoopEnabled->get());
+    EXPECT_FRAMEPOS_EQ_CONTROL(loopStart, m_pLoopStartPosition); // the loop itself is unchanged
+    EXPECT_FRAMEPOS_EQ_CONTROL(loopEnd, m_pLoopEndPosition);
+
+    // plain goto on the loop pad
+    m_pLoopEnabled->set(0);
+    setCurrentFramePosition(mixxx::audio::kStartFramePos);
+    ProcessBuffer();
+    m_pHotcue1Goto->set(1);
+    m_pHotcue1Goto->set(0);
+    ProcessBuffer();
+    EXPECT_LE(one, currentFramePosition());
+    EXPECT_GT(one + beat, currentFramePosition());
+
+    // without the ONE marker: loop start as before
+    pOne->setLabel(QString());
+    ProcessBuffer();
+    setCurrentFramePosition(mixxx::audio::kStartFramePos);
+    ProcessBuffer();
+    m_pHotcue1GotoAndLoop->set(1);
+    m_pHotcue1GotoAndLoop->set(0);
+    ProcessBuffer();
+    EXPECT_LE(loopStart, currentFramePosition());
+    EXPECT_GT(loopStart + beat, currentFramePosition());
 }
 
 TEST_F(HotcueControlTest, SavedLoopStatus) {

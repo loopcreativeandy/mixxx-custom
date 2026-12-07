@@ -102,6 +102,8 @@ class HotcueControl : public QObject {
     void setAntiLoopState(int state);
 
     void setColor(mixxx::RgbColor::optional_t newColor);
+    /// andy-custom A4: read-only hotcue_X_andy_unchecked (1 = faded pad on screen).
+    void setUnchecked(bool unchecked);
     mixxx::RgbColor::optional_t getColor() const;
 
     /// Used for caching the preview state of this hotcue control
@@ -175,6 +177,7 @@ class HotcueControl : public QObject {
     std::unique_ptr<ControlObject> m_pHotcueAntiLoop; // andy-custom CP146
     std::unique_ptr<ControlObject> m_hotcueType;
     std::unique_ptr<ControlObject> m_hotcueColor;
+    std::unique_ptr<ControlObject> m_hotcueUnchecked; // andy-custom A4
     // Hotcue button controls
     std::unique_ptr<ControlPushButton> m_hotcueSet;
     std::unique_ptr<ControlPushButton> m_hotcueSetCue;
@@ -389,6 +392,8 @@ class CueControl : public EngineControl {
 
     // Must be locked when using the m_pLoadedTrack and it's properties
     QT_RECURSIVE_MUTEX m_trackMutex;
+    /// andy-custom A4: a saved loop's pad start = the first ❶ inside it, else its start.
+    mixxx::audio::FramePos loopEntryPosition(const CuePointer& pLoopCue);
     TrackPointer m_pLoadedTrack; // is written from an engine worker thread
 
     // andy-custom CP142: armed anti-loop cues of the loaded track (runtime

@@ -48,9 +48,11 @@ TEST_F(MarkerTypeWindowTest, OtherKeysAndModifiersCloseSilently) {
     EXPECT_FALSE(window.handleKey(Qt::Key_C, Qt::ShiftModifier)); // deck shortcut
     EXPECT_FALSE(window.isOpen());
     EXPECT_EQ(bg::MarkerKind::None, bg::markerKindOf(pTrack->findHotcueByIndex(2)->getLabel()));
-    // keypad Enter counts
+    // keypad Enter counts: checked
+    bg::setUnchecked(pTrack->findHotcueByIndex(2).get(), true);
     window.open(pTrack, 2, QStringLiteral("[Channel1]"));
     EXPECT_TRUE(window.handleKey(Qt::Key_Enter, Qt::KeypadModifier));
+    EXPECT_FALSE(bg::isUnchecked(*pTrack->findHotcueByIndex(2)));
     // no such hotcue → the window doesn't open
     window.open(pTrack, 5, QStringLiteral("[Channel1]"));
     EXPECT_FALSE(window.isOpen());

@@ -55,6 +55,8 @@ class WHotcueButton : public WPushButton {
     int m_hotcue;
     bool m_hoverCueColor;
     parented_ptr<ControlProxy> m_pCoColor;
+    parented_ptr<ControlProxy> m_pCoUnchecked; // andy-custom A4
+    bool m_unchecked = false;                  // andy-custom A4
     parented_ptr<ControlProxy> m_pCoType;
     parented_ptr<ControlProxy> m_pCoAntiLoop; // andy-custom CP146
     QColor m_cueColor;                        // andy-custom CP146

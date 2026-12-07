@@ -94,6 +94,28 @@ QString markedLabel(MarkerKind kind, const QString& plain);
 /// it still has its marker colour.
 bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor);
 
+// ---- A4 step 4: "unchecked" plain cues (Andy 2026-12-07 17:39: faded = unchecked).
+// Storage = a label mark (builder's call, spec §5): it travels with the cue
+// (stem import, B3, DB backup), needs no table and shows in official Mixxx
+// as a plain symbol. Typed cues are checked by definition; a new plain
+// hotcue starts unchecked until Enter in the type window / a type is set.
+inline const QString kUncheckedMark = QString::fromUtf8("\xE2\x97\x8C"); // U+25CC ◌
+
+/// True for a plain hotcue (no type) whose label carries the unchecked mark.
+bool isUnchecked(const Cue& cue);
+/// `label` with / without the unchecked mark in front (kept labels: "◌ sync").
+QString uncheckedLabel(const QString& label);
+QString withoutUncheckedMark(const QString& label);
+/// Marks a plain no-type hotcue (un)checked. False for loops / typed cues / no change.
+bool setUnchecked(Cue* pCue, bool unchecked);
+/// The faded look of an unchecked cue (rendering only; the stored colour stays).
+/// `keep` = share of the colour mixed into `base` (also the anti-loop "off" tint).
+QColor fadedColor(const QColor& color,
+        float keep = 0.45f,
+        const QColor& base = QColor(0x2A, 0x2A, 0x2A));
+/// What waveform / overview / on-screen pads draw for `cue`.
+QColor displayColor(const Cue& cue);
+
 /// A4 type window: what a key did to the hotcue that was just set.
 enum class TypeKeyResult {
     NotHandled, ///< not a type key for this cue: the window closes, the key goes on
@@ -104,6 +126,11 @@ enum class TypeKeyResult {
 /// Applies a type-window key to `pCue` (no modifiers: the caller filters).
 /// Letters only type plain hotcues; Enter/Return marks loops safe / cues checked.
 TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor);
+
+/// A4 "loop with a ONE inside": where the loop's pad starts - the first ❶
+/// marker hotcue inside [loop start, loop end), else the loop start. Not a
+/// loop (or no valid range) → the cue's own position.
+audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues);
 
 /// One row of `andy_bar_grid` (see library/bargrid/bargridstore.h).
 struct Row {

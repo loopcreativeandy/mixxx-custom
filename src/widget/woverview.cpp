@@ -27,6 +27,7 @@
 #include "waveform/waveformwidgetfactory.h"
 #include "widget/controlwidgetconnection.h"
 #include "wskincolor.h"
+#include "track/bargrid.h"
 
 namespace {
 // Horizontal and vertical margin around the widget where we accept play pos dragging.
@@ -479,7 +480,7 @@ void WOverview::updateCues(const QList<CuePointer> &loadedCues) {
 
         if (pMark != nullptr && pMark->isValid() && pMark->isVisible()
             && pMark->getSamplePosition() != Cue::kNoPosition) {
-            QColor newColor = mixxx::RgbColor::toQColor(currentCue->getColor());
+            QColor newColor = mixxx::bargrid::displayColor(*currentCue); // andy-custom A4
             if (newColor != pMark->fillColor() || newColor != pMark->m_textColor) {
                 pMark->setBaseColor(newColor, m_dimBrightThreshold);
             }

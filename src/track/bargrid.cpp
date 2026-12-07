@@ -178,7 +178,8 @@ bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
         return false;
     }
     const MarkerKind previous = markerKindOf(pCue->getLabel());
-    const QString plain = plainLabel(pCue->getLabel());
+    // A4: a typed cue is checked by definition; un-typing keeps it checked.
+    const QString plain = plainLabel(withoutUncheckedMark(pCue->getLabel()));
     pCue->setLabel(markedLabel(kind, plain));
     if (const auto color = markerColor(kind)) {
         pCue->setColor(*color);
@@ -188,6 +189,53 @@ bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
         pCue->setColor(unflaggedColor);
     }
     return true;
+}
+
+bool isUnchecked(const Cue& cue) {
+    return cue.getType() == mixxx::CueType::HotCue && cue.getLabel().startsWith(kUncheckedMark);
+}
+
+QString withoutUncheckedMark(const QString& label) {
+    if (!label.startsWith(kUncheckedMark)) {
+        return label;
+    }
+    return label.mid(kUncheckedMark.size()).trimmed();
+}
+
+QString uncheckedLabel(const QString& label) {
+    const QString plain = withoutUncheckedMark(label);
+    return plain.isEmpty() ? kUncheckedMark : kUncheckedMark + QChar(' ') + plain;
+}
+
+bool setUnchecked(Cue* pCue, bool unchecked) {
+    if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
+            markerKindOf(pCue->getLabel()) != MarkerKind::None) {
+        return false;
+    }
+    const QString label = pCue->getLabel();
+    const QString wanted = unchecked ? uncheckedLabel(label) : withoutUncheckedMark(label);
+    if (wanted == label) {
+        return false;
+    }
+    pCue->setLabel(wanted);
+    return true;
+}
+
+QColor fadedColor(const QColor& color, float keep, const QColor& base) {
+    if (!color.isValid()) {
+        return color;
+    }
+    // Part way to the dark background: clearly "not done yet", still
+    // recognisable as its colour.
+    return QColor::fromRgbF(
+            static_cast<float>(base.redF() * (1 - keep) + color.redF() * keep),
+            static_cast<float>(base.greenF() * (1 - keep) + color.greenF() * keep),
+            static_cast<float>(base.blueF() * (1 - keep) + color.blueF() * keep));
+}
+
+QColor displayColor(const Cue& cue) {
+    const QColor color = mixxx::RgbColor::toQColor(cue.getColor());
+    return isUnchecked(cue) ? fadedColor(color) : color;
 }
 
 TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor) {
@@ -206,6 +254,7 @@ TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor)
         return TypeKeyResult::NotHandled;
     }
     if (enter) {
+        setUnchecked(pCue, false);
         return TypeKeyResult::Checked;
     }
     const MarkerKind kind = markerKindForKey(qtKey);
@@ -214,6 +263,27 @@ TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor)
     }
     setMarker(pCue, kind, unflaggedColor);
     return TypeKeyResult::Typed;
+}
+
+audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues) {
+    const Cue::StartAndEndPositions range = loop.getStartAndEndPosition();
+    if (loop.getType() != mixxx::CueType::Loop || !range.startPosition.isValid() ||
+            !range.endPosition.isValid()) {
+        return range.startPosition;
+    }
+    std::optional<audio::FramePos> first;
+    for (const CuePointer& pCue : cues) {
+        if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
+                markerKindOf(pCue->getLabel()) != MarkerKind::One) {
+            continue;
+        }
+        const audio::FramePos position = pCue->getPosition();
+        if (position.isValid() && position >= range.startPosition &&
+                position < range.endPosition && (!first || position < *first)) {
+            first = position;
+        }
+    }
+    return first.value_or(range.startPosition);
 }
 
 bool hasNoOnesTag(const QString& comment) {
