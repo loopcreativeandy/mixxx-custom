@@ -20,6 +20,7 @@
 #include "test/librarytest.h"
 #include "track/beats.h"
 #include "track/cue.h"
+#include "track/keyfactory.h"
 #include "track/track.h"
 #include "util/color/predefinedcolorpalettes.h"
 
@@ -226,6 +227,82 @@ TEST_F(StemOriginalTest, adoptsTheBpmLockOfTheOriginal) {
     mixxx::stemoriginal::importFromOriginal(*m_pStem, *m_pOriginal);
     EXPECT_TRUE(m_pStem->isBpmLocked());
     EXPECT_DOUBLE_EQ(128, m_pStem->getBpm());
+}
+
+// IDEA-36: Andy's grid on either half of a stem/original pair reaches the
+// other half, moved by the audio offset between the two files.
+TEST_F(StemOriginalTest, gridFollowsFromStemToOriginalMinusTheCodecDelay) {
+    // Andy fixed the grid on the stem: 170 BPM (the original said 85).
+    ASSERT_TRUE(m_pStem->trySetBeats(mixxx::Beats::fromConstTempo(
+            mixxx::audio::SampleRate(44100),
+            mixxx::audio::FramePos(44100 + 4410), // 1.1 s
+            mixxx::Bpm(170))));
+    ASSERT_TRUE(m_pOriginal->trySetBeats(mixxx::Beats::fromConstTempo(
+            mixxx::audio::SampleRate(44100),
+            mixxx::audio::FramePos(30000),
+            mixxx::Bpm(85))));
+    m_pOriginal->setBpmLocked(true); // a lock on the target must not block it
+
+    // The stem's audio is 0.1 s later -> on the original everything is 0.1 s earlier.
+    const auto result = mixxx::stemoriginal::copyGridToCounterpart(
+            *m_pOriginal, *m_pStem, -0.1);
+    EXPECT_TRUE(result.beatsCopied);
+    EXPECT_DOUBLE_EQ(170, m_pOriginal->getBpm()); // latest wins, also at double
+    EXPECT_NEAR(44100, m_pOriginal->getBeats()->getLastMarkerPosition().value(), 1);
+    // The stem was not locked, so neither is the original now.
+    EXPECT_FALSE(m_pOriginal->isBpmLocked());
+}
+
+TEST_F(StemOriginalTest, gridFollowsFromOriginalToStemPlusTheCodecDelay) {
+    ASSERT_TRUE(m_pOriginal->trySetBeats(mixxx::Beats::fromConstTempo(
+            mixxx::audio::SampleRate(44100),
+            mixxx::audio::FramePos(44100),
+            mixxx::Bpm(97))));
+    m_pOriginal->setBpmLocked(true);
+    TrackPointer pStem48 = newTrack(kStemLocation, 48000);
+
+    const auto result = mixxx::stemoriginal::copyGridToCounterpart(
+            *pStem48, *m_pOriginal, 0.095);
+    EXPECT_TRUE(result.beatsCopied);
+    EXPECT_DOUBLE_EQ(97, pStem48->getBpm());
+    EXPECT_NEAR(1.095 * 48000, pStem48->getBeats()->getLastMarkerPosition().value(), 1);
+    EXPECT_TRUE(pStem48->isBpmLocked());
+}
+
+TEST_F(StemOriginalTest, gridCopyLeavesCuesAndTagsAlone) {
+    ASSERT_TRUE(m_pOriginal->trySetBpm(mixxx::Bpm(120)));
+    m_pOriginal->setComment("original comment");
+    m_pStem->setComment("stem comment");
+    m_pStem->createAndAddCue(mixxx::CueType::HotCue,
+            0,
+            mixxx::audio::FramePos(1000),
+            mixxx::audio::FramePos());
+
+    const auto result = mixxx::stemoriginal::copyGridToCounterpart(
+            *m_pStem, *m_pOriginal, 0.1);
+    EXPECT_TRUE(result.beatsCopied);
+    EXPECT_DOUBLE_EQ(120, m_pStem->getBpm());
+    EXPECT_EQ(1, m_pStem->getCuePoints().size());
+    EXPECT_EQ(QStringLiteral("stem comment"), m_pStem->getComment());
+}
+
+TEST_F(StemOriginalTest, gridCopyTakesTheKeyAlong) {
+    ASSERT_TRUE(m_pStem->trySetBpm(mixxx::Bpm(120)));
+    m_pStem->setKeys(KeyFactory::makeBasicKeys(
+            mixxx::track::io::key::A_MINOR, mixxx::track::io::key::USER));
+    m_pOriginal->setKeys(KeyFactory::makeBasicKeys(
+            mixxx::track::io::key::C_MAJOR, mixxx::track::io::key::ANALYZER));
+
+    auto result = mixxx::stemoriginal::copyGridToCounterpart(*m_pOriginal, *m_pStem, -0.1);
+    EXPECT_TRUE(result.keyCopied);
+    EXPECT_EQ(mixxx::track::io::key::A_MINOR, m_pOriginal->getKeys().getGlobalKey());
+
+    // Without a key on the source the target keeps its own.
+    TrackPointer pNoKey = newTrack(kStemLocation, 44100);
+    ASSERT_TRUE(pNoKey->trySetBpm(mixxx::Bpm(120)));
+    result = mixxx::stemoriginal::copyGridToCounterpart(*m_pOriginal, *pNoKey, -0.1);
+    EXPECT_FALSE(result.keyCopied);
+    EXPECT_EQ(mixxx::track::io::key::A_MINOR, m_pOriginal->getKeys().getGlobalKey());
 }
 
 TEST_F(StemOriginalTest, copiesBpmWithoutABeatGrid) {

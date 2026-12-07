@@ -154,6 +154,26 @@ ImportResult importFromOriginal(Track& target,
         const Track& source,
         std::optional<double> audioOffsetSeconds = std::nullopt);
 
+struct GridCopyResult {
+    bool beatsCopied = false;
+    bool keyCopied = false;
+};
+
+/// IDEA-36 (Andy 2026-12-07): stem and original are ONE song, so a beat grid
+/// (and key) Andy sets on either half is given to the other half. Unlike
+/// importFromOriginal() this works in both directions and touches nothing but
+/// the grid, its BPM lock and (optionally) the key - cues, loops and tags stay.
+///
+/// `offsetSeconds` is how much later the target's audio is than the source's:
+/// positive (the codec delay, ~0.1 s) for original -> stem, negative for
+/// stem -> original. The source's whole grid is moved by exactly that much.
+/// A source without a grid but with a BPM gives the target a constant grid at
+/// that tempo. The key is only copied if the source has one.
+GridCopyResult copyGridToCounterpart(Track& target,
+        const Track& source,
+        double offsetSeconds,
+        bool copyKey = true);
+
 /// Outcome of copyCoverFromOriginal().
 enum class CoverCopyResult {
     /// The target now shows the source's cover.

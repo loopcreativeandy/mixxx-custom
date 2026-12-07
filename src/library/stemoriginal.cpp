@@ -421,6 +421,54 @@ BeatsPointer retempoedTargetBeats(
             kStemImportSubVersion);
 }
 
+/// The source's beat grid as it sits in the target file: same tempo in wall
+/// clock time, converted to the target's frames per second and moved by
+/// `offsetSeconds` (how much later the target's audio is). Stamped with
+/// kStemImportSubVersion - the source's own sub version is typically empty,
+/// which would make the analyzer re-analyze the target on every load.
+BeatsPointer shiftedBeatsCopy(const Beats& sourceBeats,
+        audio::SampleRate sourceRate,
+        audio::SampleRate targetRate,
+        double offsetSeconds) {
+    const double frameRatio = sourceRate == targetRate
+            ? 1.0
+            : static_cast<double>(targetRate) / static_cast<double>(sourceRate);
+    const double offsetFrames = offsetSeconds * static_cast<double>(targetRate);
+    std::vector<BeatMarker> markers;
+    markers.reserve(sourceBeats.getMarkers().size());
+    for (const auto& marker : sourceBeats.getMarkers()) {
+        markers.emplace_back(
+                audio::FramePos(std::round(
+                        marker.position().value() * frameRatio + offsetFrames)),
+                marker.beatsTillNextMarker());
+    }
+    return Beats::fromBeatMarkers(targetRate,
+            markers,
+            audio::FramePos(std::round(
+                    sourceBeats.getLastMarkerPosition().value() * frameRatio +
+                    offsetFrames)),
+            sourceBeats.getLastMarkerBpm(),
+            kStemImportSubVersion);
+}
+
+/// A grid for a source that only has a tempo number, no grid. Track::trySetBpm
+/// would build it with an *empty* sub version, and a constant grid always has a
+/// beat within the first beat length of the start, so it would regularly land
+/// on frame 0 - the shape the analyzer re-analyzes on every load. Build the same
+/// grid it would, but stamped. nullptr if there is nothing to build.
+BeatsPointer stampedConstTempoBeats(const Track& target,
+        double bpm,
+        audio::SampleRate targetRate) {
+    if (bpm <= 0 || !targetRate.isValid()) {
+        return nullptr;
+    }
+    auto anchor = target.getMainCuePosition();
+    if (!anchor.isValid()) {
+        anchor = audio::kStartFramePos;
+    }
+    return Beats::fromConstTempo(targetRate, anchor, Bpm(bpm), kStemImportSubVersion);
+}
+
 } // anonymous namespace
 
 ImportResult importFromOriginal(Track& target,
@@ -529,49 +577,17 @@ ImportResult importFromOriginal(Track& target,
         // has to be re-stamped with kStemImportSubVersion - the original's own
         // sub version is typically empty, which would make the analyzer
         // re-analyze the stem track on every load.
-        const double frameRatio = sourceRate == targetRate
-                ? 1.0
-                : static_cast<double>(targetRate) / static_cast<double>(sourceRate);
-        const double offsetFrames = alignToAudio
-                ? *audioOffsetSeconds * static_cast<double>(targetRate)
-                : 0.0;
-        std::vector<mixxx::BeatMarker> markers;
-        markers.reserve(pSourceBeats->getMarkers().size());
-        for (const auto& marker : pSourceBeats->getMarkers()) {
-            markers.emplace_back(
-                    mixxx::audio::FramePos(
-                            std::round(marker.position().value() * frameRatio +
-                                    offsetFrames)),
-                    marker.beatsTillNextMarker());
-        }
-        mixxx::BeatsPointer pTargetBeats = mixxx::Beats::fromBeatMarkers(targetRate,
-                markers,
-                mixxx::audio::FramePos(
-                        std::round(pSourceBeats->getLastMarkerPosition().value() *
-                                        frameRatio +
-                                offsetFrames)),
-                pSourceBeats->getLastMarkerBpm(),
-                kStemImportSubVersion);
+        const mixxx::BeatsPointer pTargetBeats = shiftedBeatsCopy(*pSourceBeats,
+                sourceRate,
+                targetRate,
+                alignToAudio ? *audioOffsetSeconds : 0.0);
         result.beatsCopied = target.trySetBeats(pTargetBeats);
         result.bpmCopied = result.beatsCopied;
     } else {
-        // The original has no grid at all, only a tempo number. Track::trySetBpm
-        // would build the grid with an *empty* sub version, and a constant grid
-        // always has a beat within the first beat length of the start, so it
-        // would regularly land on frame 0 - the shape the analyzer re-analyzes
-        // on every load. Build the same grid it would, but stamped.
-        const double sourceBpm = source.getBpm();
-        if (sourceBpm > 0 && targetRate.isValid()) {
-            auto anchor = target.getMainCuePosition();
-            if (!anchor.isValid()) {
-                anchor = mixxx::audio::kStartFramePos;
-            }
-            result.bpmCopied = target.trySetBeats(
-                    mixxx::Beats::fromConstTempo(targetRate,
-                            anchor,
-                            mixxx::Bpm(sourceBpm),
-                            kStemImportSubVersion));
-        }
+        // The original has no grid at all, only a tempo number.
+        const BeatsPointer pTargetBeats =
+                stampedConstTempoBeats(target, source.getBpm(), targetRate);
+        result.bpmCopied = pTargetBeats && target.trySetBeats(pTargetBeats);
     }
     target.setBpmLocked(sourceBpmLocked);
 
@@ -599,6 +615,40 @@ ImportResult importFromOriginal(Track& target,
     target.setColor(source.getColor());
     target.setRating(source.getRating());
 
+    return result;
+}
+
+GridCopyResult copyGridToCounterpart(Track& target,
+        const Track& source,
+        double offsetSeconds,
+        bool copyKey) {
+    GridCopyResult result;
+    auto sourceRate = source.getSampleRate();
+    auto targetRate = target.getSampleRate();
+    resolveSampleRates(&sourceRate, &targetRate);
+
+    BeatsPointer pTargetBeats;
+    if (const BeatsPointer pSourceBeats = source.getBeats()) {
+        pTargetBeats = shiftedBeatsCopy(*pSourceBeats, sourceRate, targetRate, offsetSeconds);
+    } else {
+        pTargetBeats = stampedConstTempoBeats(target, source.getBpm(), targetRate);
+    }
+    if (pTargetBeats) {
+        // A locked BPM on the target would reject the grid: unlock, then take
+        // over the source's lock state (Andy's lock travels with his grid).
+        const bool sourceLocked = source.isBpmLocked();
+        target.setBpmLocked(false);
+        result.beatsCopied = target.trySetBeats(pTargetBeats);
+        target.setBpmLocked(sourceLocked);
+    }
+    if (copyKey) {
+        const Keys sourceKeys = source.getKeys();
+        if (sourceKeys.getGlobalKey() != track::io::key::INVALID &&
+                target.getKeys().getGlobalKey() != sourceKeys.getGlobalKey()) {
+            target.setKeys(sourceKeys);
+            result.keyCopied = true;
+        }
+    }
     return result;
 }
 
