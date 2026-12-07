@@ -637,7 +637,7 @@ void BaseTrackPlayerImpl::slotUpdateBarWarnings() {
             // and lands here again with nothing left to change.
             QMetaObject::invokeMethod(
                     this,
-                    [this, pWeak = TrackWeakPointer(pTrack)]() {
+                    [pWeak = TrackWeakPointer(pTrack)]() {
                         const TrackPointer pLive = pWeak.lock();
                         const mixxx::BeatsPointer pBeats = pLive ? pLive->getBeats() : nullptr;
                         if (!pBeats) {
