@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "library/coverart.h"
+#include "track/bargrid.h"
 #include "track/beats.h"
 #include "track/cue.h"
 #include "track/track.h"
@@ -744,6 +745,138 @@ CoverCopyResult copyCoverFromOriginal(Track& target,
     }
     target.setCoverInfo(newInfo);
     return CoverCopyResult::Copied;
+}
+
+HotcueBank hotcueBankOf(const Track& track) {
+    HotcueBank bank;
+    const auto rate = track.getSampleRate();
+    if (!rate.isValid()) {
+        return bank;
+    }
+    for (const auto& pCue : track.getCuePoints()) {
+        if (!pCue) {
+            continue;
+        }
+        const int index = pCue->getHotCue();
+        if (index < kFirstHotCueIndex || index >= kFirstHotCueIndex + kSharedHotcueCount) {
+            continue;
+        }
+        const CueInfo info = pCue->getCueInfo(rate);
+        HotcueSlot& slot = bank[index - kFirstHotCueIndex];
+        slot.used = true;
+        slot.type = info.getType();
+        slot.startSeconds = info.getStartPositionMillis().value_or(0.0) / 1000.0;
+        slot.endSeconds = info.getEndPositionMillis()
+                ? *info.getEndPositionMillis() / 1000.0
+                : -1.0;
+        slot.color = pCue->getColor();
+        slot.label = pCue->getLabel();
+    }
+    return bank;
+}
+
+bool sameHotcue(const HotcueSlot& a,
+        const HotcueSlot& b,
+        double offsetSeconds,
+        double toleranceSeconds) {
+    if (a.used != b.used) {
+        return false;
+    }
+    if (!a.used) {
+        return true;
+    }
+    if (a.type != b.type || a.label != b.label) {
+        return false;
+    }
+    if (std::abs(a.startSeconds + offsetSeconds - b.startSeconds) > toleranceSeconds) {
+        return false;
+    }
+    if ((a.endSeconds < 0) != (b.endSeconds < 0) ||
+            (a.endSeconds >= 0 &&
+                    std::abs(a.endSeconds + offsetSeconds - b.endSeconds) >
+                            toleranceSeconds)) {
+        return false;
+    }
+    const bool bothOnes = bargrid::markerKindOf(a.label) == bargrid::MarkerKind::One &&
+            bargrid::markerKindOf(b.label) == bargrid::MarkerKind::One;
+    return bothOnes || a.color == b.color;
+}
+
+QList<int> changedHotcueSlots(const HotcueBank& before, const HotcueBank& now) {
+    QList<int> changed;
+    for (int i = 0; i < kSharedHotcueCount; ++i) {
+        if (!sameHotcue(before[i], now[i])) {
+            changed.append(i);
+        }
+    }
+    return changed;
+}
+
+bool copyHotcueSlotToCounterpart(Track& target,
+        const Track& source,
+        int hotcueIndex,
+        double offsetSeconds) {
+    if (hotcueIndex < kFirstHotCueIndex ||
+            hotcueIndex >= kFirstHotCueIndex + kSharedHotcueCount) {
+        return false; // bank 2 and beyond stay per file
+    }
+    const CuePointer pSource = source.findHotcueByIndex(hotcueIndex);
+    const CuePointer pTarget = target.findHotcueByIndex(hotcueIndex);
+    if (!pSource) {
+        if (!pTarget) {
+            return false;
+        }
+        target.removeCue(pTarget);
+        return true;
+    }
+    const auto sourceRate = source.getSampleRate();
+    const auto targetRate = target.getSampleRate();
+    if (!sourceRate.isValid() || !targetRate.isValid()) {
+        return false;
+    }
+    CueInfo info = pSource->getCueInfo(sourceRate);
+    shiftCueInfo(&info, offsetSeconds * 1000.0);
+    const Cue moved(info, targetRate, false);
+    const bool sourceIsOne =
+            bargrid::markerKindOf(moved.getLabel()) == bargrid::MarkerKind::One;
+    if (!pTarget) {
+        const CuePointer pNew = target.createAndAddCue(moved.getType(),
+                hotcueIndex,
+                moved.getPosition(),
+                moved.getEndPosition(),
+                moved.getColor());
+        if (pNew && !moved.getLabel().isEmpty()) {
+            pNew->setLabel(moved.getLabel());
+        }
+        return pNew != nullptr;
+    }
+    bool changed = false;
+    if (pTarget->getType() != moved.getType()) {
+        pTarget->setType(moved.getType());
+        changed = true;
+    }
+    auto differs = [](audio::FramePos a, audio::FramePos b) {
+        if (a.isValid() != b.isValid()) {
+            return true;
+        }
+        return a.isValid() && std::abs(a.value() - b.value()) > 0.5;
+    };
+    if (differs(pTarget->getPosition(), moved.getPosition()) ||
+            differs(pTarget->getEndPosition(), moved.getEndPosition())) {
+        pTarget->setStartAndEndPosition(moved.getPosition(), moved.getEndPosition());
+        changed = true;
+    }
+    const bool targetWasOne =
+            bargrid::markerKindOf(pTarget->getLabel()) == bargrid::MarkerKind::One;
+    if (pTarget->getLabel() != moved.getLabel()) {
+        pTarget->setLabel(moved.getLabel());
+        changed = true;
+    }
+    if (!(sourceIsOne && targetWasOne) && pTarget->getColor() != moved.getColor()) {
+        pTarget->setColor(moved.getColor());
+        changed = true;
+    }
+    return changed;
 }
 
 } // namespace stemoriginal

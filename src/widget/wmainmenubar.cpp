@@ -328,6 +328,17 @@ void WMainMenuBar::initialize() {
     connect(pLibrarySyncStems, &QAction::triggered, this, &WMainMenuBar::syncStemPairs);
     pLibraryMenu->addAction(pLibrarySyncStems);
 
+    // andy-custom B3: one-off first link of the hotcues 1-8 of every stem pair.
+    QString linkHotcuesTitle = tr("Share &Hotcues Between Stems and Originals...");
+    QString linkHotcuesText = tr(
+            "Gives every stem and its original the same hotcues 1-8 (the original wins, "
+            "empty slots are filled from the stem). From then on they follow each other.");
+    auto* pLibraryLinkHotcues = new QAction(linkHotcuesTitle, this);
+    pLibraryLinkHotcues->setStatusTip(linkHotcuesText);
+    pLibraryLinkHotcues->setWhatsThis(buildWhatsThis(linkHotcuesTitle, linkHotcuesText));
+    connect(pLibraryLinkHotcues, &QAction::triggered, this, &WMainMenuBar::linkStemHotcues);
+    pLibraryMenu->addAction(pLibraryLinkHotcues);
+
     // andy-custom A4: one-off conversion of the old colour habits to marker types.
     QString convertCuesTitle = tr("Convert Cue Colours to &Marker Types...");
     QString convertCuesText = tr(

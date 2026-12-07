@@ -1,9 +1,12 @@
 #pragma once
 
+#include <QList>
 #include <QString>
+#include <array>
 #include <optional>
 
 #include "track/beats.h"
+#include "track/cueinfo.h"
 #include "track/track_decl.h"
 #include "track/trackid.h"
 
@@ -177,6 +180,47 @@ GridCopyResult copyGridToCounterpart(Track& target,
 /// IDEA-36: the source's key onto the target if the source has one and it
 /// differs. true = the target's key changed.
 bool copyKeyToCounterpart(Track& target, const Track& source);
+
+/// B3 (Andy 2026-12-06): hotcues 1-8 ("bank 1", his tagging cues incl. loops
+/// and the marker symbols in their labels) are ONE set per song, shared by the
+/// original and its stem file. Hotcues 9-16 (bank 2, temporary mix points),
+/// the main cue, intro/outro and the grid stay per file.
+constexpr int kSharedHotcueCount = 8;
+
+/// One bank-1 slot, time based so files at different sample rates compare.
+struct HotcueSlot {
+    bool used = false;
+    mixxx::CueType type = mixxx::CueType::Invalid;
+    double startSeconds = 0.0;
+    double endSeconds = -1.0; // -1 = no end (plain hotcue)
+    mixxx::RgbColor color = mixxx::RgbColor(0);
+    QString label;
+};
+using HotcueBank = std::array<HotcueSlot, kSharedHotcueCount>;
+
+/// The track's bank-1 slots (index 0 = hotcue 1).
+HotcueBank hotcueBankOf(const Track& track);
+
+/// Same cue once `b` is moved back by `offsetSeconds` (b = a + offset)?
+/// Positions within `toleranceSeconds`; colour is ignored between two ONE
+/// markers (A3 colours them per file: cyan, red when off the count).
+bool sameHotcue(const HotcueSlot& a,
+        const HotcueSlot& b,
+        double offsetSeconds = 0.0,
+        double toleranceSeconds = 0.001);
+
+/// Indices (0-7) of the slots that differ between two looks at one track.
+QList<int> changedHotcueSlots(const HotcueBank& before, const HotcueBank& now);
+
+/// Slot `hotcueIndex` (0-7) of `source` onto `target`, moved by
+/// `offsetSeconds` (how much later the target's audio is, see
+/// copyGridToCounterpart). An empty source slot removes the target's. Type,
+/// position(s), label and colour are copied; a ONE marker keeps the target's
+/// own colour. true = the target changed.
+bool copyHotcueSlotToCounterpart(Track& target,
+        const Track& source,
+        int hotcueIndex,
+        double offsetSeconds);
 
 /// Outcome of copyCoverFromOriginal().
 enum class CoverCopyResult {

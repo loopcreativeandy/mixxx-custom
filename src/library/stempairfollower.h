@@ -8,6 +8,9 @@
 #include <QString>
 #include <optional>
 
+#include <functional>
+
+#include "library/stemoriginal.h"
 #include "track/beats.h"
 #include "track/keys.h"
 #include "track/track_decl.h"
@@ -22,7 +25,12 @@ class TrackCollectionManager;
 /// as "high" on the next Ctrl+B and writes the MP3 as before). His latest change
 /// wins, also at half or double tempo. Analysis results never travel: only his
 /// own edits and approvals do, so an analysis can never replace an approved
-/// value on the other half. Cues, loops and tags are never touched.
+/// value on the other half. Tags are never touched.
+///
+/// B3 (Andy 2026-12-06): the same for hotcues 1-8 incl. loops ("bank 1"): a
+/// slot he sets, moves, relabels, recolours or deletes on a deck is given to
+/// the other half right away, moved by the audio offset. Bank 2 (9-16), main
+/// cue and intro/outro stay per file.
 namespace mixxx::stempair {
 
 /// Own table (Andy's DB rule 2026-12-05: own andy_ tables are pre-approved):
@@ -90,6 +98,40 @@ QList<Pair> loadPairs(const QSqlDatabase& db);
 /// (BPM within bpmapproval::kTolerance, same key) are left out.
 QList<SyncStep> planSync(const QList<Pair>& pairs);
 
+/// B3 first link (Andy 2026-12-06 SPEC 2-3): one pair's bank-1 merge.
+struct HotcueLink {
+    TrackId stem;
+    TrackId original;
+    QString label;
+    QList<int> toStem;     // the original's slot wins (stem empty or different)
+    QList<int> toOriginal; // empty on the original -> filled from the stem
+    /// Stem cues the original's overwrote, with their slot (0-7) - for the report.
+    QList<std::pair<int, stemoriginal::HotcueSlot>> lost;
+    /// A lost stem cue was a checked one (not orange, not unchecked ◌) -> the
+    /// stem goes into the review playlist.
+    bool conflict = false;
+    QString line; // for the preview list
+};
+
+/// Same cue on both halves = same type/label/colour, positions within this
+/// (the codec delay is 24-120 ms; the merge doesn't know the exact offset).
+constexpr double kLinkToleranceSeconds = 0.15;
+
+/// The merge for one pair; nullopt when nothing has to change.
+std::optional<HotcueLink> planHotcueLink(const stemoriginal::HotcueBank& original,
+        const stemoriginal::HotcueBank& stem);
+
+/// Bank 1 of every given track, read straight from the cues table (no track loads).
+QHash<TrackId, stemoriginal::HotcueBank> loadHotcueBanks(const QSqlDatabase& db);
+
+/// Every pair that needs a change, with label/ids filled in, sorted by song.
+QList<HotcueLink> planHotcueLinks(const QList<Pair>& pairs,
+        const QHash<TrackId, stemoriginal::HotcueBank>& banks);
+
+/// Human-readable list of every lost stem cue (slot, position, length, colour,
+/// label) so Andy can put any of them back by hand.
+QString hotcueLinkReport(const QList<HotcueLink>& links);
+
 class Follower : public QObject {
     Q_OBJECT
   public:
@@ -128,6 +170,13 @@ class Follower : public QObject {
             BeatsPointer pBeforeEdit,
             bool async);
 
+    /// B3 first link: apply one planned merge now (lines the pair up first,
+    /// decoding both files once if the offset isn't cached). false = couldn't.
+    bool applyHotcueLink(const HotcueLink& link);
+
+    /// B3: hotcue indices `indices` (0-7) of `pSource` onto its counterpart now.
+    void shareHotcues(const TrackPointer& pSource, const QList<int>& indices, bool async);
+
   signals:
     /// One line for the deck notice (e.g. "Stem follows: 97.00 BPM - Artist - Title").
     void notice(const QString& text);
@@ -144,9 +193,32 @@ class Follower : public QObject {
         Snapshot snapshot;
         QMetaObject::Connection beats;
         QMetaObject::Connection key;
+        stemoriginal::HotcueBank cues;
+        QMetaObject::Connection cuesConnection;
+    };
+    struct PendingCues {
+        TrackPointer pTrack;
+        QList<int> indices;
     };
 
     void onChanged(TrackId id, bool fromAnalyzer);
+    void onCuesChanged(TrackId id);
+    void flushPendingCues();
+    /// The other half of `pSource` (loaded), or nullptr.
+    TrackPointer counterpartOf(const TrackPointer& pSource) const;
+    /// How much later `pTarget`'s audio is than `pSource`'s: cached, else
+    /// measured (off the GUI thread when `async`), else from the two grids
+    /// (`pSourceGrid` = the source's grid that still lines up with the target).
+    /// nullopt = can't be lined up.
+    void withOffset(const TrackPointer& pSource,
+            const TrackPointer& pTarget,
+            BeatsPointer pSourceGrid,
+            bool async,
+            std::function<void(std::optional<double>)> then);
+    void applyHotcues(const TrackPointer& pSource,
+            const TrackPointer& pTarget,
+            const QList<int>& indices,
+            double offset);
     void schedule(const TrackPointer& pTrack, BeatsPointer pBeforeEdit, bool grid, bool key);
     void flushPending();
     void apply(const TrackPointer& pSource,
@@ -162,8 +234,10 @@ class Follower : public QObject {
     QPointer<TrackCollectionManager> m_pTrackCollectionManager;
     QHash<QString, Watched> m_decks; // by deck group
     QHash<TrackId, Pending> m_pending;
+    QHash<TrackId, PendingCues> m_pendingCues;
     QHash<TrackId, QDateTime> m_suppressUntil;
     QTimer* m_pDebounce;
+    QTimer* m_pCueDebounce;
 };
 
 } // namespace mixxx::stempair

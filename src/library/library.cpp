@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
@@ -53,6 +54,7 @@
 #include "library/bargrid/bargridstore.h"
 #include "track/bargrid.h"
 #include "library/bpmapproval/bpmapproval.h"
+#include "library/dao/playlistdao.h"
 #include "library/stempairfollower.h"
 #include "library/trackedits/dlgtagtracks.h"
 #include "library/trackedits/trackeditlog.h"
@@ -1046,6 +1048,119 @@ void Library::slotSyncStemPairs() {
                "log (mixxx.log, StemPairFollower) - use Import From Original Track there.")
                     .arg(done)
                     .arg(steps.size()));
+}
+
+void Library::slotLinkStemHotcues() {
+    // Andy B3 SPEC (2026-12-06): hotcues 1-8 are one set per song. First link:
+    // the original wins, empty original slots get the stem's, real conflicts go
+    // into a playlist of the stem files and every replaced stem cue into a report.
+    QWidget* pParent = QApplication::activeWindow();
+    if (!m_pStemPairFollower) {
+        return;
+    }
+    const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
+    const QList<mixxx::stempair::HotcueLink> links = mixxx::stempair::planHotcueLinks(
+            mixxx::stempair::loadPairs(db), mixxx::stempair::loadHotcueBanks(db));
+    const QString title = tr("Share Hotcues Between Stems and Originals");
+    if (links.isEmpty()) {
+        QMessageBox::information(pParent,
+                title,
+                tr("Every stem already has the same hotcues 1-8 as its original."));
+        return;
+    }
+    int conflicts = 0;
+    QStringList lines;
+    lines.reserve(links.size());
+    for (const auto& link : links) {
+        lines.append(link.line);
+        conflicts += link.conflict ? 1 : 0;
+    }
+    if (!confirmPreview(pParent,
+                title,
+                tr("%n stem/original pair(s) get the same hotcues 1-8. The original wins; "
+                   "slots empty on the original get the stem's cue. %1 pair(s) are "
+                   "CONFLICTS (a checked stem cue gets replaced): their stems go into a "
+                   "playlist to review, and every replaced stem cue is written to a report "
+                   "file. Hotcues 9-16, main cue, intro/outro and grids stay per file.",
+                        "",
+                        static_cast<int>(links.size()))
+                        .arg(conflicts),
+                lines,
+                tr("Share %n pair(s)", "", static_cast<int>(links.size())))) {
+        return;
+    }
+
+    // Write the report BEFORE anything changes: the stem cues stay recoverable.
+    const QString reportPath = QDir(m_pConfig->getSettingsPath())
+                                       .filePath(QStringLiteral("andy_hotcue_link_%1.txt")
+                                                       .arg(QDateTime::currentDateTime()
+                                                                       .toString(QStringLiteral(
+                                                                               "yyMMdd-HHmmss"))));
+    {
+        QFile report(reportPath);
+        if (!report.open(QIODevice::WriteOnly | QIODevice::Text) ||
+                report.write(mixxx::stempair::hotcueLinkReport(links).toUtf8()) < 0) {
+            QMessageBox::warning(pParent,
+                    title,
+                    tr("Could not write the report %1 - nothing was changed.").arg(reportPath));
+            return;
+        }
+    }
+
+    // Lining a pair up decodes both files the first time (then it's cached).
+    QProgressDialog progress(tr("Sharing hotcues between stems and originals..."),
+            tr("Stop"),
+            0,
+            static_cast<int>(links.size()),
+            pParent);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    int done = 0;
+    int failed = 0;
+    QList<TrackId> conflictStems;
+    for (const auto& link : links) {
+        if (progress.wasCanceled()) {
+            break;
+        }
+        progress.setValue(done + failed);
+        QCoreApplication::processEvents();
+        if (m_pStemPairFollower->applyHotcueLink(link)) {
+            ++done;
+            if (link.conflict) {
+                conflictStems.append(link.stem);
+            }
+        } else {
+            ++failed;
+        }
+    }
+    progress.setValue(static_cast<int>(links.size()));
+
+    QString playlistName;
+    if (!conflictStems.isEmpty()) {
+        PlaylistDAO& playlistDao = m_pTrackCollectionManager->internalCollection()->getPlaylistDAO();
+        playlistName = tr("Hotcue conflicts (stems) %1")
+                               .arg(QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")));
+        const int playlistId = playlistDao.createUniquePlaylist(&playlistName);
+        if (playlistId == kInvalidPlaylistId ||
+                !playlistDao.appendTracksToPlaylist(conflictStems, playlistId)) {
+            playlistName.clear();
+        }
+    }
+    QString message = tr("%1 of %2 pair(s) now share hotcues 1-8.").arg(done).arg(links.size());
+    if (failed > 0) {
+        message += QStringLiteral("\n") +
+                tr("%1 pair(s) couldn't be lined up and were left alone (mixxx.log, "
+                   "StemPairFollower).")
+                        .arg(failed);
+    }
+    if (!playlistName.isEmpty()) {
+        message += QStringLiteral("\n") +
+                tr("Conflicts to review: playlist \"%1\" (%2 stem(s)).")
+                        .arg(playlistName)
+                        .arg(conflictStems.size());
+    }
+    message += QStringLiteral("\n") + tr("Replaced stem cues: %1").arg(reportPath);
+    QMessageBox::information(pParent, title, message);
 }
 
 void Library::slotTagSelectedTracks() {

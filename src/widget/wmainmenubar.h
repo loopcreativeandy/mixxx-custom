@@ -64,6 +64,7 @@ class WMainMenuBar : public QMenuBar {
     // andy-custom CP152: Ctrl+T tag box for the selected songs
     void tagSelectedTracks();
     void syncStemPairs(); // andy-custom IDEA-36
+    void linkStemHotcues(); // andy-custom B3
     void convertCueColours(); // andy-custom A4
     void createPlaylist();
     void loadTrackToDeck(int deck);

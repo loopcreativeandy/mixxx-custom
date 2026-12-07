@@ -18,6 +18,7 @@
 #include "library/trackcollectionmanager.h"
 #include "sources/soundsourceproxy.h"
 #include "test/librarytest.h"
+#include "track/bargrid.h"
 #include "track/beats.h"
 #include "track/cue.h"
 #include "track/keyfactory.h"
@@ -1260,4 +1261,93 @@ TEST_F(StemCoverTest, embeddedCoverIsExtractedOnceAndNeverWrittenIntoFiles) {
     QFile f(originalPath);
     ASSERT_TRUE(f.open(QIODevice::ReadOnly));
     EXPECT_EQ(originalBytesBefore, f.readAll());
+}
+
+// ---- B3 (Andy 2026-12-06): bank-1 hotcues shared between original and stem.
+
+TEST_F(StemOriginalTest, hotcueSlotFollowsWithTheCodecDelayAndSampleRate) {
+    TrackPointer pStem48 = newTrack(kStemLocation, 48000);
+    const CuePointer pLoop = m_pOriginal->createAndAddCue(mixxx::CueType::Loop,
+            2,
+            mixxx::audio::FramePos(44100),  // 1.0 s
+            mixxx::audio::FramePos(88200),  // 2.0 s
+            mixxx::RgbColor(0x32BE44));
+    pLoop->setLabel(QStringLiteral("sync"));
+
+    // Stem audio 100 ms later.
+    EXPECT_TRUE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*pStem48, *m_pOriginal, 2, 0.1));
+    const CuePointer pCopy = pStem48->findHotcueByIndex(2);
+    ASSERT_NE(nullptr, pCopy);
+    EXPECT_EQ(mixxx::CueType::Loop, pCopy->getType());
+    EXPECT_NEAR(1.1 * 48000, pCopy->getPosition().value(), 1);
+    EXPECT_NEAR(2.1 * 48000, pCopy->getEndPosition().value(), 1);
+    EXPECT_EQ(mixxx::RgbColor(0x32BE44), pCopy->getColor());
+    EXPECT_EQ(QStringLiteral("sync"), pCopy->getLabel());
+
+    // Nothing changed -> nothing to do; the banks agree once moved by the offset.
+    EXPECT_FALSE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*pStem48, *m_pOriginal, 2, 0.1));
+    const auto original = mixxx::stemoriginal::hotcueBankOf(*m_pOriginal);
+    const auto stem = mixxx::stemoriginal::hotcueBankOf(*pStem48);
+    EXPECT_TRUE(mixxx::stemoriginal::sameHotcue(original[2], stem[2], 0.1));
+    EXPECT_FALSE(mixxx::stemoriginal::sameHotcue(original[2], stem[2], 0.0));
+
+    // Moved on the original -> moved on the stem.
+    pLoop->setStartAndEndPosition(mixxx::audio::FramePos(2 * 44100),
+            mixxx::audio::FramePos(3 * 44100));
+    EXPECT_TRUE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*pStem48, *m_pOriginal, 2, 0.1));
+    EXPECT_NEAR(2.1 * 48000, pStem48->findHotcueByIndex(2)->getPosition().value(), 1);
+
+    // Deleted on the original -> gone on the stem.
+    m_pOriginal->removeCue(pLoop);
+    EXPECT_TRUE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*pStem48, *m_pOriginal, 2, 0.1));
+    EXPECT_EQ(nullptr, pStem48->findHotcueByIndex(2));
+}
+
+TEST_F(StemOriginalTest, bankTwoIsNotShared) {
+    m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
+            8, // hotcue 9
+            mixxx::audio::FramePos(44100),
+            mixxx::audio::FramePos());
+    EXPECT_FALSE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*m_pStem, *m_pOriginal, 8, 0.0));
+    EXPECT_EQ(nullptr, m_pStem->findHotcueByIndex(8));
+    // ... and a bank-2 change isn't a bank-1 change.
+    EXPECT_TRUE(mixxx::stemoriginal::changedHotcueSlots(
+            mixxx::stemoriginal::HotcueBank{},
+            mixxx::stemoriginal::hotcueBankOf(*m_pOriginal))
+                        .isEmpty());
+}
+
+TEST_F(StemOriginalTest, aOneMarkerKeepsItsOwnColourOnEachFile) {
+    const QString one = mixxx::bargrid::markedLabel(mixxx::bargrid::MarkerKind::One, QString());
+    const CuePointer pOne = m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
+            0,
+            mixxx::audio::FramePos(44100),
+            mixxx::audio::FramePos(),
+            mixxx::RgbColor(0xC50A08)); // red = off the count on the original
+    pOne->setLabel(one);
+    const CuePointer pStemOne = m_pStem->createAndAddCue(mixxx::CueType::HotCue,
+            0,
+            mixxx::audio::FramePos(44100),
+            mixxx::audio::FramePos(),
+            mixxx::RgbColor(0x42D4F4)); // cyan on the stem's own grid
+    pStemOne->setLabel(one);
+    EXPECT_FALSE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*m_pStem, *m_pOriginal, 0, 0.0));
+    EXPECT_EQ(mixxx::RgbColor(0x42D4F4), pStemOne->getColor());
+    // A colour-only change of a ONE (the automatic recolour) is not an edit.
+    const auto before = mixxx::stemoriginal::hotcueBankOf(*m_pOriginal);
+    pOne->setColor(mixxx::RgbColor(0x42D4F4));
+    EXPECT_TRUE(mixxx::stemoriginal::changedHotcueSlots(
+            before, mixxx::stemoriginal::hotcueBankOf(*m_pOriginal))
+                        .isEmpty());
+    // A plain cue's colour is.
+    const CuePointer pPlain = m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
+            1,
+            mixxx::audio::FramePos(88200),
+            mixxx::audio::FramePos(),
+            mixxx::RgbColor(0xFF8000));
+    const auto withPlain = mixxx::stemoriginal::hotcueBankOf(*m_pOriginal);
+    pPlain->setColor(mixxx::RgbColor(0xF8D200));
+    EXPECT_EQ(QList<int>{1},
+            mixxx::stemoriginal::changedHotcueSlots(
+                    withPlain, mixxx::stemoriginal::hotcueBankOf(*m_pOriginal)));
 }

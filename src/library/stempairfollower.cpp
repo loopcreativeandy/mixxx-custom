@@ -8,12 +8,14 @@
 #include <QtConcurrentRun>
 
 #include "analyzer/analyzerthread.h"
+#include "engine/engine.h"
 #include "library/bargrid/bargridstore.h"
 #include "library/bpmapproval/bpmapproval.h"
 #include "library/stemaudioalign.h"
 #include "library/stemoriginal.h"
 #include "library/trackcollectionmanager.h"
 #include "moc_stempairfollower.cpp"
+#include "track/bargrid.h"
 #include "track/keyutils.h"
 #include "track/track.h"
 #include "util/logger.h"
@@ -31,6 +33,8 @@ Follower* s_pInstance = nullptr;
 constexpr int kDebounceMillis = 1500;
 /// Our own copy fires the target's change signals too; those are not his edits.
 constexpr int kSuppressMillis = 2000;
+/// B3: dragging a loop end or a cue fires many updates; share once he let go.
+constexpr int kCueDebounceMillis = 600;
 
 QString labelOf(const Track& track) {
     return track.getArtist().isEmpty()
@@ -222,17 +226,176 @@ QList<SyncStep> planSync(const QList<Pair>& pairs) {
     return steps;
 }
 
+namespace {
+
+QString slotText(int slot, const stemoriginal::HotcueSlot& cue) {
+    const auto minSec = [](double seconds) {
+        const int whole = static_cast<int>(seconds);
+        return QStringLiteral("%1:%2.%3")
+                .arg(whole / 60)
+                .arg(whole % 60, 2, 10, QLatin1Char('0'))
+                .arg(static_cast<int>((seconds - whole) * 1000), 3, 10, QLatin1Char('0'));
+    };
+    QString text = QStringLiteral("hotcue %1 at %2").arg(slot + 1).arg(minSec(cue.startSeconds));
+    if (cue.type == CueType::Loop && cue.endSeconds >= 0) {
+        text += QStringLiteral(" loop %1 s").arg(cue.endSeconds - cue.startSeconds, 0, 'f', 2);
+    }
+    text += QStringLiteral(" colour #%1").arg(
+            QString::number(static_cast<quint32>(cue.color), 16)
+                    .rightJustified(6, QLatin1Char('0'))
+                    .toUpper());
+    if (!cue.label.isEmpty()) {
+        text += QStringLiteral(" \"%1\"").arg(cue.label);
+    }
+    return text;
+}
+
+/// His "checked" cues (Andy 2026-12-07): anything but the orange default, a
+/// white loop (= loop not checked yet) and the A4 unchecked ◌.
+bool isCheckedCue(const stemoriginal::HotcueSlot& cue) {
+    return cue.color != RgbColor(0xFF8000) && cue.color != RgbColor(0xF2F2FF) &&
+            !cue.label.startsWith(bargrid::kUncheckedMark);
+}
+
+} // namespace
+
+std::optional<HotcueLink> planHotcueLink(const stemoriginal::HotcueBank& original,
+        const stemoriginal::HotcueBank& stem) {
+    HotcueLink link;
+    for (int i = 0; i < stemoriginal::kSharedHotcueCount; ++i) {
+        const auto& o = original[i];
+        const auto& s = stem[i];
+        if (!o.used && !s.used) {
+            continue;
+        }
+        if (!o.used) {
+            link.toOriginal.append(i); // empty on the original: the stem's fills it
+            continue;
+        }
+        if (!s.used) {
+            link.toStem.append(i);
+            continue;
+        }
+        if (stemoriginal::sameHotcue(o, s, 0.0, kLinkToleranceSeconds)) {
+            continue; // same cue, only the codec delay apart
+        }
+        link.toStem.append(i); // original wins
+        link.lost.append({i, s});
+        link.conflict = link.conflict || isCheckedCue(s);
+    }
+    if (link.toStem.isEmpty() && link.toOriginal.isEmpty()) {
+        return std::nullopt;
+    }
+    return link;
+}
+
+QHash<TrackId, stemoriginal::HotcueBank> loadHotcueBanks(const QSqlDatabase& db) {
+    QHash<TrackId, stemoriginal::HotcueBank> banks;
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral(
+                "SELECT cues.track_id, cues.type, cues.position, cues.length, cues.hotcue, "
+                "cues.label, cues.color, library.samplerate FROM cues "
+                "JOIN library ON library.id = cues.track_id "
+                "WHERE cues.hotcue >= %1 AND cues.hotcue < %2")
+                        .arg(kFirstHotCueIndex)
+                        .arg(kFirstHotCueIndex + stemoriginal::kSharedHotcueCount))) {
+        kLogger.warning() << "could not read the cues:" << query.lastError().text();
+        return banks;
+    }
+    while (query.next()) {
+        const double rate = query.value(7).toDouble();
+        if (rate <= 0) {
+            continue;
+        }
+        // Stored in engine samples (2 per frame), like CueDAO reads them.
+        const double samplesPerSecond = rate * kEngineChannelOutputCount;
+        stemoriginal::HotcueSlot slot;
+        slot.used = true;
+        slot.type = static_cast<CueType>(query.value(1).toInt());
+        slot.startSeconds = query.value(2).toDouble() / samplesPerSecond;
+        const double length = query.value(3).toDouble();
+        slot.endSeconds = slot.type == CueType::Loop && length > 0
+                ? slot.startSeconds + length / samplesPerSecond
+                : -1.0;
+        slot.color = RgbColor(static_cast<RgbColor::code_t>(query.value(6).toUInt()));
+        slot.label = query.value(5).toString();
+        banks[TrackId(query.value(0))][query.value(4).toInt() - kFirstHotCueIndex] = slot;
+    }
+    return banks;
+}
+
+QList<HotcueLink> planHotcueLinks(const QList<Pair>& pairs,
+        const QHash<TrackId, stemoriginal::HotcueBank>& banks) {
+    QList<HotcueLink> links;
+    for (const Pair& pair : pairs) {
+        auto link = planHotcueLink(banks.value(pair.original.id), banks.value(pair.stem.id));
+        if (!link) {
+            continue;
+        }
+        link->stem = pair.stem.id;
+        link->original = pair.original.id;
+        link->label = pair.original.label;
+        QStringList parts;
+        if (!link->toStem.isEmpty()) {
+            parts << QStringLiteral("stem gets %1 from the original")
+                             .arg(link->toStem.size());
+        }
+        if (!link->toOriginal.isEmpty()) {
+            parts << QStringLiteral("original gets %1 from the stem")
+                             .arg(link->toOriginal.size());
+        }
+        if (!link->lost.isEmpty()) {
+            parts << QStringLiteral("%1 stem cue(s) replaced%2")
+                             .arg(link->lost.size())
+                             .arg(link->conflict ? QStringLiteral(" - CONFLICT") : QString());
+        }
+        link->line = QStringLiteral("%1: %2").arg(link->label, parts.join(QStringLiteral(", ")));
+        links.append(*link);
+    }
+    std::sort(links.begin(), links.end(), [](const HotcueLink& a, const HotcueLink& b) {
+        if (a.conflict != b.conflict) {
+            return a.conflict; // conflicts first
+        }
+        return a.label.compare(b.label, Qt::CaseInsensitive) < 0;
+    });
+    return links;
+}
+
+QString hotcueLinkReport(const QList<HotcueLink>& links) {
+    QStringList out;
+    out << QStringLiteral("Stem hotcues replaced by the original's (B3 first link, %1)")
+                    .arg(QDateTime::currentDateTime().toString(Qt::ISODate));
+    out << QStringLiteral("Positions are the STEM file's. CONFLICT = a checked cue "
+                          "(not orange, not unchecked).");
+    for (const auto& link : links) {
+        if (link.lost.isEmpty()) {
+            continue;
+        }
+        out << QString();
+        out << QStringLiteral("%1%2").arg(link.label,
+                       link.conflict ? QStringLiteral("  [CONFLICT]") : QString());
+        for (const auto& [slot, cue] : link.lost) {
+            out << QStringLiteral("  ") + slotText(slot, cue);
+        }
+    }
+    return out.join(QLatin1Char('\n')) + QLatin1Char('\n');
+}
+
 Follower::Follower(const QSqlDatabase& db,
         TrackCollectionManager* pTrackCollectionManager,
         QObject* pParent)
         : QObject(pParent),
           m_db(db),
           m_pTrackCollectionManager(pTrackCollectionManager),
-          m_pDebounce(new QTimer(this)) {
+          m_pDebounce(new QTimer(this)),
+          m_pCueDebounce(new QTimer(this)) {
     ensureOffsetTable(m_db);
     m_pDebounce->setSingleShot(true);
     m_pDebounce->setInterval(kDebounceMillis);
     connect(m_pDebounce, &QTimer::timeout, this, &Follower::flushPending);
+    m_pCueDebounce->setSingleShot(true);
+    m_pCueDebounce->setInterval(kCueDebounceMillis);
+    connect(m_pCueDebounce, &QTimer::timeout, this, &Follower::flushPendingCues);
     s_pInstance = this;
 }
 
@@ -251,6 +414,7 @@ void Follower::watchDeck(const QString& group, const TrackPointer& pTrack) {
     if (it != m_decks.end()) {
         disconnect(it->beats);
         disconnect(it->key);
+        disconnect(it->cuesConnection);
         m_decks.erase(it);
     }
     if (!pTrack || !pTrack->getId().isValid()) {
@@ -273,6 +437,17 @@ void Follower::watchDeck(const QString& group, const TrackPointer& pTrack) {
     watched.snapshot = snapshotOf(*pTrack);
     watched.beats = connect(pTrack.get(), &Track::beatsUpdated, this, handler, Qt::DirectConnection);
     watched.key = connect(pTrack.get(), &Track::keyChanged, this, handler, Qt::DirectConnection);
+    // B3: hotcues 1-8. The engine changes cues from its own thread too.
+    watched.cues = stemoriginal::hotcueBankOf(*pTrack);
+    watched.cuesConnection = connect(
+            pTrack.get(),
+            &Track::cuesUpdated,
+            this,
+            [this, id]() {
+                QMetaObject::invokeMethod(
+                        this, [this, id]() { onCuesChanged(id); }, Qt::QueuedConnection);
+            },
+            Qt::DirectConnection);
     m_decks.insert(group, watched);
 }
 
@@ -361,29 +536,44 @@ void Follower::follow(const TrackPointer& pSource,
         return;
     }
     const bool sourceIsStem = stemoriginal::isStemFileLocation(pSource->getLocation());
-    const TrackId targetId = stemoriginal::findCounterpartTrackId(m_db,
-            *pSource,
-            sourceIsStem ? stemoriginal::Counterpart::Original
-                         : stemoriginal::Counterpart::Stem);
-    if (!targetId.isValid()) {
-        return; // no other half in the library
-    }
-    const TrackPointer pTarget = m_pTrackCollectionManager->getTrackById(targetId);
+    const TrackPointer pTarget = counterpartOf(pSource);
     if (!pTarget) {
-        return;
+        return; // no other half in the library
     }
     if (!grid) {
         apply(pSource, pTarget, false, key, false, false, std::nullopt);
         return;
     }
+    withOffset(pSource,
+            pTarget,
+            pBeforeEdit,
+            async,
+            [this, pSource, pTarget, key, approve, gridApproved, sourceIsStem](
+                    std::optional<double> offset) {
+                if (!offset) {
+                    emit notice(tr("%1 couldn't be lined up - grid NOT copied, use Import From "
+                                   "Original Track - %2")
+                                        .arg(sourceIsStem ? tr("Original") : tr("Stem"))
+                                        .arg(labelOf(*pSource)));
+                }
+                apply(pSource, pTarget, offset.has_value(), key, approve, gridApproved, offset);
+            });
+}
+
+void Follower::withOffset(const TrackPointer& pSource,
+        const TrackPointer& pTarget,
+        BeatsPointer pSourceGrid,
+        bool async,
+        std::function<void(std::optional<double>)> then) {
+    const bool sourceIsStem = stemoriginal::isStemFileLocation(pSource->getLocation());
     const TrackPointer pStem = sourceIsStem ? pSource : pTarget;
     const TrackPointer pOriginal = sourceIsStem ? pTarget : pSource;
     if (const auto cached = cachedOffset(m_db, pStem->getId(), pOriginal->getId())) {
-        apply(pSource, pTarget, true, key, approve, gridApproved, directedOffset(*cached, sourceIsStem));
+        then(directedOffset(*cached, sourceIsStem));
         return;
     }
     // Not measured yet: decode both files (a second or two) and cross-correlate.
-    auto finish = [this, pSource, pTarget, pStem, pOriginal, key, approve, gridApproved, sourceIsStem, pBeforeEdit](
+    auto finish = [this, pSource, pTarget, pStem, pOriginal, sourceIsStem, pSourceGrid, then](
                           std::optional<stemaudioalign::AudioOffset> measured) {
         std::optional<double> offset;
         if (measured) {
@@ -394,24 +584,20 @@ void Follower::follow(const TrackPointer& pSource,
                     measured->correlation);
             offset = directedOffset(measured->seconds, sourceIsStem);
         } else if (const BeatsPointer pTargetBeats = pTarget->getBeats();
-                pBeforeEdit && pTargetBeats) {
+                pSourceGrid && pTargetBeats) {
             // The audio didn't match well enough: fall back on how the two grids
-            // sat against each other before Andy's edit.
+            // sit against each other (before Andy's edit, for a grid edit).
             const double anchor = std::max(0.0, pSource->getDuration() / 2.0);
-            if (stemoriginal::tempoIsCompatible(*pBeforeEdit, *pTargetBeats, anchor)) {
+            if (stemoriginal::tempoIsCompatible(*pSourceGrid, *pTargetBeats, anchor)) {
                 offset = stemoriginal::beatGridTimeOffsetSeconds(
-                        *pBeforeEdit, *pTargetBeats, anchor);
+                        *pSourceGrid, *pTargetBeats, anchor);
             }
         }
         if (!offset) {
             kLogger.warning() << "could not line up" << pSource->getLocation()
                               << "with" << pTarget->getLocation();
-            emit notice(tr("%1 couldn't be lined up - grid NOT copied, use Import From "
-                           "Original Track - %2")
-                                .arg(sourceIsStem ? tr("Original") : tr("Stem"))
-                                .arg(labelOf(*pSource)));
         }
-        apply(pSource, pTarget, offset.has_value(), key, approve, gridApproved, offset);
+        then(offset);
     };
     if (!async) {
         finish(stemaudioalign::measureTrackOffset(pOriginal, pStem));
@@ -428,6 +614,136 @@ void Follower::follow(const TrackPointer& pSource,
     pWatcher->setFuture(QtConcurrent::run([pOriginal, pStem]() {
         return stemaudioalign::measureTrackOffset(pOriginal, pStem);
     }));
+}
+
+TrackPointer Follower::counterpartOf(const TrackPointer& pSource) const {
+    if (!pSource || !m_pTrackCollectionManager) {
+        return nullptr;
+    }
+    const bool sourceIsStem = stemoriginal::isStemFileLocation(pSource->getLocation());
+    const TrackId targetId = stemoriginal::findCounterpartTrackId(m_db,
+            *pSource,
+            sourceIsStem ? stemoriginal::Counterpart::Original
+                         : stemoriginal::Counterpart::Stem);
+    if (!targetId.isValid()) {
+        return nullptr;
+    }
+    return m_pTrackCollectionManager->getTrackById(targetId);
+}
+
+void Follower::onCuesChanged(TrackId id) {
+    for (auto it = m_decks.begin(); it != m_decks.end(); ++it) {
+        if (!it->pTrack || it->pTrack->getId() != id) {
+            continue;
+        }
+        const stemoriginal::HotcueBank before = it->cues;
+        it->cues = stemoriginal::hotcueBankOf(*it->pTrack);
+        if (isSuppressed(id)) {
+            return; // our own copy arriving
+        }
+        const QList<int> indices = stemoriginal::changedHotcueSlots(before, it->cues);
+        if (indices.isEmpty()) {
+            return;
+        }
+        PendingCues& pending = m_pendingCues[id];
+        pending.pTrack = it->pTrack;
+        for (int slot : indices) {
+            if (!pending.indices.contains(slot)) {
+                pending.indices.append(slot);
+            }
+        }
+        m_pCueDebounce->start();
+        return; // the same track on two decks is one track
+    }
+}
+
+void Follower::flushPendingCues() {
+    const auto pending = std::exchange(m_pendingCues, {});
+    for (const auto& p : pending) {
+        shareHotcues(p.pTrack, p.indices, true);
+    }
+}
+
+bool Follower::applyHotcueLink(const HotcueLink& link) {
+    if (!m_pTrackCollectionManager) {
+        return false;
+    }
+    const TrackPointer pOriginal = m_pTrackCollectionManager->getTrackById(link.original);
+    const TrackPointer pStem = m_pTrackCollectionManager->getTrackById(link.stem);
+    if (!pOriginal || !pStem) {
+        return false;
+    }
+    bool ok = false;
+    withOffset(pOriginal,
+            pStem,
+            pOriginal->getBeats(),
+            false,
+            [&](std::optional<double> offset) {
+                if (!offset) {
+                    return;
+                }
+                if (!link.toStem.isEmpty()) {
+                    applyHotcues(pOriginal, pStem, link.toStem, *offset);
+                }
+                if (!link.toOriginal.isEmpty()) {
+                    applyHotcues(pStem, pOriginal, link.toOriginal, -*offset);
+                }
+                ok = true;
+            });
+    return ok;
+}
+
+void Follower::shareHotcues(const TrackPointer& pSource, const QList<int>& indices, bool async) {
+    const TrackPointer pTarget = counterpartOf(pSource);
+    if (!pTarget || indices.isEmpty()) {
+        return;
+    }
+    withOffset(pSource,
+            pTarget,
+            pSource->getBeats(),
+            async,
+            [this, pSource, pTarget, indices](std::optional<double> offset) {
+                if (!offset) {
+                    emit notice(tr("%1 couldn't be lined up - hotcue NOT shared - %2")
+                                        .arg(stemoriginal::isStemFileLocation(
+                                                     pSource->getLocation())
+                                                        ? tr("Original")
+                                                        : tr("Stem"))
+                                        .arg(labelOf(*pSource)));
+                    return;
+                }
+                applyHotcues(pSource, pTarget, indices, *offset);
+            });
+}
+
+void Follower::applyHotcues(const TrackPointer& pSource,
+        const TrackPointer& pTarget,
+        const QList<int>& indices,
+        double offset) {
+    m_suppressUntil.insert(pTarget->getId(),
+            QDateTime::currentDateTime().addMSecs(kSuppressMillis));
+    QStringList changed;
+    for (int slot : indices) {
+        if (stemoriginal::copyHotcueSlotToCounterpart(*pTarget, *pSource, slot, offset)) {
+            changed << QString::number(slot + 1);
+        }
+    }
+    for (auto& watched : m_decks) {
+        if (watched.pTrack == pTarget) {
+            watched.cues = stemoriginal::hotcueBankOf(*pTarget);
+        }
+    }
+    if (changed.isEmpty()) {
+        return;
+    }
+    kLogger.info() << "hotcues" << changed << "shared" << pSource->getLocation() << "->"
+                   << pTarget->getLocation();
+    emit notice(tr("%1 follows: hotcue %2 - %3")
+                        .arg(stemoriginal::isStemFileLocation(pTarget->getLocation())
+                                        ? tr("Stem")
+                                        : tr("Original"),
+                                changed.join(QStringLiteral(", ")),
+                                labelOf(*pTarget)));
 }
 
 void Follower::apply(const TrackPointer& pSource,

@@ -131,3 +131,58 @@ TEST_F(StemPairOffsetTest, offsetCacheRoundTrip) {
     ASSERT_TRUE(offset.has_value());
     EXPECT_DOUBLE_EQ(0.095, *offset);
 }
+
+// ---- B3 first link (Andy 2026-12-06 SPEC 2-3)
+
+namespace {
+
+mixxx::stemoriginal::HotcueSlot cueAt(double seconds,
+        quint32 colour = 0xF8D200,
+        const QString& label = QString()) {
+    mixxx::stemoriginal::HotcueSlot slot;
+    slot.used = true;
+    slot.type = mixxx::CueType::HotCue;
+    slot.startSeconds = seconds;
+    slot.color = mixxx::RgbColor(colour);
+    slot.label = label;
+    return slot;
+}
+
+} // namespace
+
+TEST(StemPairFollowerTest, firstLinkOriginalWinsAndEmptySlotsFillFromTheStem) {
+    mixxx::stemoriginal::HotcueBank original;
+    mixxx::stemoriginal::HotcueBank stem;
+    original[0] = cueAt(10.0);
+    stem[0] = cueAt(10.06); // same cue, codec delay apart -> nothing
+    original[1] = cueAt(20.0);
+    stem[1] = cueAt(25.0); // checked yellow on the stem, different -> conflict
+    stem[2] = cueAt(30.0); // empty on the original -> fills it
+    original[3] = cueAt(40.0); // empty on the stem -> gets it
+    original[4] = cueAt(50.0);
+    stem[4] = cueAt(55.0, 0xFF8000); // orange = unchecked habit -> replaced, no conflict
+
+    const auto link = planHotcueLink(original, stem);
+    ASSERT_TRUE(link.has_value());
+    EXPECT_EQ((QList<int>{1, 3, 4}), link->toStem);
+    EXPECT_EQ((QList<int>{2}), link->toOriginal);
+    ASSERT_EQ(2, link->lost.size());
+    EXPECT_EQ(1, link->lost[0].first);
+    EXPECT_DOUBLE_EQ(25.0, link->lost[0].second.startSeconds);
+    EXPECT_TRUE(link->conflict);
+}
+
+TEST(StemPairFollowerTest, firstLinkLeavesMatchingPairsAlone) {
+    mixxx::stemoriginal::HotcueBank original;
+    mixxx::stemoriginal::HotcueBank stem;
+    EXPECT_FALSE(planHotcueLink(original, stem).has_value());
+    original[5] = cueAt(12.0);
+    stem[5] = cueAt(12.09);
+    EXPECT_FALSE(planHotcueLink(original, stem).has_value());
+    // Only orange / unchecked stem cues lost -> no conflict.
+    stem[5] = cueAt(14.0, 0xF8D200, QString::fromUtf8("\xE2\x97\x8C"));
+    const auto link = planHotcueLink(original, stem);
+    ASSERT_TRUE(link.has_value());
+    EXPECT_FALSE(link->conflict);
+    EXPECT_TRUE(hotcueLinkReport({*link}).contains(QStringLiteral("hotcue 6 at 0:14.000")));
+}
