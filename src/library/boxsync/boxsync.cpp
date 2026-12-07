@@ -829,6 +829,7 @@ void BoxSync::start() {
     m_bpmApprovalProblem.clear();
     m_autoMarkersPlaced = 0;
     m_autoMarkerTracks = 0;
+    m_keyMarkersPlaced = 0;
     m_autoMarkersNoFreePad = 0;
     m_autoMarkerProblem.clear();
     m_laptopQueued = 0;
@@ -1317,7 +1318,7 @@ void BoxSync::fetchBoxMarkers() {
         fetchChanges(m_lastRev);
         return;
     }
-    setState(State::Fetching, tr("Placing suggested tempo-change markers…"));
+    setState(State::Fetching, tr("Placing suggested tempo/key-change markers…"));
     QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/markers")));
     request.setRawHeader("Authorization", "Bearer " + m_token);
     request.setTransferTimeout(kStallTimeoutMs);
@@ -1453,6 +1454,9 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
             }
             pCue->setLabel(placement.label);
             done.append(bg::autoMarkerKey(placement.suggestion));
+            if (placement.suggestion.kind == bg::MarkerKind::KeyChange) {
+                ++m_keyMarkersPlaced;
+            }
         }
         // Already marked by hand near the point = handled too: never offered again.
         for (const auto& suggestion : candidate.suggestions) {
@@ -2305,10 +2309,19 @@ void BoxSync::finish() {
         fromBox << tr("BPM approval not compared with the box: %1").arg(m_bpmApprovalProblem);
     }
     // CP181 AUTO MARKERS: faded = unchecked; ✓ in the hotcue menu or T confirms, delete = gone for good.
+    // CP182: tempo (⏱) and key (🔑) counted separately (Andy 2026-12-08, key-change markers).
     if (m_autoMarkersPlaced > 0) {
-        fromBox << tr("%1 suggested tempo-change marker(s) placed on %2 track(s) - faded until "
+        const int tempo = m_autoMarkersPlaced - m_keyMarkersPlaced;
+        QStringList kinds;
+        if (tempo > 0) {
+            kinds << tr("%1 tempo-change").arg(tempo);
+        }
+        if (m_keyMarkersPlaced > 0) {
+            kinds << tr("%1 key-change").arg(m_keyMarkersPlaced);
+        }
+        fromBox << tr("%1 suggested marker(s) placed on %2 track(s) - faded until "
                       "you confirm them (hotcue menu checkmark), delete the wrong ones")
-                           .arg(m_autoMarkersPlaced)
+                           .arg(kinds.join(tr(" and ")))
                            .arg(m_autoMarkerTracks);
     }
     if (m_autoMarkersNoFreePad > 0) {
