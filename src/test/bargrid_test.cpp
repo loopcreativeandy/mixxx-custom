@@ -602,6 +602,52 @@ TEST(BarGridTest, A4UncheckedCues) {
     EXPECT_FALSE(setUnchecked(pLoop.get(), false));
 }
 
+TEST(BarGridTest, A4ConvertOldColourHabits) {
+    using CT = CueType;
+    const auto plan = [](CT type, RgbColor color, const char* label, bool key = true) {
+        return planCueConversion(type, color, QString::fromUtf8(label), key);
+    };
+    EXPECT_EQ(CueConversion::ToOne, plan(CT::HotCue, kOneColor, ""));
+    EXPECT_EQ(CueConversion::ToChecked, plan(CT::HotCue, kOldYellowColor, "sync"));
+    EXPECT_EQ(CueConversion::ToUnchecked, plan(CT::HotCue, kNoTypeColor, "-8x4"));
+    EXPECT_EQ(CueConversion::LeftAlone, plan(CT::HotCue, RgbColor(0xAF00CC), ""));
+    EXPECT_EQ(CueConversion::ToKeyChange, plan(CT::HotCue, kNoTypeColor, "Keychange"));
+    EXPECT_EQ(CueConversion::ToUnchecked, plan(CT::HotCue, kNoTypeColor, "keychange", false));
+    // loops (green = safe already, white stays) and done cues: nothing
+    EXPECT_EQ(CueConversion::Nothing, plan(CT::Loop, kSafeLoopColor, ""));
+    EXPECT_EQ(CueConversion::Nothing, plan(CT::Loop, kOneColor, ""));
+    EXPECT_EQ(CueConversion::Nothing, plan(CT::HotCue, kOneColor, "\xE2\x9D\xB6"));
+    EXPECT_EQ(CueConversion::Nothing, plan(CT::HotCue, kNoTypeColor, "\xE2\x97\x8C sync"));
+
+    const CuePointer pCyan = cue(1, beatPos(8), QStringLiteral("x"));
+    pCyan->setColor(kOneColor);
+    EXPECT_TRUE(applyCueConversion(pCyan.get(), CueConversion::ToOne));
+    EXPECT_EQ(kOneMarker + QStringLiteral(" x"), pCyan->getLabel());
+    EXPECT_EQ(kOneColor, pCyan->getColor());
+    EXPECT_FALSE(applyCueConversion(pCyan.get(), CueConversion::ToOne)); // once only
+    const CuePointer pYellow = cue(2, beatPos(8), QStringLiteral("sync"));
+    pYellow->setColor(kOldYellowColor);
+    EXPECT_TRUE(applyCueConversion(pYellow.get(), CueConversion::ToChecked));
+    EXPECT_EQ(kNoTypeColor, pYellow->getColor());
+    EXPECT_FALSE(isUnchecked(*pYellow));
+    EXPECT_EQ(QStringLiteral("sync"), pYellow->getLabel());
+    const CuePointer pOrange = cue(3, beatPos(8), QStringLiteral("smooth over"));
+    pOrange->setColor(kNoTypeColor);
+    EXPECT_TRUE(applyCueConversion(pOrange.get(), CueConversion::ToUnchecked));
+    EXPECT_TRUE(isUnchecked(*pOrange));
+    EXPECT_EQ(kNoTypeColor, pOrange->getColor());
+    const CuePointer pKey = cue(4, beatPos(8), QStringLiteral("keychange"));
+    pKey->setColor(kNoTypeColor);
+    EXPECT_TRUE(applyCueConversion(pKey.get(), CueConversion::ToKeyChange));
+    EXPECT_EQ(kKeyChangeMarker, pKey->getLabel());
+    EXPECT_EQ(kMarkerColor, pKey->getColor());
+    // changed since the preview → left alone
+    const CuePointer pMoved = cue(5, beatPos(8));
+    pMoved->setColor(RgbColor(0x123456));
+    EXPECT_FALSE(applyCueConversion(pMoved.get(), CueConversion::ToUnchecked));
+    EXPECT_EQ(QString(), pMoved->getLabel());
+}
+
 TEST(BarGridTest, FirstCueBecomesSoftOne) {
     const BeatsPointer pBeats = grid();
     // nothing set → the cue (main cue / hotcue 3) becomes a soft ONE

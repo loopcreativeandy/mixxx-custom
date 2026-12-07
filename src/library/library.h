@@ -200,6 +200,7 @@ class Library: public QObject {
     void slotTagSelectedTracks();
     /// andy-custom IDEA-36: one-off "stem and original agree" sync, preview first.
     void slotSyncStemPairs();
+    void slotConvertCueColours(); // andy-custom A4
     /// andy-custom CP152: re-read the outbox ("Unsynced (N)"), e.g. after a box push.
     void slotRefreshUnsynced();
     void onSkinLoadFinished();

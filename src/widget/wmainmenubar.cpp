@@ -328,6 +328,17 @@ void WMainMenuBar::initialize() {
     connect(pLibrarySyncStems, &QAction::triggered, this, &WMainMenuBar::syncStemPairs);
     pLibraryMenu->addAction(pLibrarySyncStems);
 
+    // andy-custom A4: one-off conversion of the old colour habits to marker types.
+    QString convertCuesTitle = tr("Convert Cue Colours to &Marker Types...");
+    QString convertCuesText = tr(
+            "Once: cyan cues become ONE markers, yellow cues checked orange, orange cues "
+            "unchecked (faded). Shows the list first.");
+    auto* pLibraryConvertCues = new QAction(convertCuesTitle, this);
+    pLibraryConvertCues->setStatusTip(convertCuesText);
+    pLibraryConvertCues->setWhatsThis(buildWhatsThis(convertCuesTitle, convertCuesText));
+    connect(pLibraryConvertCues, &QAction::triggered, this, &WMainMenuBar::convertCueColours);
+    pLibraryMenu->addAction(pLibraryConvertCues);
+
     addMenu(pLibraryMenu);
 
 #if defined(__APPLE__)

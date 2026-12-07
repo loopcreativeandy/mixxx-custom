@@ -238,6 +238,60 @@ QColor displayColor(const Cue& cue) {
     return isUnchecked(cue) ? fadedColor(color) : color;
 }
 
+CueConversion planCueConversion(mixxx::CueType type,
+        mixxx::RgbColor color,
+        const QString& label,
+        bool keyChangeLabels) {
+    if (type != mixxx::CueType::HotCue || markerKindOf(label) != MarkerKind::None ||
+            label.startsWith(kUncheckedMark)) {
+        return CueConversion::Nothing;
+    }
+    if (keyChangeLabels &&
+            label.trimmed().compare(QLatin1String("keychange"), Qt::CaseInsensitive) == 0) {
+        return CueConversion::ToKeyChange;
+    }
+    if (color == kOneColor) {
+        return CueConversion::ToOne;
+    }
+    if (color == kOldYellowColor) {
+        return CueConversion::ToChecked;
+    }
+    if (color == kNoTypeColor) {
+        return CueConversion::ToUnchecked;
+    }
+    return CueConversion::LeftAlone;
+}
+
+bool applyCueConversion(Cue* pCue, CueConversion conversion) {
+    if (!pCue) {
+        return false;
+    }
+    // Re-plan against the live cue: it may have changed since the preview.
+    if (planCueConversion(pCue->getType(),
+                pCue->getColor(),
+                pCue->getLabel(),
+                conversion == CueConversion::ToKeyChange) != conversion) {
+        return false;
+    }
+    switch (conversion) {
+    case CueConversion::ToOne:
+        return setMarker(pCue, MarkerKind::One, kNoTypeColor);
+    case CueConversion::ToKeyChange:
+        // "keychange" becomes the symbol, not a label next to it.
+        pCue->setLabel(QString());
+        return setMarker(pCue, MarkerKind::KeyChange, kNoTypeColor);
+    case CueConversion::ToChecked:
+        pCue->setColor(kNoTypeColor);
+        return true;
+    case CueConversion::ToUnchecked:
+        return setUnchecked(pCue, true);
+    case CueConversion::Nothing:
+    case CueConversion::LeftAlone:
+        break;
+    }
+    return false;
+}
+
 TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor) {
     if (!pCue) {
         return TypeKeyResult::NotHandled;

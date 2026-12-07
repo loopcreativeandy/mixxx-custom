@@ -116,6 +116,25 @@ QColor fadedColor(const QColor& color,
 /// What waveform / overview / on-screen pads draw for `cue`.
 QColor displayColor(const Cue& cue);
 
+// ---- A4 step 5: one-off conversion of his old colour habits (spec §4).
+// Until now his colours meant CHECKED STATUS: cyan = the ONE inside a loop,
+// yellow = marker checked, orange = random/unchecked cue, green/white loops.
+enum class CueConversion {
+    Nothing,        ///< already typed / unchecked, a loop, or not a hotcue
+    ToOne,          ///< cyan plain cue → ❶ ONE
+    ToChecked,      ///< yellow plain cue → no type, checked = full orange
+    ToUnchecked,    ///< orange plain cue → no type, unchecked = faded orange
+    ToKeyChange,    ///< label "keychange" → 🔑 (only when offered + accepted)
+    LeftAlone,      ///< any other colour: listed in the preview, unchanged
+};
+inline constexpr mixxx::RgbColor kOldYellowColor = mixxx::RgbColor(0xF8D200);
+CueConversion planCueConversion(mixxx::CueType type,
+        mixxx::RgbColor color,
+        const QString& label,
+        bool keyChangeLabels);
+/// Applies a planned conversion (re-checks the cue). True when it changed.
+bool applyCueConversion(Cue* pCue, CueConversion conversion);
+
 /// A4 type window: what a key did to the hotcue that was just set.
 enum class TypeKeyResult {
     NotHandled, ///< not a type key for this cue: the window closes, the key goes on

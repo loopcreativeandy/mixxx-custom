@@ -9,6 +9,9 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QSqlQuery>
+#include <QSqlError>
+#include <QCheckBox>
 #include <QProgressDialog>
 #include <QVBoxLayout>
 
@@ -48,6 +51,7 @@
 #include "library/trackset/unsynced/unsyncedfeature.h"
 #include "library/boxsync/boxsync.h"
 #include "library/bargrid/bargridstore.h"
+#include "track/bargrid.h"
 #include "library/bpmapproval/bpmapproval.h"
 #include "library/stempairfollower.h"
 #include "library/trackedits/dlgtagtracks.h"
@@ -764,6 +768,211 @@ TrackPointerList Library::selectedTracksForShortcut(QWidget** ppView) const {
     return tracks;
 }
 
+namespace {
+
+/// andy-custom: the "preview first" dialog of the one-off library jobs
+/// (CP178 Sync Stems, A4 Convert Cue Colours). `pOption` (optional) is shown
+/// under the list. True = accepted.
+bool confirmPreview(QWidget* pParent,
+        const QString& title,
+        const QString& intro,
+        const QStringList& lines,
+        const QString& acceptText,
+        QCheckBox* pOption = nullptr) {
+    QDialog dialog(pParent);
+    dialog.setWindowTitle(title);
+    auto* pLayout = new QVBoxLayout(&dialog);
+    auto* pLabel = new QLabel(intro, &dialog);
+    pLabel->setWordWrap(true);
+    pLayout->addWidget(pLabel);
+    auto* pList = new QPlainTextEdit(lines.join(QChar('\n')), &dialog);
+    pList->setReadOnly(true);
+    pList->setLineWrapMode(QPlainTextEdit::NoWrap);
+    pList->setMinimumSize(760, 420);
+    pLayout->addWidget(pList);
+    if (pOption) {
+        pOption->setParent(&dialog);
+        pLayout->addWidget(pOption);
+    }
+    auto* pButtons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    pButtons->addButton(acceptText, QDialogButtonBox::AcceptRole);
+    QObject::connect(pButtons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(pButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    pLayout->addWidget(pButtons);
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    if (pOption) {
+        pOption->setParent(nullptr); // the caller still reads it
+    }
+    return accepted;
+}
+
+} // namespace
+
+void Library::slotConvertCueColours() {
+    // andy-custom A4 (spec §4, Andy 2026-12-07): his colours meant CHECKED STATUS
+    // until now; turn them into marker types once, preview first.
+    namespace bg = mixxx::bargrid;
+    QWidget* pParent = QApplication::activeWindow();
+    const QString title = tr("Convert Cue Colours to Marker Types");
+    struct Entry {
+        TrackId trackId;
+        int hotcue;
+        mixxx::CueType type;
+        mixxx::RgbColor color;
+        QString label;
+        QString song;
+    };
+    QList<Entry> entries;
+    {
+        QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
+        query.prepare(QStringLiteral(
+                "SELECT c.track_id, c.hotcue, c.type, c.color, c.label, l.artist, l.title "
+                "FROM cues c JOIN library l ON l.id = c.track_id "
+                "WHERE c.hotcue >= 0 AND l.mixxx_deleted = 0 "
+                "ORDER BY l.artist, l.title, c.track_id, c.hotcue"));
+        if (!query.exec()) {
+            qWarning() << "Convert cue colours: query failed" << query.lastError();
+            return;
+        }
+        while (query.next()) {
+            const auto color = mixxx::RgbColor::fromQVariant(query.value(3));
+            if (!color) {
+                continue;
+            }
+            entries.append(Entry{TrackId(query.value(0)),
+                    query.value(1).toInt(),
+                    static_cast<mixxx::CueType>(query.value(2).toInt()),
+                    *color,
+                    query.value(4).toString(),
+                    query.value(5).toString() + QStringLiteral(" - ") +
+                            query.value(6).toString()});
+        }
+    }
+    QMap<bg::CueConversion, int> counts;
+    QMap<QString, int> leftAlone; // colour → count
+    QStringList lines;
+    QString lastSong;
+    QStringList songParts;
+    const auto flushSong = [&]() {
+        if (!songParts.isEmpty()) {
+            lines.append(lastSong + QStringLiteral(": ") + songParts.join(QStringLiteral(", ")));
+        }
+        songParts.clear();
+    };
+    QList<Entry> todo;
+    for (const Entry& entry : std::as_const(entries)) {
+        const bg::CueConversion conversion =
+                bg::planCueConversion(entry.type, entry.color, entry.label, true);
+        if (conversion == bg::CueConversion::Nothing) {
+            continue;
+        }
+        ++counts[conversion];
+        const QString song = entry.song + QStringLiteral(" #") + entry.trackId.toString();
+        if (song != lastSong) {
+            flushSong();
+            lastSong = song;
+        }
+        const QString cueName = tr("hotcue %1").arg(entry.hotcue + 1);
+        switch (conversion) {
+        case bg::CueConversion::ToOne:
+            songParts.append(cueName + QStringLiteral(" cyan -> ") + bg::kOneMarker);
+            break;
+        case bg::CueConversion::ToChecked:
+            songParts.append(cueName + tr(" yellow -> orange (checked)"));
+            break;
+        case bg::CueConversion::ToUnchecked:
+            songParts.append(cueName + tr(" orange -> faded (unchecked)"));
+            break;
+        case bg::CueConversion::ToKeyChange:
+            songParts.append(cueName + QStringLiteral(" \"") + entry.label +
+                    QStringLiteral("\" -> ") + bg::kKeyChangeMarker);
+            break;
+        case bg::CueConversion::LeftAlone: {
+            const QString colorName = mixxx::RgbColor::toQColor(entry.color).name().toUpper();
+            ++leftAlone[colorName];
+            songParts.append(cueName + QStringLiteral(" ") + colorName + tr(" left alone"));
+            continue; // listed, not converted
+        }
+        case bg::CueConversion::Nothing:
+            break;
+        }
+        todo.append(entry);
+    }
+    flushSong();
+    if (todo.isEmpty()) {
+        QMessageBox::information(pParent, title, tr("Nothing to convert."));
+        return;
+    }
+    QStringList otherColours;
+    for (auto it = leftAlone.constBegin(); it != leftAlone.constEnd(); ++it) {
+        otherColours.append(QStringLiteral("%1 x%2").arg(it.key()).arg(it.value()));
+    }
+    const QString intro =
+            tr("Your cue colours meant checked status until now. Once, they become marker "
+               "types:\n"
+               "- cyan cues -> ONE markers (%1; inside a loop = that loop's ONE)\n"
+               "- yellow cues -> no type, checked = full orange (%2)\n"
+               "- orange cues -> no type, unchecked = drawn faded (%3)\n"
+               "- \"keychange\" labels -> key-change markers (%4)\n"
+               "Loops stay as they are (green = safe loop, white = not checked). "
+               "Other colours are left alone: %5. Labels are kept.")
+                    .arg(counts.value(bg::CueConversion::ToOne))
+                    .arg(counts.value(bg::CueConversion::ToChecked))
+                    .arg(counts.value(bg::CueConversion::ToUnchecked))
+                    .arg(counts.value(bg::CueConversion::ToKeyChange))
+                    .arg(otherColours.isEmpty() ? tr("none")
+                                                : otherColours.join(QStringLiteral(", ")));
+    auto* pKeyOption = new QCheckBox(tr("Turn \"keychange\" labels into key-change markers"));
+    pKeyOption->setChecked(true);
+    const std::unique_ptr<QCheckBox> pKeyOptionOwner(pKeyOption);
+    if (!confirmPreview(pParent,
+                title,
+                intro,
+                lines,
+                tr("Convert %n cue(s)", "", static_cast<int>(todo.size())),
+                pKeyOption)) {
+        return;
+    }
+    const bool keyChangeLabels = pKeyOption->isChecked();
+
+    QProgressDialog progress(tr("Converting cue colours..."),
+            tr("Stop"),
+            0,
+            static_cast<int>(todo.size()),
+            pParent);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    int converted = 0;
+    int done = 0;
+    TrackPointer pTrack;
+    for (const Entry& entry : std::as_const(todo)) {
+        if (progress.wasCanceled()) {
+            break;
+        }
+        if ((done++ % 25) == 0) {
+            progress.setValue(done);
+            QCoreApplication::processEvents();
+        }
+        // Through the Track object: decks that have the song loaded see it at once,
+        // and Mixxx saves the cues the normal way.
+        if (!pTrack || pTrack->getId() != entry.trackId) {
+            pTrack = m_pTrackCollectionManager->getTrackById(entry.trackId);
+        }
+        const CuePointer pCue = pTrack ? pTrack->findHotcueByIndex(entry.hotcue) : CuePointer();
+        const bg::CueConversion conversion =
+                bg::planCueConversion(entry.type, entry.color, entry.label, keyChangeLabels);
+        if (pCue && bg::applyCueConversion(pCue.get(), conversion)) {
+            ++converted;
+        }
+    }
+    pTrack.reset();
+    progress.setValue(static_cast<int>(todo.size()));
+    qInfo() << "Convert cue colours:" << converted << "of" << todo.size() << "cues converted";
+    QMessageBox::information(pParent,
+            title,
+            tr("%1 of %2 cue(s) converted.").arg(converted).arg(todo.size()));
+}
+
 void Library::slotSyncStemPairs() {
     // Andy 2026-12-07: "I don't wanna have discrepancies between them".
     QWidget* pParent = QApplication::activeWindow();
@@ -785,31 +994,16 @@ void Library::slotSyncStemPairs() {
     for (const auto& step : steps) {
         lines.append(step.line);
     }
-    QDialog dialog(pParent);
-    dialog.setWindowTitle(title);
-    auto* pLayout = new QVBoxLayout(&dialog);
-    auto* pLabel = new QLabel(
-            tr("%n stem/original pair(s) differ. Each line: the song, the half that "
-               "changes, old -> new. The approved half wins (both approved: the newer "
-               "approval, neither: the original). Only BPM / beat grid / key change - "
-               "cues, loops and tags stay.",
-                    "",
-                    static_cast<int>(steps.size())),
-            &dialog);
-    pLabel->setWordWrap(true);
-    pLayout->addWidget(pLabel);
-    auto* pList = new QPlainTextEdit(lines.join(QChar('\n')), &dialog);
-    pList->setReadOnly(true);
-    pList->setLineWrapMode(QPlainTextEdit::NoWrap);
-    pList->setMinimumSize(760, 420);
-    pLayout->addWidget(pList);
-    auto* pButtons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-    pButtons->addButton(tr("Sync %n pair(s)", "", static_cast<int>(steps.size())),
-            QDialogButtonBox::AcceptRole);
-    connect(pButtons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(pButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    pLayout->addWidget(pButtons);
-    if (dialog.exec() != QDialog::Accepted) {
+    if (!confirmPreview(pParent,
+                title,
+                tr("%n stem/original pair(s) differ. Each line: the song, the half that "
+                   "changes, old -> new. The approved half wins (both approved: the newer "
+                   "approval, neither: the original). Only BPM / beat grid / key change - "
+                   "cues, loops and tags stay.",
+                        "",
+                        static_cast<int>(steps.size())),
+                lines,
+                tr("Sync %n pair(s)", "", static_cast<int>(steps.size())))) {
         return;
     }
 

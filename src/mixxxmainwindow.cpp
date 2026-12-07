@@ -1180,6 +1180,11 @@ void MixxxMainWindow::connectMenuBar() {
                 m_pCoreServices->getLibrary().get(),
                 &Library::slotSyncStemPairs,
                 Qt::UniqueConnection);
+        connect(m_pMenuBar,
+                &WMainMenuBar::convertCueColours,
+                m_pCoreServices->getLibrary().get(),
+                &Library::slotConvertCueColours,
+                Qt::UniqueConnection);
     }
 
 #ifdef __ENGINEPRIME__
