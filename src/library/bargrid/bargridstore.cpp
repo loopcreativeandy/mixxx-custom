@@ -215,10 +215,11 @@ MarkerMap loadMarkerWarnings(const QSqlDatabase& db) {
     }
     while (query.next()) {
         const QString label = query.value(1).toString();
-        const MarkerKind kind = markerKindOf(label);
+        const QList<MarkerKind> kinds = markerKindsOf(label);
+        const bool key = kinds.contains(MarkerKind::KeyChange);
+        const bool tempo = kinds.contains(MarkerKind::TempoChange);
         // AUTO MARKERS (CP181): an unchecked auto marker is still "to do".
-        if ((kind != MarkerKind::KeyChange && kind != MarkerKind::TempoChange) ||
-                label.startsWith(kUncheckedMark)) {
+        if ((!key && !tempo) || label.startsWith(kUncheckedMark)) {
             continue;
         }
         const TrackId id(query.value(0));
@@ -228,9 +229,10 @@ MarkerMap loadMarkerWarnings(const QSqlDatabase& db) {
                         sampleRate
                 : 0.0;
         Warnings& w = markers[id];
-        if (kind == MarkerKind::KeyChange) {
+        if (key) {
             w.keyChangeSeconds.append(seconds);
-        } else {
+        }
+        if (tempo) {
             w.tempoChangeSeconds.append(seconds);
         }
     }

@@ -333,6 +333,10 @@ class PlayerManager : public PlayerManagerInterface {
     TrackPointer lookupTrack(QString location);
     // Must hold m_mutex before calling this method. Internal method that
     // creates a new deck.
+    /// andy-custom N5: the deck's track into preview deck 1 at the deck's
+    /// position, tempo and key (CP158), playing. Pressed again while that
+    /// preview still plays = stop it.
+    void andyPreviewDeck(const QString& deckGroup);
     void addDeckInner();
     // Must hold m_mutex before calling this method. Internal method that
     // creates a new sampler.
@@ -368,6 +372,11 @@ class PlayerManager : public PlayerManagerInterface {
     std::unique_ptr<ControlObject> m_pCONumDecks;
     std::unique_ptr<ControlObject> m_pCONumSamplers;
     std::unique_ptr<ControlObject> m_pCONumPreviewDecks;
+    /// andy-custom N5 (Andy 2026-12-08 12:43): [ChannelN],andy_preview_deck -
+    /// controller transport pad 2 and Ctrl+Shift+N set it. N6: also
+    /// [ChannelN],andy_hotcue_bank (on-screen pads show 1-8 / 9-16).
+    std::vector<std::unique_ptr<ControlObject>> m_andyPreviewDeckButtons;
+    QString m_andyPreviewFrom; ///< the deck the preview deck plays right now (N5)
     std::unique_ptr<ControlObject> m_pCONumMicrophones;
     std::unique_ptr<ControlObject> m_pCONumAuxiliaries;
     parented_ptr<ControlProxy> m_pAutoDjEnabled;

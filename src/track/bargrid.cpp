@@ -1,5 +1,7 @@
 #include "track/bargrid.h"
 
+#include <iterator>
+
 #include <QCryptographicHash>
 #include <QObject>
 #include <QStringList>
@@ -33,31 +35,82 @@ long long floorDiv(long long a, long long b) {
 
 } // namespace
 
-MarkerKind markerKindOf(const QString& rawLabel) {
-    // AUTO MARKERS (CP181): an auto-set marker is typed AND unchecked
-    // ("◌ ⏱ 123>102") — the kind sits behind the unchecked mark.
-    const QString label = withoutUncheckedMark(rawLabel);
-    if (label.startsWith(kOneMarker)) {
-        return MarkerKind::One;
-    }
-    if (label.startsWith(kKeyChangeMarker)) {
-        return MarkerKind::KeyChange;
-    }
-    if (label.startsWith(kTempoChangeMarker)) {
-        return MarkerKind::TempoChange;
-    }
-    // andy-custom A4
-    for (MarkerKind kind : {MarkerKind::Start,
-                 MarkerKind::Chorus,
-                 MarkerKind::Phrase,
-                 MarkerKind::Drop,
-                 MarkerKind::VocalStart,
-                 MarkerKind::Alert}) {
-        if (label.startsWith(markerOf(kind))) {
-            return kind;
+namespace {
+// N4 colour priority (Andy 2026-12-08 12:39; chorus > start > phrase = my tie-break).
+constexpr MarkerKind kPriority[] = {MarkerKind::Alert,
+        MarkerKind::KeyChange,
+        MarkerKind::TempoChange,
+        MarkerKind::One,
+        MarkerKind::Drop,
+        MarkerKind::Chorus,
+        MarkerKind::Start,
+        MarkerKind::Phrase,
+        MarkerKind::VocalStart};
+
+int priorityOf(MarkerKind kind) {
+    for (int i = 0; i < static_cast<int>(std::size(kPriority)); ++i) {
+        if (kPriority[i] == kind) {
+            return i;
         }
     }
-    return MarkerKind::None;
+    return static_cast<int>(std::size(kPriority));
+}
+
+/// The symbols at the start of `label` (no unchecked mark), in label order;
+/// `pRest` = what follows them.
+QList<MarkerKind> leadingKinds(const QString& label, QString* pRest) {
+    QList<MarkerKind> kinds;
+    QString rest = label;
+    bool found = true;
+    while (found) {
+        found = false;
+        for (MarkerKind kind : kPriority) {
+            const QString symbol = markerOf(kind);
+            if (rest.startsWith(symbol)) {
+                if (!kinds.contains(kind)) {
+                    kinds.append(kind);
+                }
+                rest = rest.mid(symbol.size());
+                found = true;
+                break;
+            }
+        }
+    }
+    if (pRest) {
+        *pRest = rest.trimmed();
+    }
+    return kinds;
+}
+} // namespace
+
+QList<MarkerKind> markerKindsOf(const QString& rawLabel) {
+    // AUTO MARKERS (CP181): an auto-set marker is typed AND unchecked
+    // ("◌ ⏱ 123>102") — the kinds sit behind the unchecked mark.
+    QList<MarkerKind> kinds = leadingKinds(withoutUncheckedMark(rawLabel), nullptr);
+    std::sort(kinds.begin(), kinds.end(), [](MarkerKind a, MarkerKind b) {
+        return priorityOf(a) < priorityOf(b);
+    });
+    return kinds;
+}
+
+MarkerKind markerKindOf(const QString& rawLabel) {
+    const QList<MarkerKind> kinds = markerKindsOf(rawLabel);
+    return kinds.isEmpty() ? MarkerKind::None : kinds.first();
+}
+
+bool hasMarkerKind(const QString& label, MarkerKind kind) {
+    return kind != MarkerKind::None && markerKindsOf(label).contains(kind);
+}
+
+MarkerKind changeKindOf(const QString& label) {
+    const QList<MarkerKind> kinds = markerKindsOf(label);
+    if (kinds.contains(MarkerKind::KeyChange)) {
+        return MarkerKind::KeyChange;
+    }
+    if (kinds.contains(MarkerKind::TempoChange)) {
+        return MarkerKind::TempoChange;
+    }
+    return kinds.isEmpty() ? MarkerKind::None : kinds.first();
 }
 
 QString markerOf(MarkerKind kind) {
@@ -163,19 +216,60 @@ MarkerKind markerKindForKey(int qtKey) {
 
 QString plainLabel(const QString& rawLabel) {
     const QString label = withoutUncheckedMark(rawLabel);
-    const MarkerKind kind = markerKindOf(label);
-    if (kind == MarkerKind::None) {
+    QString rest;
+    if (leadingKinds(label, &rest).isEmpty()) {
         return label;
     }
-    return label.mid(markerOf(kind).size()).trimmed();
+    return rest;
 }
 
 QString markedLabel(MarkerKind kind, const QString& plain) {
     if (kind == MarkerKind::None) {
         return plain;
     }
-    const QString marker = markerOf(kind);
-    return plain.isEmpty() ? marker : marker + QChar(' ') + plain;
+    return markedLabel(QList<MarkerKind>{kind}, plain);
+}
+
+QString markedLabel(const QList<MarkerKind>& kinds, const QString& plain) {
+    QString symbols;
+    for (MarkerKind kind : kPriority) {
+        if (kinds.contains(kind)) {
+            symbols += markerOf(kind);
+        }
+    }
+    if (symbols.isEmpty()) {
+        return plain;
+    }
+    return plain.isEmpty() ? symbols : symbols + QChar(' ') + plain;
+}
+
+bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
+    if (!pCue || pCue->getType() != mixxx::CueType::HotCue || kind == MarkerKind::None) {
+        return false;
+    }
+    const QString label = pCue->getLabel();
+    const bool unchecked = label.startsWith(kUncheckedMark);
+    QList<MarkerKind> kinds = markerKindsOf(label);
+    const MarkerKind previous = kinds.isEmpty() ? MarkerKind::None : kinds.first();
+    if (kinds.contains(kind)) {
+        kinds.removeAll(kind);
+    } else {
+        kinds.append(kind);
+    }
+    const QString marked = markedLabel(kinds, plainLabel(label));
+    // An unchecked auto marker (typed already) that still has a type stays
+    // unchecked; typing a plain unchecked cue checks it (A4).
+    pCue->setLabel(unchecked && previous != MarkerKind::None && !kinds.isEmpty()
+                    ? uncheckedLabel(marked)
+                    : marked);
+    const MarkerKind primary = markerKindOf(pCue->getLabel());
+    if (const auto color = markerColor(primary)) {
+        pCue->setColor(*color);
+    } else if (pCue->getColor() == kMarkerColor ||
+            (previous != MarkerKind::None && pCue->getColor() == markerColor(previous))) {
+        pCue->setColor(unflaggedColor);
+    }
+    return true;
 }
 
 bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
@@ -265,7 +359,8 @@ AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
         const QSet<QString>& placedKeys,
         const std::function<double(double)>& snap,
         int firstSlot,
-        int slotCount) {
+        int slotCount,
+        int fallbackSlot) {
     AutoMarkerPlan plan;
     QSet<int> taken;
     QList<ExistingHotcue> markers = existing;
@@ -301,8 +396,16 @@ AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
             ++slot;
         }
         if (slot >= slotCount) {
-            ++plan.noFreePad;
-            continue;
+            // 9–16 full: the free pads 5–8, never an existing cue.
+            slot = fallbackSlot;
+            while (slot < firstSlot && taken.contains(slot)) {
+                ++slot;
+            }
+            if (slot >= firstSlot) {
+                ++plan.noFreePad;
+                continue;
+            }
+            ++plan.fallback;
         }
         taken.insert(slot);
         markers.append(ExistingHotcue{slot, suggestion.kind, seconds});
@@ -310,6 +413,30 @@ AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
                 slot, seconds, autoMarkerLabel(suggestion.kind, suggestion.detail), suggestion});
     }
     return plan;
+}
+
+int firstFreeSlot(const QList<QSet<int>>& taken, int firstSlot, int slotCount) {
+    for (int slot = firstSlot; slot < slotCount; ++slot) {
+        if (std::none_of(taken.cbegin(), taken.cend(), [slot](const QSet<int>& set) {
+                return set.contains(slot);
+            })) {
+            return slot;
+        }
+    }
+    return -1;
+}
+
+bool isPlacedAutoMarker(MarkerKind kind, double seconds, const QSet<QString>& placedKeys) {
+    if (kind != MarkerKind::TempoChange && kind != MarkerKind::KeyChange) {
+        return false;
+    }
+    const QString prefix = kind == MarkerKind::KeyChange ? QStringLiteral("key:")
+                                                         : QStringLiteral("tempo:");
+    return std::any_of(placedKeys.cbegin(), placedKeys.cend(), [&](const QString& key) {
+        bool ok = false;
+        const double placedAt = key.mid(prefix.size()).toDouble(&ok);
+        return key.startsWith(prefix) && ok && std::abs(placedAt - seconds) <= 3.0;
+    });
 }
 
 QList<AutoMarkerSuggestion> parseTempoPoints(const QString& points) {
@@ -350,7 +477,8 @@ CueConversion planCueConversion(mixxx::CueType type,
         return CueConversion::ToChecked;
     }
     if (color == kNoTypeColor) {
-        return CueConversion::ToUnchecked;
+        // N3 (Andy 2026-12-08 12:30): his own cues are checked — orange stays full.
+        return CueConversion::Nothing;
     }
     return CueConversion::LeftAlone;
 }
@@ -376,8 +504,6 @@ bool applyCueConversion(Cue* pCue, CueConversion conversion) {
     case CueConversion::ToChecked:
         pCue->setColor(kNoTypeColor);
         return true;
-    case CueConversion::ToUnchecked:
-        return setUnchecked(pCue, true);
     case CueConversion::Nothing:
     case CueConversion::LeftAlone:
         break;
@@ -408,8 +534,10 @@ TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor)
     if (kind == MarkerKind::None) {
         return TypeKeyResult::NotHandled;
     }
-    setMarker(pCue, kind, unflaggedColor);
-    return TypeKeyResult::Typed;
+    // N4 (Andy 2026-12-08 12:40): each letter adds its type; a set one is removed.
+    const bool had = hasMarkerKind(pCue->getLabel(), kind);
+    toggleMarker(pCue, kind, unflaggedColor);
+    return had ? TypeKeyResult::Removed : TypeKeyResult::Typed;
 }
 
 audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues) {
@@ -421,7 +549,7 @@ audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues
     std::optional<audio::FramePos> first;
     for (const CuePointer& pCue : cues) {
         if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
-                markerKindOf(pCue->getLabel()) != MarkerKind::One) {
+                !hasMarkerKind(pCue->getLabel(), MarkerKind::One)) {
             continue;
         }
         const audio::FramePos position = pCue->getPosition();
@@ -479,7 +607,7 @@ Resolved resolve(const Row* pRow,
             continue;
         }
         if (pCue->getType() == mixxx::CueType::HotCue &&
-                markerKindOf(pCue->getLabel()) == MarkerKind::One) {
+                hasMarkerKind(pCue->getLabel(), MarkerKind::One)) {
             result.ones.append(position);
         } else if (pCue->getHotCue() == mixxx::kFirstHotCueIndex && !isFlaggedCue(*pCue)) {
             hotcue1 = position;
@@ -929,15 +1057,12 @@ void addMarkerWarnings(Warnings* pWarnings, const QList<CuePointer>& cues, doubl
         if (isUnchecked(*pCue)) {
             continue;
         }
-        switch (markerKindOf(pCue->getLabel())) {
-        case MarkerKind::KeyChange:
+        const QList<MarkerKind> kinds = markerKindsOf(pCue->getLabel());
+        if (kinds.contains(MarkerKind::KeyChange)) {
             pWarnings->keyChangeSeconds.append(seconds);
-            break;
-        case MarkerKind::TempoChange:
+        }
+        if (kinds.contains(MarkerKind::TempoChange)) {
             pWarnings->tempoChangeSeconds.append(seconds);
-            break;
-        default:
-            break;
         }
     }
 }

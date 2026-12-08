@@ -882,9 +882,6 @@ void Library::slotConvertCueColours() {
         case bg::CueConversion::ToChecked:
             songParts.append(cueName + tr(" yellow -> orange (checked)"));
             break;
-        case bg::CueConversion::ToUnchecked:
-            songParts.append(cueName + tr(" orange -> faded (unchecked)"));
-            break;
         case bg::CueConversion::ToKeyChange:
             songParts.append(cueName + QStringLiteral(" \"") + entry.label +
                     QStringLiteral("\" -> ") + bg::kKeyChangeMarker);
@@ -914,13 +911,12 @@ void Library::slotConvertCueColours() {
                "types:\n"
                "- cyan cues -> ONE markers (%1; inside a loop = that loop's ONE)\n"
                "- yellow cues -> no type, checked = full orange (%2)\n"
-               "- orange cues -> no type, unchecked = drawn faded (%3)\n"
-               "- \"keychange\" labels -> key-change markers (%4)\n"
-               "Loops stay as they are (green = safe loop, white = not checked). "
-               "Other colours are left alone: %5. Labels are kept.")
+               "- \"keychange\" labels -> key-change markers (%3)\n"
+               "Orange cues stay as they are (checked). Loops stay as they are (green = "
+               "safe loop, white = not checked). Other colours are left alone: %4. Labels "
+               "are kept.")
                     .arg(counts.value(bg::CueConversion::ToOne))
                     .arg(counts.value(bg::CueConversion::ToChecked))
-                    .arg(counts.value(bg::CueConversion::ToUnchecked))
                     .arg(counts.value(bg::CueConversion::ToKeyChange))
                     .arg(otherColours.isEmpty() ? tr("none")
                                                 : otherColours.join(QStringLiteral(", ")));
@@ -1051,7 +1047,7 @@ void Library::slotSyncStemPairs() {
 }
 
 void Library::slotLinkStemHotcues() {
-    // Andy B3 SPEC (2026-12-06): hotcues 1-8 are one set per song. First link:
+    // Andy B3 SPEC (2026-12-06) + N2 (2026-12-08): hotcues 1-16 are one set per song. First link:
     // the original wins, empty original slots get the stem's, real conflicts go
     // into a playlist of the stem files and every replaced stem cue into a report.
     QWidget* pParent = QApplication::activeWindow();
@@ -1065,7 +1061,7 @@ void Library::slotLinkStemHotcues() {
     if (links.isEmpty()) {
         QMessageBox::information(pParent,
                 title,
-                tr("Every stem already has the same hotcues 1-8 as its original."));
+                tr("Every stem already has the same hotcues 1-16 as its original."));
         return;
     }
     int conflicts = 0;
@@ -1077,11 +1073,11 @@ void Library::slotLinkStemHotcues() {
     }
     if (!confirmPreview(pParent,
                 title,
-                tr("%n stem/original pair(s) get the same hotcues 1-8. The original wins; "
+                tr("%n stem/original pair(s) get the same hotcues 1-16. The original wins; "
                    "slots empty on the original get the stem's cue. %1 pair(s) are "
                    "CONFLICTS (a checked stem cue gets replaced): their stems go into a "
                    "playlist to review, and every replaced stem cue is written to a report "
-                   "file. Hotcues 9-16, main cue, intro/outro and grids stay per file.",
+                   "file. Main cue, intro/outro and grids stay per file.",
                         "",
                         static_cast<int>(links.size()))
                         .arg(conflicts),
@@ -1146,7 +1142,7 @@ void Library::slotLinkStemHotcues() {
             playlistName.clear();
         }
     }
-    QString message = tr("%1 of %2 pair(s) now share hotcues 1-8.").arg(done).arg(links.size());
+    QString message = tr("%1 of %2 pair(s) now share hotcues 1-16.").arg(done).arg(links.size());
     if (failed > 0) {
         message += QStringLiteral("\n") +
                 tr("%1 pair(s) couldn't be lined up and were left alone (mixxx.log, "

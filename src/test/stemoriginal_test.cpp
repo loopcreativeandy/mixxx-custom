@@ -1303,18 +1303,47 @@ TEST_F(StemOriginalTest, hotcueSlotFollowsWithTheCodecDelayAndSampleRate) {
     EXPECT_EQ(nullptr, pStem48->findHotcueByIndex(2));
 }
 
-TEST_F(StemOriginalTest, bankTwoIsNotShared) {
+TEST_F(StemOriginalTest, moveHotcueSlotKeepsEverythingButTheSlot) {
+    const CuePointer pCue = m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
+            4, // pad 5
+            mixxx::audio::FramePos(44100),
+            mixxx::audio::FramePos(),
+            mixxx::RgbColor(0xFF0000));
+    pCue->setLabel(QStringLiteral("x"));
+    m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
+            9,
+            mixxx::audio::FramePos(1000),
+            mixxx::audio::FramePos());
+    EXPECT_FALSE(mixxx::stemoriginal::moveHotcueSlot(*m_pOriginal, 4, 9)); // taken
+    EXPECT_FALSE(mixxx::stemoriginal::moveHotcueSlot(*m_pOriginal, 5, 8)); // empty
+    ASSERT_TRUE(mixxx::stemoriginal::moveHotcueSlot(*m_pOriginal, 4, 8));
+    EXPECT_EQ(nullptr, m_pOriginal->findHotcueByIndex(4));
+    const CuePointer pMoved = m_pOriginal->findHotcueByIndex(8);
+    ASSERT_NE(nullptr, pMoved);
+    EXPECT_DOUBLE_EQ(44100, pMoved->getPosition().value());
+    EXPECT_EQ(mixxx::RgbColor(0xFF0000), pMoved->getColor());
+    EXPECT_EQ(QStringLiteral("x"), pMoved->getLabel());
+}
+
+TEST_F(StemOriginalTest, bankTwoIsSharedHotcueSeventeenIsNot) {
+    // N2 (Andy 2026-12-08 12:32): hotcues 9-16 are shared too.
     m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
             8, // hotcue 9
             mixxx::audio::FramePos(44100),
             mixxx::audio::FramePos());
-    EXPECT_FALSE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*m_pStem, *m_pOriginal, 8, 0.0));
-    EXPECT_EQ(nullptr, m_pStem->findHotcueByIndex(8));
-    // ... and a bank-2 change isn't a bank-1 change.
-    EXPECT_TRUE(mixxx::stemoriginal::changedHotcueSlots(
-            mixxx::stemoriginal::HotcueBank{},
-            mixxx::stemoriginal::hotcueBankOf(*m_pOriginal))
-                        .isEmpty());
+    EXPECT_TRUE(mixxx::stemoriginal::copyHotcueSlotToCounterpart(*m_pStem, *m_pOriginal, 8, 0.0));
+    EXPECT_NE(nullptr, m_pStem->findHotcueByIndex(8));
+    EXPECT_EQ(QList<int>{8},
+            mixxx::stemoriginal::changedHotcueSlots(mixxx::stemoriginal::HotcueBank{},
+                    mixxx::stemoriginal::hotcueBankOf(*m_pOriginal)));
+    // Hotcue 17 and beyond stay per file.
+    m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
+            16,
+            mixxx::audio::FramePos(88200),
+            mixxx::audio::FramePos());
+    EXPECT_FALSE(
+            mixxx::stemoriginal::copyHotcueSlotToCounterpart(*m_pStem, *m_pOriginal, 16, 0.0));
+    EXPECT_EQ(nullptr, m_pStem->findHotcueByIndex(16));
 }
 
 TEST_F(StemOriginalTest, aOneMarkerKeepsItsOwnColourOnEachFile) {

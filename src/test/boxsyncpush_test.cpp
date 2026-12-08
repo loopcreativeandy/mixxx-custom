@@ -326,17 +326,18 @@ TEST_F(BoxSyncPushFlowTest, PushConfirmsArchivesAndTakesTheBoxValues) {
     ASSERT_TRUE(waitForEnd());
     QTest::qWait(100);
 
-    // push before anything else is asked of the box
+    // N1: DB backup first, then the push before anything else is asked of the box
     const QStringList paths = box.paths();
-    ASSERT_GE(paths.size(), 4);
+    ASSERT_GE(paths.size(), 5);
     EXPECT_EQ(QStringLiteral("/api/info"), paths[0]);
-    EXPECT_EQ(QStringLiteral("/api/edits"), paths[1]);
+    EXPECT_EQ(QStringLiteral("/api/mixxxdb"), paths[1]);
+    EXPECT_EQ(QStringLiteral("/api/edits"), paths[2]);
     // CP181: suggested change markers are fetched after the push, before the pull
-    EXPECT_EQ(QStringLiteral("/api/markers"), paths[2]);
-    EXPECT_EQ(QStringLiteral("/api/changes"), paths[3]);
+    EXPECT_EQ(QStringLiteral("/api/markers"), paths[3]);
+    EXPECT_EQ(QStringLiteral("/api/changes"), paths[4]);
 
     // wire format: only the box's keys, relpath filled in
-    const QJsonArray sent = QJsonDocument::fromJson(box.requests()[1].body)
+    const QJsonArray sent = QJsonDocument::fromJson(box.requests()[2].body)
                                     .object()
                                     .value(QStringLiteral("edits"))
                                     .toArray();
@@ -404,12 +405,48 @@ TEST_F(BoxSyncPushFlowTest, FailedPushStopsBeforeThePull) {
     sync.start();
     ASSERT_TRUE(waitForEnd());
     QTest::qWait(200);
-    EXPECT_EQ(QStringList({QStringLiteral("/api/info"), QStringLiteral("/api/edits")}), box.paths());
+    EXPECT_EQ(QStringList({QStringLiteral("/api/info"),
+                      QStringLiteral("/api/mixxxdb"),
+                      QStringLiteral("/api/edits")}),
+            box.paths());
     EXPECT_EQ(1, box.hellos()); // CP161: proof first, once
     EXPECT_EQ(ids, outboxIds()); // nothing lost, nothing archived
     EXPECT_FALSE(QFile::exists(te::archiveFilePath(settingsPath(), QDate::currentDate())));
     EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
     EXPECT_EQ(2, sync.unsyncedCount());
+}
+
+// N1 (Andy 2026-12-08 12:34): the DB goes to the box BEFORE anything from the
+// box can touch it; if that fails, nothing else happens.
+TEST_F(BoxSyncPushFlowTest, FailedStartBackupStopsTheSync) {
+    const QStringList ids = writeOutbox();
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/mixxxdb")) {
+            return {500, QJsonObject{{"error", "disk full"}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(200);
+    EXPECT_EQ(QStringList({QStringLiteral("/api/info"), QStringLiteral("/api/mixxxdb")}),
+            box.paths());
+    EXPECT_EQ(ids, outboxIds());
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
+}
+
+// N1: an unchanged DB is not uploaded a second time at the end.
+TEST_F(BoxSyncPushFlowTest, EndBackupOnlyWhenTheSyncChangedTheDb) {
+    FakeBox box(defaultAnswer);
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    EXPECT_EQ(1, box.paths().count(QStringLiteral("/api/mixxxdb")))
+            << box.paths().join(QChar(' ')).toStdString();
 }
 
 QPair<int, QJsonObject> boxWithOneChangedSong(const Request& r) {
@@ -446,6 +483,8 @@ TEST_F(BoxSyncPushFlowTest, PullAsksFirstAndLoadTakesTheTags) {
     EXPECT_EQ(QStringLiteral("Box!"), m_trackA->getComment());
     EXPECT_EQ(5, savedLastRev());
     EXPECT_TRUE(box.paths().contains(QStringLiteral("/api/sidefiles")));
+    // N1: backed up before and - the box's tags changed it - after the sync
+    EXPECT_EQ(2, box.paths().count(QStringLiteral("/api/mixxxdb")));
 }
 
 TEST_F(BoxSyncPushFlowTest, PullNotNowLoadsNothingAndAsksAgain) {

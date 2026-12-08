@@ -83,12 +83,27 @@ QString markerName(MarkerKind kind);
 /// case-insensitive; Qt::Key values). None = not a type key.
 MarkerKind markerKindForKey(int qtKey);
 
+/// N4 (Andy 2026-12-08 12:39): a hotcue can carry SEVERAL types — its label
+/// starts with their symbols ("❶Ⓒ⏱ sync"). markerKindsOf() = all of them in
+/// priority order; markerKindOf() = the most important one (the cue's colour):
+/// red (⚠ 🔑 ⏱) > ONE > drop > chorus > start > phrase > vocal start.
+QList<MarkerKind> markerKindsOf(const QString& label);
 MarkerKind markerKindOf(const QString& label);
+/// Does the label carry `kind` (any position)? ONE semantics use this.
+bool hasMarkerKind(const QString& label, MarkerKind kind);
+/// The tempo/key-change kind a cue carries (🔑 before ⏱), else markerKindOf().
+MarkerKind changeKindOf(const QString& label);
 QString markerOf(MarkerKind kind);
 /// The label without its marker symbol (what the user edits).
 QString plainLabel(const QString& label);
 /// `plain` with the marker of `kind` in front (None → plain).
 QString markedLabel(MarkerKind kind, const QString& plain);
+/// `plain` with every kind's symbol in front, in priority order.
+QString markedLabel(const QList<MarkerKind>& kinds, const QString& plain);
+/// N4: adds `kind` to the cue's types or, when it has it, removes it. Colour =
+/// the most important remaining type (`unflaggedColor` when none is left).
+/// Returns false for loops / main cue etc.
+bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor);
 /// Flags a plain hotcue as a marker (label symbol + the kind's colour, A4) or
 /// removes the flag (kind None). Returns false (and changes nothing) for loops /
 /// main cue etc. `unflaggedColor` = the colour an un-flagged cue gets back when
@@ -122,10 +137,13 @@ QColor displayColor(const Cue& cue);
 // them as typed AND unchecked hotcues ("◌ ⏱ 123>102", faded) — Andy confirms with
 // ✓ / a type, or deletes them. Each suggestion is placed at most once ever
 // (own table andy_auto_marker_placed), so a deleted one never comes back.
-/// Pads 1–4 stay his: auto markers start at pad 5 (0-based slot 4)…
-constexpr int kAutoMarkerFirstSlot = 4;
-/// …and end at pad 16 (the two 8-pad banks he can see / press).
+/// N3 (Andy 2026-12-08 12:30): auto markers go to bank 2 — pad 9 (0-based slot 8)…
+constexpr int kAutoMarkerFirstSlot = 8;
+/// …up to pad 16 (the two 8-pad banks he can see / press)…
 constexpr int kAutoMarkerSlotCount = 16;
+/// …and only when 9–16 are full, the free pads 5–8 (slot 4 up to firstSlot-1),
+/// with a warning in the sync summary. Pads 1–4 stay his.
+constexpr int kAutoMarkerFallbackSlot = 4;
 /// An existing same-kind marker this close (checked or not) = already marked.
 constexpr double kAutoMarkerNearSeconds = 15.0;
 
@@ -153,6 +171,7 @@ struct AutoMarkerPlan {
     int alreadyMarked = 0; ///< a same-kind marker within ±15 s exists
     int alreadyPlaced = 0; ///< placed before (confirmed, kept or deleted)
     int noFreePad = 0;     ///< every pad from firstSlot to the last is taken
+    int fallback = 0;      ///< placed on pads 5–8 because 9–16 were full (warn)
 };
 
 /// "◌ ⏱ 123>102": the kind's symbol + detail, behind the unchecked mark.
@@ -166,7 +185,17 @@ AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
         const QSet<QString>& placedKeys,
         const std::function<double(double)>& snap,
         int firstSlot = kAutoMarkerFirstSlot,
+        int slotCount = kAutoMarkerSlotCount,
+        int fallbackSlot = kAutoMarkerFallbackSlot);
+/// N3 one-off: where an auto marker on pad 5–8 moves — the first slot from
+/// `firstSlot` up that is free in every `taken` set (both files of a stem pair).
+/// -1 = none free.
+int firstFreeSlot(const QList<QSet<int>>& taken,
+        int firstSlot = kAutoMarkerFirstSlot,
         int slotCount = kAutoMarkerSlotCount);
+/// N3 one-off: is this hotcue one Ctrl+B placed (checked or not)? Same kind as
+/// a placed key ("tempo:18") within ±3 s of its second (it was beat-snapped).
+bool isPlacedAutoMarker(MarkerKind kind, double seconds, const QSet<QString>& placedKeys);
 /// Parses the box's "18:123>102;112:107>78" (tempo_points.csv `points`).
 QList<AutoMarkerSuggestion> parseTempoPoints(const QString& points);
 
@@ -177,7 +206,6 @@ enum class CueConversion {
     Nothing,        ///< already typed / unchecked, a loop, or not a hotcue
     ToOne,          ///< cyan plain cue → ❶ ONE
     ToChecked,      ///< yellow plain cue → no type, checked = full orange
-    ToUnchecked,    ///< orange plain cue → no type, unchecked = faded orange
     ToKeyChange,    ///< label "keychange" → 🔑 (only when offered + accepted)
     LeftAlone,      ///< any other colour: listed in the preview, unchanged
 };
@@ -192,7 +220,8 @@ bool applyCueConversion(Cue* pCue, CueConversion conversion);
 /// A4 type window: what a key did to the hotcue that was just set.
 enum class TypeKeyResult {
     NotHandled, ///< not a type key for this cue: the window closes, the key goes on
-    Typed,      ///< letter: the cue got that marker type (symbol + colour)
+    Typed,      ///< letter: the cue got that marker type too (symbol + colour)
+    Removed,    ///< N4: letter of a type it already had: that type is gone
     SafeLoop,   ///< Enter on a loop: green = checked, usable loop
     Checked,    ///< Enter on a plain cue: checked as it is (no type needed)
 };

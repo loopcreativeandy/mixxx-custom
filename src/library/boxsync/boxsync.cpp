@@ -40,6 +40,8 @@
 #include <limits>
 
 #include "library/bpmapproval/bpmapproval.h"
+#include "library/stemoriginal.h"
+#include "library/stempairfollower.h"
 #include "library/library_prefs.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
@@ -834,6 +836,8 @@ void BoxSync::start() {
     m_sideFilesParked.clear();
     m_failedSideFiles = 0;
     m_backupResult.clear();
+    m_startBackupResult.clear();
+    m_startBackupSha.clear();
     m_backupFailed = false;
     m_pushQueue.clear();
     m_outboxById.clear();
@@ -852,6 +856,9 @@ void BoxSync::start() {
     m_autoMarkerTracks = 0;
     m_keyMarkersPlaced = 0;
     m_autoMarkersNoFreePad = 0;
+    m_autoMarkersFallback = 0;
+    m_autoMarkersMoved = 0;
+    m_autoMarkersNotMoved = 0;
     m_autoMarkerProblem.clear();
     m_laptopQueued = 0;
     m_laptopRemembered = -1;
@@ -963,7 +970,8 @@ void BoxSync::requestInfo(const QString& base) {
         if (pReply->error() == QNetworkReply::NoError && status == 200) {
             m_baseUrl = base;
             kLogger.info() << "box reachable at url #" << m_urlIndex + 1;
-            scanLaptopFilesThenPush(); // CP156 scan, CP153: edits go up first, then the pull question
+            // N1: back up the DB first; then CP156 scan, CP153 edits up, pull question.
+            backupDatabase(true);
             return;
         }
         if (status == 401) {
@@ -1387,6 +1395,7 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
             placedKeys[query.value(0).toInt()].insert(query.value(1).toString());
         }
     }
+    moveAutoMarkersToBankTwo(placedKeys);
     struct Candidate {
         TrackId id;
         QList<bg::AutoMarkerSuggestion> suggestions;
@@ -1417,7 +1426,8 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
         }
         candidates.append(candidate);
     }
-    // Pads 1–4 stay Andy's (23:50 "pad five and onwards … as a default"); mixxx.cfg can move it.
+    // Pads 1–8 stay Andy's (N3 2026-12-08: "pad nine and onwards", 5–8 only when
+    // 9–16 are full); mixxx.cfg [BoxSync] auto_marker_first_pad can move it.
     const int firstSlot = std::clamp(
             m_pConfig->getValue(ConfigKey(QStringLiteral("[BoxSync]"),
                                         QStringLiteral("auto_marker_first_pad")),
@@ -1448,9 +1458,27 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
             }
             const auto position = pCue->getPosition();
             existing.append(bg::ExistingHotcue{pCue->getHotCue(),
-                    pCue->getType() == mixxx::CueType::HotCue ? bg::markerKindOf(pCue->getLabel())
+                    pCue->getType() == mixxx::CueType::HotCue ? bg::changeKindOf(pCue->getLabel())
                                                               : bg::MarkerKind::None,
                     position.isValid() ? position.value() / sampleRate : 0.0});
+        }
+        // N2: hotcues 1–16 are one set per song (original ↔ stem) — a pad taken on
+        // the counterpart is taken here too, the marker is mirrored there below.
+        const TrackId counterpartId = mixxx::stemoriginal::findCounterpartTrackId(db,
+                *pTrack,
+                mixxx::stemoriginal::isStemFileLocation(pTrack->getLocation())
+                        ? mixxx::stemoriginal::Counterpart::Original
+                        : mixxx::stemoriginal::Counterpart::Stem);
+        const TrackPointer pCounterpart = counterpartId.isValid()
+                ? m_pTrackCollectionManager->getTrackById(counterpartId)
+                : TrackPointer();
+        if (pCounterpart) {
+            for (const CuePointer& pCue : pCounterpart->getCuePoints()) {
+                if (pCue && pCue->getHotCue() >= 0) {
+                    existing.append(bg::ExistingHotcue{
+                            pCue->getHotCue(), bg::MarkerKind::None, -1000.0});
+                }
+            }
         }
         const mixxx::BeatsPointer pBeats = pTrack->getBeats();
         const auto snap = [&](double seconds) {
@@ -1463,7 +1491,9 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
         const bg::AutoMarkerPlan plan =
                 bg::planAutoMarkers(candidate.suggestions, existing, placed, snap, firstSlot);
         m_autoMarkersNoFreePad += plan.noFreePad;
+        m_autoMarkersFallback += plan.fallback;
         QStringList done;
+        QList<int> placedSlots;
         for (const bg::AutoMarkerPlacement& placement : plan.placements) {
             const CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::HotCue,
                     placement.slot,
@@ -1474,6 +1504,7 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
                 continue;
             }
             pCue->setLabel(placement.label);
+            placedSlots.append(placement.slot);
             done.append(bg::autoMarkerKey(placement.suggestion));
             if (placement.suggestion.kind == bg::MarkerKind::KeyChange) {
                 ++m_keyMarkersPlaced;
@@ -1508,9 +1539,89 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
             m_autoMarkersPlaced += static_cast<int>(plan.placements.size());
             ++m_autoMarkerTracks;
         }
+        // N2: same markers on the stem, moved by the audio offset (into pads free there).
+        auto* pFollower = mixxx::stempair::Follower::instance();
+        if (pCounterpart && pFollower && !placedSlots.isEmpty()) {
+            pFollower->shareHotcues(pTrack, placedSlots, true);
+        }
     }
     kLogger.info() << "auto markers:" << m_autoMarkersPlaced << "placed on" << m_autoMarkerTracks
                    << "tracks," << m_autoMarkersNoFreePad << "without a free pad";
+}
+
+void BoxSync::moveAutoMarkersToBankTwo(const QHash<int, QSet<QString>>& placedKeys) {
+    namespace bg = mixxx::bargrid;
+    namespace so = mixxx::stemoriginal;
+    const ConfigKey doneKey(QStringLiteral("[BoxSync]"), QStringLiteral("auto_markers_bank2_moved"));
+    if (m_pConfig->getValue(doneKey, 0) != 0 || placedKeys.isEmpty()) {
+        m_pConfig->setValue(doneKey, 1);
+        return;
+    }
+    const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
+    auto takenOf = [](const Track& track) {
+        QSet<int> taken;
+        for (const CuePointer& pCue : track.getCuePoints()) {
+            if (pCue && pCue->getHotCue() >= 0) {
+                taken.insert(pCue->getHotCue());
+            }
+        }
+        return taken;
+    };
+    for (auto it = placedKeys.constBegin(); it != placedKeys.constEnd(); ++it) {
+        const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(TrackId(QVariant(it.key())));
+        const double sampleRate = pTrack ? pTrack->getSampleRate().toDouble() : 0.0;
+        if (!pTrack || sampleRate <= 0) {
+            continue;
+        }
+        const TrackId counterpartId = so::findCounterpartTrackId(db,
+                *pTrack,
+                so::isStemFileLocation(pTrack->getLocation()) ? so::Counterpart::Original
+                                                              : so::Counterpart::Stem);
+        const TrackPointer pCounterpart = counterpartId.isValid()
+                ? m_pTrackCollectionManager->getTrackById(counterpartId)
+                : TrackPointer();
+        QList<int> mirror;
+        for (int from = bg::kAutoMarkerFallbackSlot; from < bg::kAutoMarkerFirstSlot; ++from) {
+            const CuePointer pCue = pTrack->findHotcueByIndex(from);
+            if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
+                continue;
+            }
+            const auto position = pCue->getPosition();
+            if (!position.isValid() ||
+                    !bg::isPlacedAutoMarker(bg::changeKindOf(pCue->getLabel()),
+                            position.value() / sampleRate,
+                            it.value())) {
+                continue; // his own cue: stays where he put it
+            }
+            QList<QSet<int>> taken{takenOf(*pTrack)};
+            if (pCounterpart) {
+                taken.append(takenOf(*pCounterpart));
+            }
+            const int to = bg::firstFreeSlot(taken);
+            if (to < 0 || !so::moveHotcueSlot(*pTrack, from, to)) {
+                ++m_autoMarkersNotMoved;
+                continue;
+            }
+            ++m_autoMarkersMoved;
+            if (!pCounterpart) {
+                continue;
+            }
+            // The counterpart's copy of the same marker moves along in its own file
+            // (no offset needed); without one it gets a copy below.
+            const CuePointer pTwin = pCounterpart->findHotcueByIndex(from);
+            if (!(pTwin && pTwin->getLabel() == pCue->getLabel() &&
+                        so::moveHotcueSlot(*pCounterpart, from, to))) {
+                mirror.append(to);
+            }
+        }
+        auto* pFollower = mixxx::stempair::Follower::instance();
+        if (pCounterpart && pFollower && !mirror.isEmpty()) {
+            pFollower->shareHotcues(pTrack, mirror, true);
+        }
+    }
+    kLogger.info() << "auto markers moved to pads 9+:" << m_autoMarkersMoved << "- not moved:"
+                   << m_autoMarkersNotMoved;
+    m_pConfig->setValue(doneKey, 1);
 }
 
 void BoxSync::approveFromBox(const QHash<QString, double>& boxHighBpms) {
@@ -2187,8 +2298,23 @@ void BoxSync::downloadSideFileNext() {
 
 // ---------- CP145 Mixxx DB backup (IDEA-23) ----------
 
-void BoxSync::backupDatabase() {
-    setState(State::BackingUp, tr("Backing up the Mixxx database to the box…"));
+void BoxSync::backupDatabase(bool atStart) {
+    setState(State::BackingUp,
+            atStart ? tr("Backing up the Mixxx database to the box before the sync…")
+                    : tr("Backing up the Mixxx database to the box…"));
+    // N1: a failed backup at the start stops the sync before anything changed.
+    const auto failed = [this, atStart](const QString& message) {
+        m_backupFailed = true;
+        if (atStart) {
+            setState(State::Failed,
+                    tr("%1 - sync stopped before anything changed. Ctrl+B to try again.")
+                            .arg(message));
+            return;
+        }
+        m_backupResult = message;
+        m_extrasDone = true;
+        finish();
+    };
     const QString snapshot = QDir(m_pConfig->getSettingsPath()).filePath(kDbSnapshotName);
     QFile::remove(snapshot);
     {
@@ -2201,10 +2327,7 @@ void BoxSync::backupDatabase() {
         if (!query.exec(QStringLiteral("VACUUM INTO '%1'").arg(quoted))) {
             kLogger.warning() << "VACUUM INTO failed:" << query.lastError().text();
             QFile::remove(snapshot);
-            m_backupFailed = true;
-            m_backupResult = tr("database backup failed (snapshot: %1)").arg(query.lastError().text());
-            m_extrasDone = true;
-            finish();
+            failed(tr("database backup failed (snapshot: %1)").arg(query.lastError().text()));
             return;
         }
     }
@@ -2213,8 +2336,15 @@ void BoxSync::backupDatabase() {
     if (sha.isEmpty() || !pFile->open(QIODevice::ReadOnly)) {
         delete pFile;
         QFile::remove(snapshot);
-        m_backupFailed = true;
-        m_backupResult = tr("database backup failed (cannot read the snapshot)");
+        failed(tr("database backup failed (cannot read the snapshot)"));
+        return;
+    }
+    if (atStart) {
+        m_startBackupSha = sha;
+    } else if (sha == m_startBackupSha) {
+        // N1: the sync didn't change the DB - the copy from the start is it.
+        delete pFile;
+        QFile::remove(snapshot);
         m_extrasDone = true;
         finish();
         return;
@@ -2236,7 +2366,7 @@ void BoxSync::backupDatabase() {
                             .arg(total / 1048576.0, 0, 'f', 1));
         }
     });
-    connect(pReply, &QNetworkReply::finished, this, [this, pReply, pFile, snapshot] {
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, pFile, snapshot, atStart, failed] {
         pReply->deleteLater();
         pFile->close();
         pFile->deleteLater();
@@ -2244,19 +2374,30 @@ void BoxSync::backupDatabase() {
         const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
         const QString result = obj.value(QStringLiteral("status")).toString();
+        QString line;
         if (status == 200 && result == QStringLiteral("stored")) {
-            m_backupResult = tr("Mixxx database backed up to the box");
+            line = atStart ? tr("Mixxx database backed up to the box before the sync")
+                           : tr("Mixxx database backed up again after the sync (the sync "
+                                "changed it)");
         } else if (status == 200 && result == QStringLiteral("unchanged")) {
-            m_backupResult = tr("Mixxx database unchanged since the last backup");
+            line = atStart ? tr("Mixxx database unchanged since the last backup")
+                           : QString();
         } else if (status == 404) {
-            m_backupResult.clear(); // older box server without the archive: say nothing
+            // older box server without the archive: say nothing
         } else {
-            m_backupFailed = true;
-            m_backupResult = tr("database backup failed (%1)")
-                                     .arg(obj.value(QStringLiteral("error")).toString(
-                                             pReply->errorString()));
-            kLogger.warning() << "DB backup upload failed:" << status << m_backupResult;
+            const QString message = tr("database backup failed (%1)")
+                                            .arg(obj.value(QStringLiteral("error"))
+                                                            .toString(pReply->errorString()));
+            kLogger.warning() << "DB backup upload failed:" << status << message;
+            failed(message);
+            return;
         }
+        if (atStart) {
+            m_startBackupResult = line;
+            scanLaptopFilesThenPush();
+            return;
+        }
+        m_backupResult = line;
         m_extrasDone = true;
         finish();
     });
@@ -2349,6 +2490,19 @@ void BoxSync::finish() {
         fromBox << tr("%n suggested marker(s) not placed: pads 5-16 are all taken", "",
                 m_autoMarkersNoFreePad);
     }
+    if (m_autoMarkersFallback > 0) {
+        fromBox << tr("WARNING: %n suggested marker(s) went to pads 5-8 - pads 9-16 were full", "",
+                m_autoMarkersFallback);
+    }
+    if (m_autoMarkersMoved > 0 || m_autoMarkersNotMoved > 0) {
+        fromBox << tr("Once: %1 suggested marker(s) moved from pads 5-8 to pads 9+ "
+                      "(stem copies too)%2")
+                           .arg(m_autoMarkersMoved)
+                           .arg(m_autoMarkersNotMoved > 0
+                                           ? tr(", %1 stayed (no free pad 9-16)")
+                                                     .arg(m_autoMarkersNotMoved)
+                                           : QString());
+    }
     if (!m_autoMarkerProblem.isEmpty()) {
         fromBox << tr("Suggested markers not placed: %1").arg(m_autoMarkerProblem);
     }
@@ -2419,6 +2573,9 @@ void BoxSync::finish() {
     }
     if (m_failedSideFiles > 0) {
         fromBox << tr("%n side file(s) failed, retried next sync", "", m_failedSideFiles);
+    }
+    if (!m_startBackupResult.isEmpty()) {
+        toBox << m_startBackupResult;
     }
     if (!m_backupResult.isEmpty()) {
         toBox << m_backupResult;

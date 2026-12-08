@@ -965,9 +965,9 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
             cueStartPosition,
             cueEndPosition,
             color);
-    // andy-custom A4: a new plain hotcue is unchecked (faded) until he types it
-    // or confirms it with Enter in the type window.
-    mixxx::bargrid::setUnchecked(pNewCue.get(), true);
+    // andy-custom N3 (Andy 2026-12-08 12:30, reverses A4): a hotcue HE sets is
+    // checked (full colour) right away; only Ctrl+B's auto markers start
+    // unchecked. ✓ in the hotcue menu still un-checks one by hand.
 
     // Note: createAndAddCue() emits cuesUpdated() connected to loadCuesFromTrack()
     // updating pControl with the created Cue.

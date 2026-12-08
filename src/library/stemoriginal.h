@@ -183,9 +183,10 @@ bool copyKeyToCounterpart(Track& target, const Track& source);
 
 /// B3 (Andy 2026-12-06): hotcues 1-8 ("bank 1", his tagging cues incl. loops
 /// and the marker symbols in their labels) are ONE set per song, shared by the
-/// original and its stem file. Hotcues 9-16 (bank 2, temporary mix points),
-/// the main cue, intro/outro and the grid stay per file.
-constexpr int kSharedHotcueCount = 8;
+/// original and its stem file. N2 (Andy 2026-12-08 12:32, "let's sync all of
+/// it"): hotcues 9-16 (bank 2, where Ctrl+B's auto markers go) are shared too.
+/// The main cue, intro/outro and the grid stay per file.
+constexpr int kSharedHotcueCount = 16;
 
 /// One bank-1 slot, time based so files at different sample rates compare.
 struct HotcueSlot {
@@ -209,10 +210,10 @@ bool sameHotcue(const HotcueSlot& a,
         double offsetSeconds = 0.0,
         double toleranceSeconds = 0.001);
 
-/// Indices (0-7) of the slots that differ between two looks at one track.
+/// Indices (0-15) of the slots that differ between two looks at one track.
 QList<int> changedHotcueSlots(const HotcueBank& before, const HotcueBank& now);
 
-/// Slot `hotcueIndex` (0-7) of `source` onto `target`, moved by
+/// Slot `hotcueIndex` (0-15) of `source` onto `target`, moved by
 /// `offsetSeconds` (how much later the target's audio is, see
 /// copyGridToCounterpart). An empty source slot removes the target's. Type,
 /// position(s), label and colour are copied; a ONE marker keeps the target's
@@ -221,6 +222,11 @@ bool copyHotcueSlotToCounterpart(Track& target,
         const Track& source,
         int hotcueIndex,
         double offsetSeconds);
+
+/// N3 (Andy 2026-12-08): hotcue `from` (0-based) of `track` moves to the free
+/// slot `to` - same type, position(s), colour and label. false = `from` is
+/// empty or `to` is taken (nothing changed).
+bool moveHotcueSlot(Track& track, int from, int to);
 
 /// Outcome of copyCoverFromOriginal().
 enum class CoverCopyResult {

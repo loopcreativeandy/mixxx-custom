@@ -327,6 +327,10 @@ class BoxSync : public QObject {
     // CP181 AUTO MARKERS: GET /api/markers → unchecked ⏱ (later 🔑) hotcues from pad 5 up, then fetchChanges
     void fetchBoxMarkers();
     void placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers);
+    /// N3 (Andy 2026-12-08 12:30): once, every auto marker Ctrl+B placed on pads
+    /// 5–8 (checked or not) moves to the first pad 9+ free on the track AND its
+    /// stem/original counterpart.
+    void moveAutoMarkersToBankTwo(const QHash<int, QSet<QString>>& placedKeys);
     // CP156: laptop MP3 scan (worker thread), then queueBpmKeyChanges + push.
     void scanLaptopFilesThenPush();
     void onLaptopScanDone(const boxsync::LaptopScan& scan, bool remember);
@@ -354,7 +358,10 @@ class BoxSync : public QObject {
     // CP145: run once per sync between the uploads and the summary.
     void startSideFiles();
     void downloadSideFileNext();
-    void backupDatabase();
+    /// N1 (Andy 2026-12-08 12:34): `atStart` = right after connecting, before
+    /// anything from the box touches the DB (a failure stops the sync there);
+    /// at the end only uploaded when the sync changed the DB since then.
+    void backupDatabase(bool atStart = false);
     QString sideFileLocalPath(const QString& name, const QString& target) const;
     /// Swaps in side files parked as *.boxsync-new by an earlier sync (locked then).
     void applyPendingSideFiles();
@@ -397,6 +404,9 @@ class BoxSync : public QObject {
     int m_autoMarkerTracks = 0;       // CP181: on that many tracks
     int m_keyMarkersPlaced = 0;       // CP182: of m_autoMarkersPlaced, key-change (🔑) markers
     int m_autoMarkersNoFreePad = 0;   // CP181: skipped, pads 5–16 all taken
+    int m_autoMarkersFallback = 0;    // N3: placed on pads 5–8 because 9–16 were full
+    int m_autoMarkersMoved = 0;       // N3 one-off: moved from pads 5–8 to 9+
+    int m_autoMarkersNotMoved = 0;    // N3 one-off: no pad 9–16 free (stayed on 5–8)
     QString m_autoMarkerProblem;      // CP181: why the box suggestions were not placed
     int m_laptopQueued = 0;          // CP156: laptop file tag changes added to the outbox
     int m_laptopRemembered = -1;     // CP156: first scan: files remembered (-1 = not a first scan)
@@ -454,6 +464,8 @@ class BoxSync : public QObject {
     QStringList m_sideFilesParked; // replaced at the next start
     int m_failedSideFiles = 0;
     QString m_backupResult; // summary line for the DB backup (empty = not tried)
+    QString m_startBackupResult; // N1: summary line for the backup at the start
+    QByteArray m_startBackupSha; // N1: the DB as it was at the start (end backup only if changed)
     bool m_backupFailed = false;
 
     // ui

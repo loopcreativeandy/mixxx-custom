@@ -27,9 +27,9 @@ class TrackCollectionManager;
 /// own edits and approvals do, so an analysis can never replace an approved
 /// value on the other half. Tags are never touched.
 ///
-/// B3 (Andy 2026-12-06): the same for hotcues 1-8 incl. loops ("bank 1"): a
+/// B3 (Andy 2026-12-06) + N2 (2026-12-08): the same for hotcues 1-16 incl. loops: a
 /// slot he sets, moves, relabels, recolours or deletes on a deck is given to
-/// the other half right away, moved by the audio offset. Bank 2 (9-16), main
+/// the other half right away, moved by the audio offset. Hotcues 17+, main
 /// cue and intro/outro stay per file.
 namespace mixxx::stempair {
 
@@ -105,7 +105,7 @@ struct HotcueLink {
     QString label;
     QList<int> toStem;     // the original's slot wins (stem empty or different)
     QList<int> toOriginal; // empty on the original -> filled from the stem
-    /// Stem cues the original's overwrote, with their slot (0-7) - for the report.
+    /// Stem cues the original's overwrote, with their slot (0-15) - for the report.
     QList<std::pair<int, stemoriginal::HotcueSlot>> lost;
     /// A lost stem cue was a checked one (not orange, not unchecked ◌) -> the
     /// stem goes into the review playlist.
@@ -174,7 +174,7 @@ class Follower : public QObject {
     /// decoding both files once if the offset isn't cached). false = couldn't.
     bool applyHotcueLink(const HotcueLink& link);
 
-    /// B3: hotcue indices `indices` (0-7) of `pSource` onto its counterpart now.
+    /// B3: hotcue indices `indices` (0-15) of `pSource` onto its counterpart now.
     void shareHotcues(const TrackPointer& pSource, const QList<int>& indices, bool async);
 
   signals:

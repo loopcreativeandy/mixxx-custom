@@ -6,6 +6,7 @@
 
 #include "audio/types.h"
 #include "control/controlobject.h"
+#include "control/controlpushbutton.h"
 #include "effects/effectsmanager.h"
 #include "engine/channels/enginedeck.h"
 #include "engine/enginemixer.h"
@@ -320,6 +321,40 @@ bool PlayerManager::isDeckGroup(const QString& group, int* number) {
     return extractIntFromRegex(kDeckRegex, group, number);
 }
 
+void PlayerManager::andyPreviewDeck(const QString& deckGroup) {
+    int deckNumber = 0;
+    if (m_previewDecks.isEmpty() || !isDeckGroup(deckGroup, &deckNumber)) {
+        return;
+    }
+    PreviewDeck* pPreview = m_previewDecks.first();
+    const QString previewGroup = groupForPreviewDeck(0);
+    const ConfigKey playKey(previewGroup, QStringLiteral("play"));
+    BaseTrackPlayer* pDeck = getPlayer(deckGroup);
+    const TrackPointer pTrack = pDeck ? pDeck->getLoadedTrack() : TrackPointer();
+    if (!pTrack) {
+        return;
+    }
+    // Second press while that preview plays = stop it.
+    if (m_andyPreviewFrom == deckGroup && pPreview->getLoadedTrack() == pTrack &&
+            ControlObject::toBool(playKey)) {
+        ControlObject::set(playKey, 0.0);
+        m_andyPreviewFrom.clear();
+        return;
+    }
+    m_andyPreviewFrom = deckGroup;
+    // CP158: the load takes the deck's tempo + key; the clone takes its position.
+    requestTempoFrom(deckGroup, previewGroup);
+    auto pConnection = std::make_shared<QMetaObject::Connection>();
+    *pConnection = connect(pPreview,
+            &BaseTrackPlayer::newTrackLoaded,
+            this,
+            [pConnection, playKey](TrackPointer) {
+                QObject::disconnect(*pConnection);
+                ControlObject::set(playKey, 1.0); // also when the deck is paused
+            });
+    ControlObject::set(ConfigKey(previewGroup, QStringLiteral("CloneFromDeck")), deckNumber);
+}
+
 // static
 bool PlayerManager::isSamplerGroup(const QString& group, int* number) {
     return extractIntFromRegex(kSamplerRegex, group, number);
@@ -448,6 +483,27 @@ void PlayerManager::addDeckInner() {
             &EngineDeck::noPassthroughInputConfigured,
             this,
             &PlayerManager::noDeckPassthroughInputConfigured);
+    {
+        // andy-custom N5: "preview this deck" (controller pad + Ctrl+Shift+N).
+        auto pPreviewButton = std::make_unique<ControlPushButton>(
+                ConfigKey(handleGroup.name(), QStringLiteral("andy_preview_deck")));
+        const QString deckGroup = handleGroup.name();
+        connect(pPreviewButton.get(),
+                &ControlObject::valueChanged,
+                this,
+                [this, deckGroup](double value) {
+                    if (value > 0) {
+                        andyPreviewDeck(deckGroup);
+                    }
+                });
+        m_andyPreviewDeckButtons.push_back(std::move(pPreviewButton));
+        // andy-custom N6: which hotcue bank the deck's on-screen pads show
+        // (0 = hotcues 1-8, 1 = 9-16); the skin's ◀ ▶ button toggles it.
+        auto pBank = std::make_unique<ControlPushButton>(
+                ConfigKey(deckGroup, QStringLiteral("andy_hotcue_bank")));
+        pBank->setButtonMode(mixxx::control::ButtonMode::Toggle);
+        m_andyPreviewDeckButtons.push_back(std::move(pBank));
+    }
     connect(pDeck,
             &BaseTrackPlayer::noVinylControlInputConfigured,
             this,

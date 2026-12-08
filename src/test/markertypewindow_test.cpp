@@ -32,7 +32,18 @@ TEST_F(MarkerTypeWindowTest, LetterTypesTheNewCueAndIsSwallowedOnce) {
     EXPECT_TRUE(window.handleKey(Qt::Key_C, Qt::NoModifier));
     EXPECT_EQ(bg::MarkerKind::Chorus, bg::markerKindOf(pTrack->findHotcueByIndex(2)->getLabel()));
     EXPECT_EQ(bg::kStartChorusColor, pTrack->findHotcueByIndex(2)->getColor());
-    // one key per window: the next C is a normal key again
+    // N4: the window stays open - each letter adds a type, the colour follows the
+    // most important one; a letter it already has removes that type
+    EXPECT_TRUE(window.isOpen());
+    EXPECT_TRUE(window.handleKey(Qt::Key_1, Qt::NoModifier));
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::One, bg::MarkerKind::Chorus}),
+            bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel()));
+    EXPECT_EQ(bg::kOneColor, pTrack->findHotcueByIndex(2)->getColor());
+    EXPECT_TRUE(window.handleKey(Qt::Key_1, Qt::NoModifier));
+    EXPECT_EQ(bg::MarkerKind::Chorus, bg::markerKindOf(pTrack->findHotcueByIndex(2)->getLabel()));
+    EXPECT_EQ(bg::kStartChorusColor, pTrack->findHotcueByIndex(2)->getColor());
+    // any other key closes it and goes on as a normal key
+    EXPECT_FALSE(window.handleKey(Qt::Key_X, Qt::NoModifier));
     EXPECT_FALSE(window.isOpen());
     EXPECT_FALSE(window.handleKey(Qt::Key_D, Qt::NoModifier));
     EXPECT_EQ(bg::MarkerKind::Chorus, bg::markerKindOf(pTrack->findHotcueByIndex(2)->getLabel()));

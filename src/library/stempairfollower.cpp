@@ -437,7 +437,7 @@ void Follower::watchDeck(const QString& group, const TrackPointer& pTrack) {
     watched.snapshot = snapshotOf(*pTrack);
     watched.beats = connect(pTrack.get(), &Track::beatsUpdated, this, handler, Qt::DirectConnection);
     watched.key = connect(pTrack.get(), &Track::keyChanged, this, handler, Qt::DirectConnection);
-    // B3: hotcues 1-8. The engine changes cues from its own thread too.
+    // B3 + N2: hotcues 1-16. The engine changes cues from its own thread too.
     watched.cues = stemoriginal::hotcueBankOf(*pTrack);
     watched.cuesConnection = connect(
             pTrack.get(),

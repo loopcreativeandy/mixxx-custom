@@ -94,7 +94,7 @@ void MarkerTypeWindow::open(const TrackPointer& pTrack, int hotcueIndex, const Q
     const bool loop = pCue->getType() == mixxx::CueType::Loop;
     const QString prompt = loop
             ? tr("%1 · loop %2 - safe loop? Enter")
-            : tr("%1 · hotcue %2 - type? 1 S C P D V W K T · Enter = checked");
+            : tr("%1 · hotcue %2 - type? 1 S C P D V W K T");
     m_pToast->show(prompt.arg(m_deckName).arg(hotcueIndex + 1),
             QColor(0xFF, 0x80, 0x00),
             kWindowMs);
@@ -126,14 +126,22 @@ bool MarkerTypeWindow::handleKey(int qtKey, Qt::KeyboardModifiers modifiers) {
     case bg::TypeKeyResult::NotHandled:
         close();
         return false;
-    case bg::TypeKeyResult::Typed: {
-        const bg::MarkerKind kind = bg::markerKindOf(pCue->getLabel());
-        const auto color = bg::markerColor(kind);
-        close();
-        m_pToast->show(cueName + QStringLiteral(": ") + bg::markerOf(kind) +
-                        QChar(' ') + bg::markerName(kind),
+    case bg::TypeKeyResult::Typed:
+    case bg::TypeKeyResult::Removed: {
+        // N4 (Andy 2026-12-08 12:40): the window stays open for more letters and
+        // restarts its 3 s; the toast shows every type the cue has now.
+        const QList<bg::MarkerKind> kinds = bg::markerKindsOf(pCue->getLabel());
+        QStringList names;
+        for (bg::MarkerKind kind : kinds) {
+            names.append(bg::markerOf(kind) + QChar(' ') + bg::markerName(kind));
+        }
+        const auto color = bg::markerColor(bg::markerKindOf(pCue->getLabel()));
+        m_pToast->show(cueName + QStringLiteral(": ") +
+                        (names.isEmpty() ? tr("no type") : names.join(QStringLiteral(" + "))) +
+                        tr(" - more? 1 S C P D V W K T"),
                 color ? mixxx::RgbColor::toQColor(*color) : QColor(Qt::white),
-                1200);
+                kWindowMs);
+        m_timer.start();
         return true;
     }
     case bg::TypeKeyResult::SafeLoop:

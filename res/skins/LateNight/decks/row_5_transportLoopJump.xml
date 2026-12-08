@@ -108,72 +108,168 @@
           <WidgetGroup><SizePolicy>i,min</SizePolicy><MaximumSize>8,</MaximumSize></WidgetGroup>
 
           <WidgetGroup><!-- HotCues -->
-            <Layout>vertical</Layout>
+            <!-- andy-custom N6 (Andy 2026-12-08 12:32): on-screen bank switch, per deck:
+                 pads show hotcues 1-8 or 9-16 ([ChannelN],andy_hotcue_bank 0/1). -->
+            <Layout>horizontal</Layout>
             <SizePolicy>max,min</SizePolicy>
             <Children>
-              <WidgetGroup><!-- HotCues 1-2 / 1-4 -->
-                <Layout>horizontal</Layout>
+              <WidgetGroup><!-- HotCues bank 1: 1-8 -->
+                <Layout>vertical</Layout>
+                <SizePolicy>max,min</SizePolicy>
                 <Children>
-
-                  <Template src="skins:LateNight/controls/button_hotcue.xml">
-                    <SetVariable name="number">1</SetVariable>
-                  </Template>
-                  <Template src="skins:LateNight/controls/button_hotcue.xml">
-                    <SetVariable name="number">2</SetVariable>
-                  </Template>
-
-                  <WidgetGroup>
+                  <WidgetGroup><!-- HotCues 1-2 / 1-4 -->
                     <Layout>horizontal</Layout>
                     <Children>
-                      <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">3</SetVariable>
-                      </Template>
-                      <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">4</SetVariable>
-                      </Template>
-                    </Children>
-                    <Connection>
-                      <ConfigKey>[Skin],show_8_hotcues</ConfigKey>
-                      <BindProperty>visible</BindProperty>
-                    </Connection>
-                  </WidgetGroup>
-                </Children>
-              </WidgetGroup><!-- HotCues 1-2 / 1-4 -->
 
-              <!-- HotCues (3-4 / 5-8) -->
-              <WidgetStack currentpage="[Skin],show_8_hotcues" persist="true">
+                      <Template src="skins:LateNight/controls/button_hotcue.xml">
+                        <SetVariable name="number">1</SetVariable>
+                      </Template>
+                      <Template src="skins:LateNight/controls/button_hotcue.xml">
+                        <SetVariable name="number">2</SetVariable>
+                      </Template>
+
+                      <WidgetGroup>
+                        <Layout>horizontal</Layout>
+                        <Children>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">3</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">4</SetVariable>
+                          </Template>
+                        </Children>
+                        <Connection>
+                          <ConfigKey>[Skin],show_8_hotcues</ConfigKey>
+                          <BindProperty>visible</BindProperty>
+                        </Connection>
+                      </WidgetGroup>
+                    </Children>
+                  </WidgetGroup><!-- HotCues 1-2 / 1-4 -->
+
+                  <!-- HotCues (3-4 / 5-8) -->
+                  <WidgetStack currentpage="[Skin],show_8_hotcues" persist="true">
+                    <Children>
+                      <WidgetGroup>
+                        <Layout>horizontal</Layout>
+                        <Children>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">3</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">4</SetVariable>
+                          </Template>
+                        </Children>
+                      </WidgetGroup>
+
+                      <WidgetGroup  trigger="[Skin],show_8_hotcues">
+                        <Layout>horizontal</Layout>
+                        <Children>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">5</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">6</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">7</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">8</SetVariable>
+                          </Template>
+                        </Children>
+                      </WidgetGroup>
+                    </Children>
+                  </WidgetStack><!-- HotCues (3-4 / 5-8) -->
+                </Children>
+                <Connection>
+                  <ConfigKey><Variable name="Group"/>,andy_hotcue_bank</ConfigKey>
+                  <BindProperty>visible</BindProperty>
+                <Transform><Not/></Transform>
+                </Connection>
+              </WidgetGroup><!-- HotCues bank 1: 1-8 -->
+              <WidgetGroup><!-- HotCues bank 2: 9-16 -->
+                <Layout>vertical</Layout>
+                <SizePolicy>max,min</SizePolicy>
                 <Children>
-                  <WidgetGroup>
+                  <WidgetGroup><!-- HotCues 1-2 / 1-4 -->
                     <Layout>horizontal</Layout>
                     <Children>
-                      <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">3</SetVariable>
-                      </Template>
-                      <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">4</SetVariable>
-                      </Template>
-                    </Children>
-                  </WidgetGroup>
 
-                  <WidgetGroup  trigger="[Skin],show_8_hotcues">
-                    <Layout>horizontal</Layout>
-                    <Children>
                       <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">5</SetVariable>
+                        <SetVariable name="number">9</SetVariable>
                       </Template>
                       <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">6</SetVariable>
+                        <SetVariable name="number">10</SetVariable>
                       </Template>
-                      <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">7</SetVariable>
-                      </Template>
-                      <Template src="skins:LateNight/controls/button_hotcue.xml">
-                        <SetVariable name="number">8</SetVariable>
-                      </Template>
+
+                      <WidgetGroup>
+                        <Layout>horizontal</Layout>
+                        <Children>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">11</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">12</SetVariable>
+                          </Template>
+                        </Children>
+                        <Connection>
+                          <ConfigKey>[Skin],show_8_hotcues</ConfigKey>
+                          <BindProperty>visible</BindProperty>
+                        </Connection>
+                      </WidgetGroup>
                     </Children>
-                  </WidgetGroup>
+                  </WidgetGroup><!-- HotCues 1-2 / 1-4 -->
+
+                  <!-- HotCues (3-4 / 5-8) -->
+                  <WidgetStack currentpage="[Skin],show_8_hotcues" persist="true">
+                    <Children>
+                      <WidgetGroup>
+                        <Layout>horizontal</Layout>
+                        <Children>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">11</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">12</SetVariable>
+                          </Template>
+                        </Children>
+                      </WidgetGroup>
+
+                      <WidgetGroup  trigger="[Skin],show_8_hotcues">
+                        <Layout>horizontal</Layout>
+                        <Children>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">13</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">14</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">15</SetVariable>
+                          </Template>
+                          <Template src="skins:LateNight/controls/button_hotcue.xml">
+                            <SetVariable name="number">16</SetVariable>
+                          </Template>
+                        </Children>
+                      </WidgetGroup>
+                    </Children>
+                  </WidgetStack><!-- HotCues (3-4 / 5-8) -->
                 </Children>
-              </WidgetStack><!-- HotCues (3-4 / 5-8) -->
+                <Connection>
+                  <ConfigKey><Variable name="Group"/>,andy_hotcue_bank</ConfigKey>
+                  <BindProperty>visible</BindProperty>
+                </Connection>
+              </WidgetGroup><!-- HotCues bank 2: 9-16 -->
+              <Template src="skins:LateNight/controls/button_2state.xml">
+                <SetVariable name="TooltipId">andy_hotcue_bank</SetVariable>
+                <SetVariable name="ObjectName">AndyHotcueBankButton</SetVariable>
+                <SetVariable name="Size">14f,52f</SetVariable>
+                <SetVariable name="state_0_text">&#9654;</SetVariable>
+                <SetVariable name="state_1_text">&#9664;</SetVariable>
+                <SetVariable name="BtnSize">square</SetVariable>
+                <SetVariable name="Align">center</SetVariable>
+                <SetVariable name="ConfigKey"><Variable name="Group"/>,andy_hotcue_bank</SetVariable>
+              </Template>
             </Children>
             <Connection>
               <ConfigKey>[Skin],show_hotcues</ConfigKey>

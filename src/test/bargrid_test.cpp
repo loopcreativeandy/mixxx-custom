@@ -524,13 +524,57 @@ TEST(BarGridTest, A4MarkerTypes) {
     EXPECT_EQ(RgbColor(0x123456), pCue->getColor());
 }
 
+TEST(BarGridTest, N4SeveralTypesOnOneCue) {
+    // Andy 2026-12-08 12:39: red > ONE > drop > chorus > start > phrase > vocal start
+    const QString label = kVocalStartMarker + kOneMarker + kTempoChangeMarker + QStringLiteral(" x");
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::TempoChange, MarkerKind::One, MarkerKind::VocalStart}),
+            markerKindsOf(label));
+    EXPECT_EQ(MarkerKind::TempoChange, markerKindOf(label));
+    EXPECT_TRUE(hasMarkerKind(label, MarkerKind::One));
+    EXPECT_FALSE(hasMarkerKind(label, MarkerKind::Drop));
+    EXPECT_EQ(QStringLiteral("x"), plainLabel(label));
+    EXPECT_EQ(MarkerKind::KeyChange, changeKindOf(kOneMarker + kKeyChangeMarker));
+    EXPECT_EQ(MarkerKind::Phrase,
+            markerKindOf(kPhraseMarker + kVocalStartMarker)); // phrase > vocal
+    EXPECT_EQ(MarkerKind::Chorus, markerKindOf(kStartMarker + kChorusMarker));
+    EXPECT_EQ(MarkerKind::Drop, markerKindOf(kChorusMarker + kDropMarker));
+    EXPECT_EQ(kTempoChangeMarker + kOneMarker + QStringLiteral(" y"),
+            markedLabel({MarkerKind::One, MarkerKind::TempoChange}, QStringLiteral("y")));
+    // toggles: ONE + chorus = cyan; + tempo change = red; ONE still counts
+    const CuePointer pCue = cue(2, beatPos(8), QStringLiteral("y"));
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::Chorus, kNoTypeColor));
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::One, kNoTypeColor));
+    EXPECT_EQ(kOneMarker + kChorusMarker + QStringLiteral(" y"), pCue->getLabel());
+    EXPECT_EQ(kOneColor, pCue->getColor());
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::TempoChange, kNoTypeColor));
+    EXPECT_EQ(kMarkerColor, pCue->getColor());
+    EXPECT_TRUE(hasMarkerKind(pCue->getLabel(), MarkerKind::One));
+    // all removed: plain cue, colour back
+    toggleMarker(pCue.get(), MarkerKind::TempoChange, kNoTypeColor);
+    toggleMarker(pCue.get(), MarkerKind::One, kNoTypeColor);
+    toggleMarker(pCue.get(), MarkerKind::Chorus, kNoTypeColor);
+    EXPECT_EQ(QStringLiteral("y"), pCue->getLabel());
+    EXPECT_EQ(kNoTypeColor, pCue->getColor());
+    // an unchecked auto marker that gets a type more stays unchecked
+    const CuePointer pAuto = cue(5, beatPos(8), autoMarkerLabel(MarkerKind::TempoChange, "1>2"));
+    ASSERT_TRUE(toggleMarker(pAuto.get(), MarkerKind::One, kNoTypeColor));
+    EXPECT_TRUE(pAuto->getLabel().startsWith(kUncheckedMark));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::TempoChange, MarkerKind::One}),
+            markerKindsOf(pAuto->getLabel()));
+    EXPECT_EQ(QStringLiteral("1>2"), plainLabel(pAuto->getLabel()));
+}
+
 TEST(BarGridTest, A4TypeKeys) {
     const CuePointer pCue = cue(2, beatPos(8), QStringLiteral("sync"));
     EXPECT_EQ(TypeKeyResult::Typed, applyTypeKey(pCue.get(), Qt::Key_C, kNoTypeColor));
     EXPECT_EQ(kChorusMarker + QStringLiteral(" sync"), pCue->getLabel());
     EXPECT_EQ(kStartChorusColor, pCue->getColor());
-    // a second letter retypes (no double symbols)
+    // N4: a second letter ADDS its type (priority order, colour = most important)
     EXPECT_EQ(TypeKeyResult::Typed, applyTypeKey(pCue.get(), Qt::Key_D, kNoTypeColor));
+    EXPECT_EQ(kDropMarker + kChorusMarker + QStringLiteral(" sync"), pCue->getLabel());
+    EXPECT_EQ(kDropColor, pCue->getColor());
+    // ... the same letter again removes it
+    EXPECT_EQ(TypeKeyResult::Removed, applyTypeKey(pCue.get(), Qt::Key_C, kNoTypeColor));
     EXPECT_EQ(kDropMarker + QStringLiteral(" sync"), pCue->getLabel());
     EXPECT_EQ(TypeKeyResult::NotHandled, applyTypeKey(pCue.get(), Qt::Key_X, kNoTypeColor));
     EXPECT_EQ(kDropMarker + QStringLiteral(" sync"), pCue->getLabel());
@@ -610,10 +654,10 @@ TEST(BarGridTest, A4ConvertOldColourHabits) {
     };
     EXPECT_EQ(CueConversion::ToOne, plan(CT::HotCue, kOneColor, ""));
     EXPECT_EQ(CueConversion::ToChecked, plan(CT::HotCue, kOldYellowColor, "sync"));
-    EXPECT_EQ(CueConversion::ToUnchecked, plan(CT::HotCue, kNoTypeColor, "-8x4"));
+    EXPECT_EQ(CueConversion::Nothing, plan(CT::HotCue, kNoTypeColor, "-8x4")); // N3: orange stays checked
     EXPECT_EQ(CueConversion::LeftAlone, plan(CT::HotCue, RgbColor(0xAF00CC), ""));
     EXPECT_EQ(CueConversion::ToKeyChange, plan(CT::HotCue, kNoTypeColor, "Keychange"));
-    EXPECT_EQ(CueConversion::ToUnchecked, plan(CT::HotCue, kNoTypeColor, "keychange", false));
+    EXPECT_EQ(CueConversion::Nothing, plan(CT::HotCue, kNoTypeColor, "keychange", false));
     // loops (green = safe already, white stays) and done cues: nothing
     EXPECT_EQ(CueConversion::Nothing, plan(CT::Loop, kSafeLoopColor, ""));
     EXPECT_EQ(CueConversion::Nothing, plan(CT::Loop, kOneColor, ""));
@@ -634,8 +678,8 @@ TEST(BarGridTest, A4ConvertOldColourHabits) {
     EXPECT_EQ(QStringLiteral("sync"), pYellow->getLabel());
     const CuePointer pOrange = cue(3, beatPos(8), QStringLiteral("smooth over"));
     pOrange->setColor(kNoTypeColor);
-    EXPECT_TRUE(applyCueConversion(pOrange.get(), CueConversion::ToUnchecked));
-    EXPECT_TRUE(isUnchecked(*pOrange));
+    EXPECT_FALSE(applyCueConversion(pOrange.get(), CueConversion::ToChecked)); // N3: stays as is
+    EXPECT_FALSE(isUnchecked(*pOrange));
     EXPECT_EQ(kNoTypeColor, pOrange->getColor());
     const CuePointer pKey = cue(4, beatPos(8), QStringLiteral("keychange"));
     pKey->setColor(kNoTypeColor);
@@ -645,7 +689,7 @@ TEST(BarGridTest, A4ConvertOldColourHabits) {
     // changed since the preview → left alone
     const CuePointer pMoved = cue(5, beatPos(8));
     pMoved->setColor(RgbColor(0x123456));
-    EXPECT_FALSE(applyCueConversion(pMoved.get(), CueConversion::ToUnchecked));
+    EXPECT_FALSE(applyCueConversion(pMoved.get(), CueConversion::ToChecked));
     EXPECT_EQ(QString(), pMoved->getLabel());
 }
 
@@ -1161,27 +1205,29 @@ TEST(BarGridTest, AutoMarkersAreTypedAndUnchecked) {
     EXPECT_FALSE(isUnchecked(*pKey));
 }
 
-TEST(BarGridTest, AutoMarkerPlanUsesPadFiveUpAndNeverOverwrites) {
+TEST(BarGridTest, AutoMarkerPlanUsesPadNineUpAndNeverOverwrites) {
+    // N3 (Andy 2026-12-08 12:30): pads 9-16 first, the free pads 5-8 only when full.
     const QList<AutoMarkerSuggestion> suggestions =
             parseTempoPoints(QStringLiteral("18:123>102;112:107>78;148:79>121"));
     ASSERT_EQ(3, suggestions.size());
     EXPECT_EQ(QStringLiteral("107>78"), suggestions[1].detail);
     EXPECT_EQ(112.0, suggestions[1].seconds);
-    // pads 1, 2, 5 and 7 taken (0-based 0, 1, 4, 6); a checked ⏱ already near 150 s
+    // pads 1, 2, 9 and 11 taken (0-based 0, 1, 8, 10); a checked ⏱ already near 150 s
     const QList<ExistingHotcue> existing{
             {0, MarkerKind::None, 5},
             {1, MarkerKind::One, 10},
-            {4, MarkerKind::None, 30},
-            {6, MarkerKind::TempoChange, 150}};
+            {8, MarkerKind::None, 30},
+            {10, MarkerKind::TempoChange, 150}};
     const auto snap = [](double s) { return std::round(s * 2) / 2; };
     AutoMarkerPlan plan = planAutoMarkers(suggestions, existing, {}, snap);
     ASSERT_EQ(2, plan.placements.size());
-    EXPECT_EQ(5, plan.placements[0].slot); // pad 6: pad 5 is taken, pads 3–4 never used
+    EXPECT_EQ(9, plan.placements[0].slot); // pad 10: pad 9 is taken, pads 1–8 not used
     EXPECT_EQ(18.0, plan.placements[0].seconds);
-    EXPECT_EQ(7, plan.placements[1].slot); // pad 8: pad 7 taken
+    EXPECT_EQ(11, plan.placements[1].slot); // pad 12: pad 11 taken
     EXPECT_EQ(autoMarkerLabel(MarkerKind::TempoChange, QStringLiteral("107>78")),
             plan.placements[1].label);
     EXPECT_EQ(1, plan.alreadyMarked); // 148 s is within 15 s of the ⏱ at 150 s
+    EXPECT_EQ(0, plan.fallback);
     // placed before (kept, confirmed or deleted) = never again
     plan = planAutoMarkers(suggestions,
             existing,
@@ -1189,9 +1235,21 @@ TEST(BarGridTest, AutoMarkerPlanUsesPadFiveUpAndNeverOverwrites) {
             snap);
     EXPECT_TRUE(plan.placements.isEmpty());
     EXPECT_EQ(2, plan.alreadyPlaced);
-    // full pads 5–16: skipped and counted, nothing overwritten
+    // full pads 9–16: the free pads 5–8 (pad 6 taken), counted as fallback
     QList<ExistingHotcue> full;
     for (int slot = kAutoMarkerFirstSlot; slot < kAutoMarkerSlotCount; ++slot) {
+        full.append({slot, MarkerKind::None, 1});
+    }
+    full.append({5, MarkerKind::None, 2});
+    plan = planAutoMarkers(suggestions, full, {}, nullptr);
+    ASSERT_EQ(3, plan.placements.size());
+    EXPECT_EQ(4, plan.placements[0].slot);
+    EXPECT_EQ(6, plan.placements[1].slot);
+    EXPECT_EQ(7, plan.placements[2].slot);
+    EXPECT_EQ(3, plan.fallback);
+    EXPECT_EQ(0, plan.noFreePad);
+    // full pads 5–16: skipped and counted, nothing overwritten
+    for (int slot = kAutoMarkerFallbackSlot; slot < kAutoMarkerFirstSlot; ++slot) {
         full.append({slot, MarkerKind::None, 1});
     }
     plan = planAutoMarkers(suggestions, full, {}, nullptr);
@@ -1202,4 +1260,22 @@ TEST(BarGridTest, AutoMarkerPlanUsesPadFiveUpAndNeverOverwrites) {
     EXPECT_EQ(1, plan.placements.size());
     EXPECT_EQ(kAutoMarkerFirstSlot, plan.placements[0].slot);
     EXPECT_EQ(1, plan.alreadyMarked);
+}
+
+TEST(BarGridTest, AutoMarkerMoveTargetsAndPlacedMarkers) {
+    // N3 one-off move: first slot from pad 9 free on BOTH files of a pair.
+    EXPECT_EQ(8, firstFreeSlot({{}, {}}));
+    EXPECT_EQ(10, firstFreeSlot({{8}, {9}}));
+    QSet<int> all;
+    for (int slot = 8; slot < 16; ++slot) {
+        all.insert(slot);
+    }
+    EXPECT_EQ(-1, firstFreeSlot({all}));
+    // placed by Ctrl+B = same kind, within 3 s of a placed key (beat-snapped)
+    const QSet<QString> placed{QStringLiteral("tempo:18"), QStringLiteral("key:155")};
+    EXPECT_TRUE(isPlacedAutoMarker(MarkerKind::TempoChange, 18.4, placed));
+    EXPECT_TRUE(isPlacedAutoMarker(MarkerKind::KeyChange, 153.0, placed));
+    EXPECT_FALSE(isPlacedAutoMarker(MarkerKind::KeyChange, 18.0, placed));
+    EXPECT_FALSE(isPlacedAutoMarker(MarkerKind::TempoChange, 25.0, placed));
+    EXPECT_FALSE(isPlacedAutoMarker(MarkerKind::One, 18.0, placed));
 }

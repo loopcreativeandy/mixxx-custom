@@ -16,6 +16,7 @@
 #include <QUrl>
 
 #include "config.h"
+#include "control/controlobject.h"
 #include "control/controlproxy.h"
 #include "defs_urls.h"
 #include "moc_wmainmenubar.cpp"
@@ -328,10 +329,10 @@ void WMainMenuBar::initialize() {
     connect(pLibrarySyncStems, &QAction::triggered, this, &WMainMenuBar::syncStemPairs);
     pLibraryMenu->addAction(pLibrarySyncStems);
 
-    // andy-custom B3: one-off first link of the hotcues 1-8 of every stem pair.
+    // andy-custom B3 + N2: one-off first link of the hotcues 1-16 of every stem pair.
     QString linkHotcuesTitle = tr("Share &Hotcues Between Stems and Originals...");
     QString linkHotcuesText = tr(
-            "Gives every stem and its original the same hotcues 1-8 (the original wins, "
+            "Gives every stem and its original the same hotcues 1-16 (the original wins, "
             "empty slots are filled from the stem). From then on they follow each other.");
     auto* pLibraryLinkHotcues = new QAction(linkHotcuesTitle, this);
     pLibraryLinkHotcues->setStatusTip(linkHotcuesText);
@@ -696,6 +697,30 @@ void WMainMenuBar::initialize() {
     pApproveGrid->setWhatsThis(buildWhatsThis(approveGridTitle, approveGridText));
     connect(pApproveGrid, &QAction::triggered, this, &WMainMenuBar::approveGridPlaying);
     pOptionsMenu->addAction(pApproveGrid);
+
+    // andy-custom N5 (Andy 2026-12-08 12:43): Ctrl+Shift+1..4 = the deck's track
+    // into the preview deck at its position/tempo/key, playing; again = stop.
+    // Same control as the controller's transport pad 2 ([ChannelN],andy_preview_deck).
+    for (int deck = 1; deck <= 4; ++deck) {
+        const QString title = tr("Preview Deck %1's Track").arg(deck);
+        const QString text = tr("Plays the track of deck %1 in the preview deck, from where "
+                                "the deck is, at its tempo and key. Again = stop.")
+                                     .arg(deck);
+        auto* pAction = new QAction(title, this);
+        pAction->setShortcut(safeKeySequence(m_pKbdConfig->getValue(
+                ConfigKey("[KeyboardShortcuts]",
+                        QStringLiteral("OptionsMenu_PreviewDeck%1").arg(deck)),
+                QStringLiteral("Ctrl+Shift+%1").arg(deck))));
+        pAction->setShortcutContext(Qt::ApplicationShortcut);
+        pAction->setStatusTip(text);
+        pAction->setWhatsThis(buildWhatsThis(title, text));
+        connect(pAction, &QAction::triggered, this, [deck]() {
+            ControlObject::set(ConfigKey(QStringLiteral("[Channel%1]").arg(deck),
+                                       QStringLiteral("andy_preview_deck")),
+                    1.0);
+        });
+        pOptionsMenu->addAction(pAction);
+    }
 
     // andy-custom CP176: the same for the library selection, even while music plays.
     // Ctrl+Alt+K is unused in every keyboard mapping (AltGr+K types nothing on de/at).

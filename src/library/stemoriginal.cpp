@@ -747,6 +747,24 @@ CoverCopyResult copyCoverFromOriginal(Track& target,
     return CoverCopyResult::Copied;
 }
 
+bool moveHotcueSlot(Track& track, int from, int to) {
+    const CuePointer pFrom = track.findHotcueByIndex(from);
+    if (!pFrom || from == to || to < kFirstHotCueIndex || track.findHotcueByIndex(to)) {
+        return false;
+    }
+    const CuePointer pNew = track.createAndAddCue(pFrom->getType(),
+            to,
+            pFrom->getPosition(),
+            pFrom->getEndPosition(),
+            pFrom->getColor());
+    if (!pNew) {
+        return false;
+    }
+    pNew->setLabel(pFrom->getLabel());
+    track.removeCue(pFrom);
+    return true;
+}
+
 HotcueBank hotcueBankOf(const Track& track) {
     HotcueBank bank;
     const auto rate = track.getSampleRate();
@@ -818,7 +836,7 @@ bool copyHotcueSlotToCounterpart(Track& target,
         double offsetSeconds) {
     if (hotcueIndex < kFirstHotCueIndex ||
             hotcueIndex >= kFirstHotCueIndex + kSharedHotcueCount) {
-        return false; // bank 2 and beyond stay per file
+        return false; // hotcues 17+ stay per file
     }
     const CuePointer pSource = source.findHotcueByIndex(hotcueIndex);
     const CuePointer pTarget = target.findHotcueByIndex(hotcueIndex);
