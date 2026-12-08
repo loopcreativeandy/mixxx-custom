@@ -42,7 +42,9 @@ QList<double> onesFromJson(const QString& json);
 struct TrackBars {
     Resolved resolved;
     BarCounter counter;
-    bool irregular = false;
+    bool irregular = false; // bars break somewhere (ONEs not 4 beats apart)
+    /// ONEs not a multiple of 16 beats apart (phrases break; waveform only).
+    bool phraseIrregular = false;
     /// Approved: row approved AND its fingerprint matches the current grid + ONEs.
     bool approved = false;
     QString sig; // current fingerprint (empty without beats)

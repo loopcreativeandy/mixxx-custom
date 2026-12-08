@@ -111,25 +111,25 @@ bool WaveformRenderBeat::preprocessInner() {
 
     // andy-custom (IDEA-29): ONEs from the bar grid (cached, recomputed on change).
     const mixxx::bargrid::TrackBars& bars = m_barsCache.get(trackInfo);
-    const QColor& barColorRef = bars.irregular ? m_barIrregularColor : m_barColor;
-    const QVector4D barColor{barColorRef.redF(),
-            barColorRef.greenF(),
-            barColorRef.blueF(),
-            beatgridthinning::barAlpha(alphaF)};
-
     const beatgridthinning::Plan thinning = beatgridthinning::plan(
             trackBeats, m_waveformRenderer, startPosition, positionType, &bars.counter);
     if (thinning.stride == 0) {
         return false;
     }
-    // With ONEs the other beat lines go greyer (Andy 1205-135459).
-    const QColor beatColorRef = thinning.pBars
-            ? beatgridthinning::greyedBeatColor(m_color)
-            : m_color;
-    const QVector4D beatColor{beatColorRef.redF(),
-            beatColorRef.greenF(),
-            beatColorRef.blueF(),
-            thinning.pBars ? beatgridthinning::greyedBeatAlpha(alphaF) : alphaF};
+    // Phrase ONEs brightest, bar ONEs in between, beats greyest (Andy 2026-12-08).
+    const beatgridthinning::LineColors colors = beatgridthinning::lineColors(m_color,
+            m_barColor,
+            m_barIrregularColor,
+            alphaF,
+            thinning.pBars != nullptr,
+            bars.irregular,
+            bars.phraseIrregular);
+    auto toVector = [](const QColor& c) {
+        return QVector4D{c.redF(), c.greenF(), c.blueF(), c.alphaF()};
+    };
+    const QVector4D beatColor = toVector(colors.beat);
+    const QVector4D barColor = toVector(colors.bar);
+    const QVector4D phraseColor = toVector(colors.phrase);
 
     // Count the number of beats in the range to reserve space in the m_vertices vector.
     // Note that we could also use
@@ -165,8 +165,9 @@ bool WaveformRenderBeat::preprocessInner() {
         if (line == beatgridthinning::Line::Skip) {
             continue;
         }
-        const bool isOne = line == beatgridthinning::Line::One;
-        const QVector4D& color = isOne ? barColor : beatColor;
+        const QVector4D& color = line == beatgridthinning::Line::Phrase
+                ? phraseColor
+                : (line == beatgridthinning::Line::Bar ? barColor : beatColor);
         double beatPosition = it->toEngineSamplePos();
         double xBeatPoint =
                 m_waveformRenderer->transformSamplePositionInRendererWorld(

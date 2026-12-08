@@ -348,19 +348,29 @@ TEST(BarGridTest, ThinningKeepsRealBars) {
     beatgridthinning::Plan plan;
     const BarCounter bars({2, 8}); // irregular: 6 beats apart
     plan.pBars = &bars;
-    // all beats: ONEs marked, the rest plain beats
+    // all beats: every ONE marker starts a phrase, every 4th beat after it is a bar
     plan.stride = 1;
-    EXPECT_EQ(Line::One, plan.line(2));
+    EXPECT_EQ(Line::Phrase, plan.line(2));
     EXPECT_EQ(Line::Beat, plan.line(3));
-    EXPECT_EQ(Line::One, plan.line(6));
-    EXPECT_EQ(Line::One, plan.line(8));
-    EXPECT_EQ(Line::One, plan.line(-2));
-    // bars: only the ONEs (8 is a ONE although 4 + 4 from 2 would say 10)
+    EXPECT_EQ(Line::Bar, plan.line(6));
+    EXPECT_EQ(Line::Phrase, plan.line(8)); // a ONE marker restarts the phrase count
+    EXPECT_EQ(Line::Bar, plan.line(12));
+    EXPECT_EQ(Line::Phrase, plan.line(24)); // 16 beats after the ONE at 8
+    EXPECT_EQ(Line::Bar, plan.line(-2));    // before the first ONE: counted backwards
+    EXPECT_EQ(Line::Phrase, plan.line(-14));
+    // bars: bar + phrase ONEs (8 is a ONE although 4 + 4 from 2 would say 10)
     plan.stride = 4;
-    EXPECT_EQ(Line::One, plan.line(8));
+    EXPECT_EQ(Line::Phrase, plan.line(8));
+    EXPECT_EQ(Line::Bar, plan.line(12));
     EXPECT_EQ(Line::Skip, plan.line(10));
     EXPECT_EQ(Line::Skip, plan.line(7));
-    // further out: nothing (no phrase level any more, Andy 1205-233729)
+    // phrases only (Andy 2026-12-08: beats go first, then bars)
+    plan.stride = 16;
+    EXPECT_EQ(Line::Phrase, plan.line(8));
+    EXPECT_EQ(Line::Phrase, plan.line(24));
+    EXPECT_EQ(Line::Skip, plan.line(12));
+    EXPECT_EQ(Line::Skip, plan.line(9));
+    // further out: nothing
     plan.stride = 0;
     EXPECT_EQ(Line::Skip, plan.line(8));
     // no bars: the old behaviour, counted from the first marker
@@ -369,23 +379,50 @@ TEST(BarGridTest, ThinningKeepsRealBars) {
     EXPECT_EQ(Line::Beat, plan.line(8));
     EXPECT_EQ(Line::Beat, plan.line(-4));
     EXPECT_EQ(Line::Skip, plan.line(2));
+    plan.stride = 16;
+    EXPECT_EQ(Line::Beat, plan.line(32));
+    EXPECT_EQ(Line::Skip, plan.line(8));
     plan.stride = 1;
     EXPECT_EQ(Line::Beat, plan.line(3));
 }
 
-TEST(BarGridTest, ZoomLevelsBeatsThenBarsThenNothing) {
+TEST(BarGridTest, PhraseOnesEverySixteenBeats) {
+    const BarCounter counter({4, 36}); // 32 beats apart: phrases stay regular
+    EXPECT_TRUE(counter.at(4).isPhraseOne());
+    EXPECT_FALSE(counter.at(8).isPhraseOne());
+    EXPECT_TRUE(counter.at(8).isOne());
+    EXPECT_TRUE(counter.at(20).isPhraseOne());
+    EXPECT_TRUE(counter.at(-12).isPhraseOne()); // backwards from the first ONE
+    EXPECT_FALSE(counter.at(0).isPhraseOne());
+    EXPECT_FALSE(counter.isIrregular());
+    EXPECT_FALSE(counter.isPhraseIrregular());
+    // 8 beats apart: bars fine, phrases break
+    const BarCounter shifted({0, 24});
+    EXPECT_FALSE(shifted.isIrregular());
+    EXPECT_TRUE(shifted.isPhraseIrregular());
+    // 6 beats apart: both break
+    const BarCounter broken({0, 6});
+    EXPECT_TRUE(broken.isIrregular());
+    EXPECT_TRUE(broken.isPhraseIrregular());
+}
+
+TEST(BarGridTest, ZoomLevelsBeatsThenBarsThenPhrasesThenNothing) {
     using beatgridthinning::strideFor;
     EXPECT_EQ(1, strideFor(40.0));
     EXPECT_EQ(1, strideFor(beatgridthinning::kMinBeatSpacingPx));
-    // beats too close → bars only, kicks in well before the old 6 px
+    // beats too close → bars (+ phrases)
     EXPECT_EQ(4, strideFor(10.0));
     EXPECT_EQ(4, strideFor(beatgridthinning::kMinBarSpacingPx / 4));
-    // bars too close too → no lines at all
-    EXPECT_EQ(0, strideFor(4.0));
+    // bars too close too → phrases only
+    EXPECT_EQ(16, strideFor(4.0));
+    EXPECT_EQ(16, strideFor(beatgridthinning::kMinBarSpacingPx / 16));
+    // phrases too close → no lines at all
+    EXPECT_EQ(0, strideFor(1.0));
     EXPECT_EQ(0, strideFor(0.5));
 }
 
-TEST(BarGridTest, OneLinesWhiteBeatsGreyer) {
+TEST(BarGridTest, LineColoursPhraseBrightestThenBarsThenBeats) {
+    using beatgridthinning::lineColors;
     EXPECT_EQ(QColor(0xFF, 0xFF, 0xFF), beatgridthinning::kDefaultBarColor);
     const QColor greyed = beatgridthinning::greyedBeatColor(QColor(0xFF, 0xFF, 0xFF));
     EXPECT_LT(greyed.value(), 0xFF);
@@ -393,6 +430,29 @@ TEST(BarGridTest, OneLinesWhiteBeatsGreyer) {
     EXPECT_LT(beatgridthinning::greyedBeatAlpha(1.f), 1.f);
     EXPECT_FLOAT_EQ(1.f, beatgridthinning::barAlpha(1.f));
     EXPECT_GT(beatgridthinning::barAlpha(0.5f), 0.5f);
+
+    const QColor beat(0xFF, 0xFF, 0xFF);
+    const QColor white = beatgridthinning::kDefaultBarColor;
+    const QColor orange = beatgridthinning::kDefaultBarIrregularColor;
+    // regular: phrase white + most opaque, bar in between, beat greyest
+    auto c = lineColors(beat, white, orange, 0.8f, true, false, false);
+    EXPECT_EQ(white.rgb(), c.phrase.rgb());
+    EXPECT_GT(c.phrase.alphaF(), c.bar.alphaF());
+    EXPECT_GT(c.bar.alphaF(), c.beat.alphaF());
+    EXPECT_GT(c.bar.lightness(), c.beat.lightness());
+    EXPECT_LT(c.bar.lightness(), c.phrase.lightness());
+    // phrases break, bars fine: only the phrase lines orange
+    c = lineColors(beat, white, orange, 0.8f, true, false, true);
+    EXPECT_EQ(orange.rgb(), c.phrase.rgb());
+    EXPECT_EQ(c.bar.blue(), c.bar.red()); // still grey
+    // bars break too: the bar lines turn orange-ish as well
+    c = lineColors(beat, white, orange, 0.8f, true, true, true);
+    EXPECT_EQ(orange.rgb(), c.phrase.rgb());
+    EXPECT_GT(c.bar.red(), c.bar.blue());
+    // plain grid (no ONEs): the skin beat colour, as before
+    c = lineColors(QColor(0x99, 0x99, 0x99), white, orange, 0.5f, false, false, false);
+    EXPECT_EQ(QColor(0x99, 0x99, 0x99).rgb(), c.beat.rgb());
+    EXPECT_NEAR(0.5, c.beat.alphaF(), 0.001);
 }
 
 // ---- step 3 (IDEA-29): setting ONEs ----

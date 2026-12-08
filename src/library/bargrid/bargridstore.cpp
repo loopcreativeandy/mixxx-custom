@@ -346,6 +346,7 @@ TrackBars computeBars(const Row* pRow,
     }
     bars.counter = BarCounter::fromResolved(*pBeats, bars.resolved);
     bars.irregular = bars.counter.isIrregular();
+    bars.phraseIrregular = bars.counter.isPhraseIrregular();
     bars.sig = fingerprint(*pBeats, bars.resolved, bars.counter);
     bars.approved = pRow && pRow->approved && sigBase(pRow->gridSig) == bars.sig;
     return bars;

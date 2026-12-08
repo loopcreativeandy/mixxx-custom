@@ -691,6 +691,15 @@ bool BarCounter::isIrregular() const {
     return false;
 }
 
+bool BarCounter::isPhraseIrregular() const {
+    for (size_t i = 1; i < m_ones.size(); ++i) {
+        if ((m_ones[i] - m_ones[i - 1]) % kBeatsPerPhrase != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool BarCounter::restartsCount(long long beatIndex) const {
     const auto it = std::lower_bound(m_ones.begin(), m_ones.end(), beatIndex);
     if (it == m_ones.end() || *it != beatIndex || it == m_ones.begin()) {

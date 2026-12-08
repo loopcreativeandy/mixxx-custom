@@ -8,21 +8,23 @@
 #include "track/beats.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
 
-// Zoomed far out, beat lines crowd into a solid comb. Once they sit closer
-// than kMinBeatSpacingPx we only draw the bars, and once the bars sit closer
-// than kMinBarSpacingPx no lines at all (andy-custom, Andy 2026-12-05 note
-// 1205-233729: "zoomed out only ONEs, further out no lines").
+// Zoomed far out, beat lines crowd into a solid comb. Three levels (andy-custom,
+// Andy 2026-12-08 18:36, extends 1205-233729): every beat while beats are at
+// least kMinBeatSpacingPx apart; then only the bar ONEs + phrase ONEs while bars
+// are at least kMinBarSpacingPx apart; then only the phrase ONEs while phrases
+// are at least that far apart; closer = no lines at all.
 //
-// andy-custom (IDEA-29): with a bar grid (ONEs) the kept lines are the real
-// bars (every ONE), and every ONE is drawn as a bar line (white, same width as
-// a beat line, the other beat lines greyer) at any zoom. Without bars (Not 4/4,
-// no beats data) every 4th beat is kept, counted from the grid's first marker,
-// so they don't hop around while scrolling.
+// andy-custom (IDEA-29 + 2026-12-08): with a bar grid every ONE marks a PHRASE
+// start (4 bars = 16 beats). Phrase ONEs = the bright white line, bar ONEs (every
+// 4 beats in between) a grey between that and the beats, beats the greyest. All
+// lines 1 px. Without bars (Not 4/4, no beats data) every 4th / 16th beat is
+// kept, counted from the grid's first marker, so they don't hop while scrolling.
 namespace beatgridthinning {
 
 /// Every beat while beats are at least this many (logical) pixels apart.
 constexpr double kMinBeatSpacingPx = 16.0;
-/// Then only bars while bars are at least this far apart; closer = no lines.
+/// Then bars (+ phrases) while bars are at least this far apart, then phrases
+/// only while phrases are at least this far apart; closer = no lines.
 constexpr double kMinBarSpacingPx = 20.0;
 /// Skin <BarColor> / <BarIrregularColor> defaults (andy-custom IDEA-29).
 inline const QColor kDefaultBarColor = QColor(0xFF, 0xFF, 0xFF);          // white
@@ -40,19 +42,65 @@ inline QColor greyedBeatColor(const QColor& beatColor) {
 inline float greyedBeatAlpha(float alpha) {
     return alpha * 0.7f;
 }
-/// Opacity (0..1) of ONE lines: brighter than the beats (0.5 → 0.71, 1 → 1).
+/// Opacity (0..1) of phrase ONE lines: brighter than the beats (0.5 → 0.71, 1 → 1).
 inline float barAlpha(float alpha) {
     return std::sqrt(std::max(0.f, alpha));
+}
+
+/// Colours (alpha included) of the three line kinds. One helper for both
+/// renderers (allshader + legacy QPainter).
+struct LineColors {
+    QColor beat;
+    QColor bar;    // bar ONE: between beat and phrase
+    QColor phrase; // phrase ONE: the brightest
+};
+
+/// `beatColor` / `oneColor` / `irregularColor` = skin colours (alpha ignored),
+/// `alpha` = beat grid opacity 0..1. `withOnes` false = plain grid: every kept
+/// line is a beat line in the skin colour. Irregular (Andy 2026-12-08): ONEs
+/// that keep the bars but break the phrases → only the phrase lines go
+/// orange; ONEs that break the bars too → the bar lines go (a duller) orange too.
+inline LineColors lineColors(const QColor& beatColor,
+        const QColor& oneColor,
+        const QColor& irregularColor,
+        float alpha,
+        bool withOnes,
+        bool barIrregular,
+        bool phraseIrregular) {
+    LineColors colors;
+    if (!withOnes) {
+        colors.beat = beatColor;
+        colors.beat.setAlphaF(alpha);
+        colors.bar = colors.beat;
+        colors.phrase = colors.beat;
+        return colors;
+    }
+    colors.beat = greyedBeatColor(beatColor);
+    const float beatAlpha = greyedBeatAlpha(alpha);
+    const float phraseAlpha = barAlpha(alpha);
+    colors.beat.setAlphaF(beatAlpha);
+
+    colors.phrase = (barIrregular || phraseIrregular) ? irregularColor : oneColor;
+    colors.phrase.setAlphaF(phraseAlpha);
+
+    // Bar ONE: half-way between the greyed beat and the (irregular) ONE colour.
+    const QColor& barTop = barIrregular ? irregularColor : oneColor;
+    colors.bar = QColor((colors.beat.red() + barTop.red()) / 2,
+            (colors.beat.green() + barTop.green()) / 2,
+            (colors.beat.blue() + barTop.blue()) / 2);
+    colors.bar.setAlphaF((beatAlpha + phraseAlpha) / 2.f);
+    return colors;
 }
 
 enum class Line {
     Skip,
     Beat,
-    One,
+    Bar,    // a bar ONE (every 4 beats from a ONE), not a phrase start
+    Phrase, // a phrase ONE (every 16 beats from a ONE; every ONE marker is one)
 };
 
 struct Plan {
-    int stride = 1;           // 0 = draw nothing
+    int stride = 1;           // beats per kept line: 1, 4 (bars), 16 (phrases); 0 = nothing
     long long firstIndex = 0; // beat index (from the first marker) of the first beat in range
     const mixxx::bargrid::BarCounter* pBars = nullptr; // nullptr = no ONEs
 
@@ -62,8 +110,11 @@ struct Plan {
         }
         if (pBars) {
             const mixxx::bargrid::BarCounter::Pos pos = pBars->at(index);
+            if (pos.isPhraseOne()) {
+                return Line::Phrase;
+            }
             if (pos.isOne()) {
-                return Line::One;
+                return stride <= mixxx::bargrid::kBeatsPerBar ? Line::Bar : Line::Skip;
             }
             return stride == 1 ? Line::Beat : Line::Skip;
         }
@@ -77,13 +128,17 @@ struct Plan {
     }
 };
 
-/// 1 = every beat, 4 = bars only, 0 = nothing (beats `pxPerBeat` pixels apart).
+/// 1 = every beat, 4 = bars (+ phrases), 16 = phrases only, 0 = nothing
+/// (beats `pxPerBeat` pixels apart).
 inline int strideFor(double pxPerBeat) {
     if (pxPerBeat >= kMinBeatSpacingPx) {
         return 1;
     }
     if (pxPerBeat * mixxx::bargrid::kBeatsPerBar >= kMinBarSpacingPx) {
-        return 4;
+        return mixxx::bargrid::kBeatsPerBar;
+    }
+    if (pxPerBeat * mixxx::bargrid::kBeatsPerPhrase >= kMinBarSpacingPx) {
+        return mixxx::bargrid::kBeatsPerPhrase;
     }
     return 0;
 }

@@ -13,6 +13,7 @@ class QPaintEvent;
 WaveformRenderBeat::WaveformRenderBeat(WaveformWidgetRenderer* waveformWidgetRenderer)
         : WaveformRendererAbstract(waveformWidgetRenderer) {
     m_beats.resize(128);
+    m_bars.resize(32);
     m_ones.resize(32);
 }
 
@@ -82,8 +83,6 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
             lastDisplayedPosition * trackSamples);
     // andy-custom (IDEA-29): ONEs from the bar grid (cached, recomputed on change).
     const mixxx::bargrid::TrackBars& bars = m_barsCache.get(pTrackInfo);
-    QColor barColor = bars.irregular ? m_barIrregularColor : m_barColor;
-    barColor.setAlphaF(beatgridthinning::barAlpha(static_cast<float>(barAlpha)));
     const beatgridthinning::Plan thinning = beatgridthinning::plan(trackBeats,
             m_waveformRenderer,
             startPosition,
@@ -103,25 +102,28 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
     painter->setRenderHint(QPainter::Antialiasing);
 
-    // With ONEs the other beat lines go greyer (Andy 1205-135459).
-    QColor beatColor = m_beatColor;
-    if (thinning.pBars) {
-        beatColor = beatgridthinning::greyedBeatColor(m_beatColor);
-#ifndef MIXXX_USE_QOPENGL // alpha must stay 1 there (see above)
-        beatColor.setAlphaF(beatgridthinning::greyedBeatAlpha(
-                static_cast<float>(m_beatColor.alphaF())));
+    // Phrase ONEs brightest, bar ONEs in between, beats greyest (Andy 2026-12-08).
+    beatgridthinning::LineColors colors = beatgridthinning::lineColors(m_beatColor,
+            m_barColor,
+            m_barIrregularColor,
+            static_cast<float>(barAlpha),
+            thinning.pBars != nullptr,
+            bars.irregular,
+            bars.phraseIrregular);
+#ifdef MIXXX_USE_QOPENGL // alpha must stay 1 there (see above)
+    colors.beat.setAlphaF(1.f);
+    colors.bar.setAlphaF(1.f);
+    colors.phrase.setAlphaF(1.f);
 #endif
-    }
-    QPen beatPen(beatColor);
-    beatPen.setWidthF(std::max(1.0, scaleFactor()));
-    painter->setPen(beatPen);
+    const qreal penWidth = std::max(1.0, scaleFactor()); // all lines as wide as beats
 
     const Qt::Orientation orientation = m_waveformRenderer->getOrientation();
     const float rendererWidth = m_waveformRenderer->getWidth();
     const float rendererHeight = m_waveformRenderer->getHeight();
 
     int beatCount = 0;
-    int oneCount = 0;
+    int barCount = 0;
+    int oneCount = 0; // phrase ONEs
 
     long long beatIndex = thinning.firstIndex;
     for (; it != trackBeats->cend() && *it <= endPosition; ++it, ++beatIndex) {
@@ -135,8 +137,11 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
         xBeatPoint = qRound(xBeatPoint * devicePixelRatio) / devicePixelRatio;
 
-        QVector<QLineF>& lines = line == beatgridthinning::Line::One ? m_ones : m_beats;
-        int& count = line == beatgridthinning::Line::One ? oneCount : beatCount;
+        const int kind = line == beatgridthinning::Line::Phrase
+                ? 2
+                : (line == beatgridthinning::Line::Bar ? 1 : 0);
+        QVector<QLineF>& lines = kind == 2 ? m_ones : (kind == 1 ? m_bars : m_beats);
+        int& count = kind == 2 ? oneCount : (kind == 1 ? barCount : beatCount);
         // If we don't have enough space, double the size.
         if (count >= lines.size()) {
             lines.resize(lines.size() * 2);
@@ -149,12 +154,17 @@ void WaveformRenderBeat::draw(QPainter* painter, QPaintEvent* /*event*/) {
         }
     }
 
-    // Make sure to use constData to prevent detaches!
-    painter->drawLines(m_beats.constData(), beatCount);
-    if (oneCount > 0) {
-        QPen barPen(barColor);
-        barPen.setWidthF(std::max(1.0, scaleFactor())); // same width as beats
-        painter->setPen(barPen);
-        painter->drawLines(m_ones.constData(), oneCount);
-    }
+    // Make sure to use constData to prevent detaches! Beats first, phrases on top.
+    const auto drawKind = [&](const QVector<QLineF>& lines, int count, const QColor& color) {
+        if (count <= 0) {
+            return;
+        }
+        QPen pen(color);
+        pen.setWidthF(penWidth);
+        painter->setPen(pen);
+        painter->drawLines(lines.constData(), count);
+    };
+    drawKind(m_beats, beatCount, colors.beat);
+    drawKind(m_bars, barCount, colors.bar);
+    drawKind(m_ones, oneCount, colors.phrase);
 }

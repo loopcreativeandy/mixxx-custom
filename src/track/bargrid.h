@@ -27,6 +27,10 @@
 namespace mixxx::bargrid {
 
 constexpr int kBeatsPerBar = 4;
+/// andy-custom (Andy 2026-12-08 18:36): every ONE starts a 4-bar PHRASE; the
+/// waveform draws the phrase ONEs brightest, the bar ONEs in between, then beats.
+constexpr int kBarsPerPhrase = 4;
+constexpr int kBeatsPerPhrase = kBeatsPerBar * kBarsPerPhrase;
 
 enum class Mode : int {
     Bars = 0,   // 4/4 with ONEs
@@ -287,6 +291,11 @@ class BarCounter {
         bool isOne() const {
             return beatInBar == 0;
         }
+        /// The ONE of a 4-bar phrase: every 4th bar from the governing ONE
+        /// (each ONE marks a phrase start; before the first ONE counted backwards).
+        bool isPhraseOne() const {
+            return isOne() && ((bar % kBarsPerPhrase) + kBarsPerPhrase) % kBarsPerPhrase == 0;
+        }
     };
 
     BarCounter() = default;
@@ -300,6 +309,9 @@ class BarCounter {
     Pos at(long long beatIndex) const;
     /// Two consecutive ONEs whose distance is not a multiple of four beats.
     bool isIrregular() const;
+    /// Two consecutive ONEs whose distance is not a multiple of a phrase (16
+    /// beats). Implied by isIrregular() (a broken bar breaks the phrase too).
+    bool isPhraseIrregular() const;
     /// The ONE at `beatIndex` restarts the count: it is NOT a multiple of four
     /// beats after the previous ONE. False for the first ONE and for non-ONEs.
     bool restartsCount(long long beatIndex) const;
