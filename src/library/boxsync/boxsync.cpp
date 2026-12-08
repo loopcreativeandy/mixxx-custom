@@ -2482,9 +2482,15 @@ void BoxSync::ensureDialog() {
     auto* pDialog = new QDialog(m_pParentWindow);
     pDialog->setWindowTitle(tr("Box sync"));
     pDialog->setMinimumWidth(440);
+    // CP185 (roadmap G1): the summary ("This computer -> box" / "Box -> this computer")
+    // is selectable and copyable (mouse, Ctrl+C, right-click Copy) like the list below it.
+    constexpr Qt::TextInteractionFlags kSelectable =
+            Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard;
     m_pStatusLabel = new QLabel(pDialog);
     m_pStatusLabel->setWordWrap(true);
+    m_pStatusLabel->setTextInteractionFlags(kSelectable);
     m_pDetailLabel = new QLabel(pDialog);
+    m_pDetailLabel->setTextInteractionFlags(kSelectable);
     m_pProgress = new QProgressBar(pDialog);
     m_pBackgroundButton = new QPushButton(tr("Run in background"), pDialog);
     m_pRetryButton = new QPushButton(tr("Try to connect again"), pDialog);
@@ -2494,7 +2500,7 @@ void BoxSync::ensureDialog() {
     m_pPullFilesCheck = new QCheckBox(pDialog);
     m_pSummaryDetailLabel = new QLabel(pDialog);
     m_pSummaryDetailLabel->setWordWrap(true);
-    m_pSummaryDetailLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_pSummaryDetailLabel->setTextInteractionFlags(kSelectable);
     connect(m_pBackgroundButton, &QPushButton::clicked, this, &BoxSync::onSecondaryButton);
     connect(m_pDownloadButton, &QPushButton::clicked, this, &BoxSync::acceptDownloads);
     connect(m_pRetryButton, &QPushButton::clicked, this, &BoxSync::start);

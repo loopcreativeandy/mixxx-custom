@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QPushButton>
 #include <QUrlQuery>
 #include <QTcpServer>
@@ -795,6 +796,33 @@ TEST_F(BoxSyncPushFlowTest, SyncSavesLoadedTracksBeforeReadingBpm) {
     EXPECT_EQ(QStringLiteral("2026/a.mp3"), sent.value(QStringLiteral("relpath")).toString());
     EXPECT_NEAR(70.21, sent.value(QStringLiteral("bpm")).toDouble(), 0.001);
     EXPECT_EQ(QStringLiteral("high"), sent.value(QStringLiteral("bpm_conf")).toString());
+}
+
+// CP185 (roadmap G1): the summary at the top of the Ctrl+B window can be selected and copied.
+TEST_F(BoxSyncPushFlowTest, SummaryTextIsSelectable) {
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> { return defaultAnswer(r); });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    int textLabels = 0;
+    for (QWidget* pTop : QApplication::topLevelWidgets()) {
+        if (!pTop->isVisible()) {
+            continue;
+        }
+        for (QLabel* pLabel : pTop->findChildren<QLabel*>()) {
+            if (!pLabel->isVisible() || pLabel->text().isEmpty()) {
+                continue;
+            }
+            ++textLabels;
+            EXPECT_TRUE(pLabel->textInteractionFlags().testFlag(Qt::TextSelectableByMouse))
+                    << pLabel->text().toStdString();
+            EXPECT_TRUE(pLabel->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard))
+                    << pLabel->text().toStdString();
+        }
+    }
+    EXPECT_GE(textLabels, 1);
 }
 
 // ---------- CP156 laptop MP3 scan (step 5) ----------
