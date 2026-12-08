@@ -56,14 +56,18 @@ enum class MarkerKind {
 /// Number of MarkerKind values without None (menu buttons, loops over all kinds).
 constexpr int kMarkerKindCount = 9;
 
-inline const QString kOneMarker = QString::fromUtf8("\xE2\x9D\xB6");            // U+2776 ❶
+// CP192 (Andy 2026-12-08 20:15): the downbeat (MarkerKind::One, "Downbeat")
+// shows an arrow down, the ONE (MarkerKind::Phrase, start of a phrase) the ❶.
+// Until CP191 ❶ was the downbeat and Ⓟ the phrase - Store migrates old labels
+// once (migrateMarkerSymbols, flag in andy_migrations).
+inline const QString kOneMarker = QString::fromUtf8("\xE2\x86\x93");            // U+2193 ↓
 inline const QString kKeyChangeMarker = QString::fromUtf8("\xF0\x9F\x94\x91");  // U+1F511 🔑
 inline const QString kTempoChangeMarker = QString::fromUtf8("\xE2\x8F\xB1");    // U+23F1 ⏱
 // andy-custom A4: circled letters - a plain letter would clash with labels like
 // "sync"/"skip64"; these are in DejaVu / Segoe UI Symbol (waveform label fonts).
 inline const QString kStartMarker = QString::fromUtf8("\xE2\x93\x88");      // U+24C8 Ⓢ
 inline const QString kChorusMarker = QString::fromUtf8("\xE2\x92\xB8");     // U+24B8 Ⓒ
-inline const QString kPhraseMarker = QString::fromUtf8("\xE2\x93\x85");     // U+24C5 Ⓟ
+inline const QString kPhraseMarker = QString::fromUtf8("\xE2\x9D\xB6");     // U+2776 ❶
 inline const QString kDropMarker = QString::fromUtf8("\xE2\x92\xB9");       // U+24B9 Ⓓ
 inline const QString kVocalStartMarker = QString::fromUtf8("\xE2\x93\x8B"); // U+24CB Ⓥ
 inline const QString kAlertMarker = QString::fromUtf8("\xE2\x9A\xA0");      // U+26A0 ⚠
@@ -106,6 +110,10 @@ bool marksPhrase(const QString& label);
 /// The tempo/key-change kind a cue carries (🔑 before ⏱), else markerKindOf().
 MarkerKind changeKindOf(const QString& label);
 QString markerOf(MarkerKind kind);
+/// CP192 one-off: a label written before CP192 with the new symbols - in the
+/// leading marker run (after an optional ◌) old ❶ (downbeat) → ↓ and old Ⓟ
+/// (phrase) → ❶; everything else unchanged.
+QString migratedMarkerLabel(const QString& label);
 /// The label without its marker symbol (what the user edits).
 QString plainLabel(const QString& label);
 /// `plain` with the marker of `kind` in front (None → plain).
@@ -216,7 +224,7 @@ QList<AutoMarkerSuggestion> parseTempoPoints(const QString& points);
 // yellow = marker checked, orange = random/unchecked cue, green/white loops.
 enum class CueConversion {
     Nothing,        ///< already typed / unchecked, a loop, or not a hotcue
-    ToOne,          ///< cyan plain cue → ❶ ONE
+    ToOne,          ///< cyan plain cue → ↓ downbeat (MarkerKind::One)
     ToChecked,      ///< yellow plain cue → no type, checked = full orange
     ToKeyChange,    ///< label "keychange" → 🔑 (only when offered + accepted)
     LeftAlone,      ///< any other colour: listed in the preview, unchanged

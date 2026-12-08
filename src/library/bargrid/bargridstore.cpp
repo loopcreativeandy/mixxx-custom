@@ -54,6 +54,75 @@ bool ensureTable(const QSqlDatabase& db) {
     return true;
 }
 
+int migrateMarkerSymbols(const QSqlDatabase& db) {
+    static const QString kName = QStringLiteral("cp192_marker_symbols");
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral(
+                // No PRIMARY KEY: its sqlite_autoindex_* would not carry the andy_ prefix.
+                "CREATE TABLE IF NOT EXISTS andy_migrations ("
+                "name TEXT NOT NULL, done_at TEXT NOT NULL)"))) {
+        kLogger.warning() << "could not create andy_migrations:" << query.lastError().text();
+        return -1;
+    }
+    query.prepare(QStringLiteral("SELECT 1 FROM andy_migrations WHERE name = :name"));
+    query.bindValue(QStringLiteral(":name"), kName);
+    if (!query.exec()) {
+        kLogger.warning() << "andy_migrations lookup failed:" << query.lastError().text();
+        return -1;
+    }
+    if (query.next()) {
+        return 0;
+    }
+    QSqlDatabase txDb = db;
+    if (!txDb.transaction()) {
+        kLogger.warning() << "marker symbol migration: no transaction";
+        return -1;
+    }
+    // ❶ U+2776, Ⓟ U+24C5 - instr() narrows it down, migratedMarkerLabel decides.
+    QSqlQuery select(db);
+    if (!select.exec(QStringLiteral(
+                "SELECT id, label FROM cues WHERE instr(label, char(10102)) > 0 "
+                "OR instr(label, char(9413)) > 0"))) {
+        kLogger.warning() << "marker symbol migration select failed:" << select.lastError().text();
+        txDb.rollback();
+        return -1;
+    }
+    QList<QPair<QVariant, QString>> changes;
+    while (select.next()) {
+        const QString label = select.value(1).toString();
+        const QString migrated = migratedMarkerLabel(label);
+        if (migrated != label) {
+            changes.append({select.value(0), migrated});
+        }
+    }
+    QSqlQuery update(db);
+    update.prepare(QStringLiteral("UPDATE cues SET label = :label WHERE id = :id"));
+    for (const auto& change : std::as_const(changes)) {
+        update.bindValue(QStringLiteral(":label"), change.second);
+        update.bindValue(QStringLiteral(":id"), change.first);
+        if (!update.exec()) {
+            kLogger.warning() << "marker symbol migration update failed:"
+                              << update.lastError().text();
+            txDb.rollback();
+            return -1;
+        }
+    }
+    QSqlQuery flag(db);
+    flag.prepare(QStringLiteral(
+            "INSERT INTO andy_migrations (name, done_at) VALUES (:name, :time)"));
+    flag.bindValue(QStringLiteral(":name"), kName);
+    flag.bindValue(QStringLiteral(":time"),
+            QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    if (!flag.exec() || !txDb.commit()) {
+        kLogger.warning() << "marker symbol migration flag failed:" << flag.lastError().text();
+        txDb.rollback();
+        return -1;
+    }
+    kLogger.info() << "CP192 marker symbols: relabelled" << changes.size()
+                   << "cue(s) (downbeat ❶ → ↓, ONE Ⓟ → ❶)";
+    return static_cast<int>(changes.size());
+}
+
 int removeOrphans(const QSqlDatabase& db) {
     QSqlQuery query(db);
     if (!query.exec(QStringLiteral(
@@ -146,6 +215,8 @@ bool deleteRow(const QSqlDatabase& db, TrackId id) {
 Store::Store(const QSqlDatabase& db, QObject* pParent)
         : QObject(pParent),
           m_db(db) {
+    // CP192: before anything reads cue labels (marker warnings, tracks).
+    migrateMarkerSymbols(m_db);
     if (ensureTable(m_db)) {
         const int removed = removeOrphans(m_db);
         if (removed > 0) {

@@ -236,6 +236,41 @@ MarkerKind markerKindForKey(int qtKey) {
     return MarkerKind::None;
 }
 
+QString migratedMarkerLabel(const QString& label) {
+    static const QString kOldDownbeat = QString::fromUtf8("\xE2\x9D\xB6"); // ❶
+    static const QString kOldPhrase = QString::fromUtf8("\xE2\x93\x85");   // Ⓟ
+    QString out;
+    int i = 0;
+    while (i < label.size()) {
+        const QStringView rest = QStringView(label).mid(i);
+        if (rest.startsWith(kOldDownbeat)) {
+            out += kOneMarker;
+            i += kOldDownbeat.size();
+            continue;
+        }
+        if (rest.startsWith(kOldPhrase)) {
+            out += kPhraseMarker;
+            i += kOldPhrase.size();
+            continue;
+        }
+        bool kept = rest.startsWith(kUncheckedMark) || rest.startsWith(QChar(' '));
+        QString symbol = kept ? QString(rest.at(0)) : QString();
+        for (MarkerKind kind : kPriority) {
+            if (!kept && kind != MarkerKind::One && kind != MarkerKind::Phrase &&
+                    rest.startsWith(markerOf(kind))) {
+                symbol = markerOf(kind);
+                kept = true;
+            }
+        }
+        if (!kept) {
+            break;
+        }
+        out += symbol;
+        i += symbol.size();
+    }
+    return out + label.mid(i);
+}
+
 QString plainLabel(const QString& rawLabel) {
     const QString label = withoutUncheckedMark(rawLabel);
     QString rest;

@@ -1181,6 +1181,65 @@ TEST(BarGridTest, ApprovalKeepsIrregularInTheSig) {
     EXPECT_TRUE(computeBars(&old, {}, QString(), pBeats).approved);
 }
 
+TEST(BarGridTest, CP192MigratedMarkerLabel) {
+    // Andy 2026-12-08 20:15: downbeat = ↓, ONE (phrase start) = ❶ (was ❶ / Ⓟ).
+    const QString oldDownbeat = QString::fromUtf8("\xE2\x9D\xB6"); // ❶
+    const QString oldPhrase = QString::fromUtf8("\xE2\x93\x85");   // Ⓟ
+    EXPECT_EQ(kOneMarker, QString::fromUtf8("\xE2\x86\x93"));
+    EXPECT_EQ(kPhraseMarker, oldDownbeat);
+    EXPECT_EQ(kOneMarker + QStringLiteral(" sync"), migratedMarkerLabel(oldDownbeat + " sync"));
+    EXPECT_EQ(kPhraseMarker, migratedMarkerLabel(oldPhrase));
+    EXPECT_EQ(MarkerKind::One, markerKindOf(migratedMarkerLabel(oldDownbeat)));
+    EXPECT_EQ(MarkerKind::Phrase, markerKindOf(migratedMarkerLabel(oldPhrase)));
+    // several types + the unchecked mark: only the old symbols change, order kept
+    EXPECT_EQ(kUncheckedMark + " " + kTempoChangeMarker + kOneMarker + kChorusMarker + " 1>2",
+            migratedMarkerLabel(kUncheckedMark + " " + kTempoChangeMarker + oldDownbeat +
+                    kChorusMarker + " 1>2"));
+    // a symbol inside the plain text is text, not a marker
+    EXPECT_EQ(kDropMarker + QStringLiteral(" x") + oldDownbeat,
+            migratedMarkerLabel(kDropMarker + QStringLiteral(" x") + oldDownbeat));
+    EXPECT_EQ(QStringLiteral("plain"), migratedMarkerLabel(QStringLiteral("plain")));
+    EXPECT_EQ(QString(), migratedMarkerLabel(QString()));
+}
+
+TEST_F(BarGridStoreTest, CP192MarkerSymbolsMigratedOncePerDatabase) {
+    const TrackId id = addLibraryRow(13);
+    const QString oldDownbeat = QString::fromUtf8("\xE2\x9D\xB6");
+    const QString oldPhrase = QString::fromUtf8("\xE2\x93\x85");
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.prepare(QStringLiteral(
+            "INSERT INTO cues (track_id, type, position, length, hotcue, label, color) "
+            "VALUES (:id, 1, :pos, 0, :hotcue, :label, 0)")));
+    auto addCue = [&](int hotcue, const QString& label) {
+        query.bindValue(QStringLiteral(":id"), id.toVariant());
+        query.bindValue(QStringLiteral(":pos"), 1000.0 * hotcue);
+        query.bindValue(QStringLiteral(":hotcue"), hotcue);
+        query.bindValue(QStringLiteral(":label"), label);
+        ASSERT_TRUE(query.exec()) << query.lastError().text().toStdString();
+    };
+    addCue(1, oldDownbeat);
+    addCue(2, oldPhrase + QStringLiteral(" verse"));
+    addCue(3, QStringLiteral("plain"));
+    auto labels = [&]() {
+        QStringList result;
+        QSqlQuery read(dbConnection());
+        EXPECT_TRUE(read.exec(QStringLiteral("SELECT label FROM cues ORDER BY hotcue")));
+        while (read.next()) {
+            result.append(read.value(0).toString());
+        }
+        return result;
+    };
+    EXPECT_EQ(2, migrateMarkerSymbols(dbConnection()));
+    EXPECT_EQ(QStringList({kOneMarker, kPhraseMarker + QStringLiteral(" verse"),
+                      QStringLiteral("plain")}),
+            labels());
+    // once: a ❶ set afterwards (= the new ONE) stays a ❶
+    addCue(4, kPhraseMarker);
+    EXPECT_EQ(0, migrateMarkerSymbols(dbConnection()));
+    { Store store(dbConnection()); } // the Store runs it too - still nothing
+    EXPECT_EQ(kPhraseMarker, labels().last());
+}
+
 TEST_F(BarGridStoreTest, LibraryWarningsFromCuesTableRowAndLiveDeck) {
     const TrackId id = addLibraryRow(11);
     const TrackId other = addLibraryRow(12);
