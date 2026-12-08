@@ -226,8 +226,6 @@ QList<SyncStep> planSync(const QList<Pair>& pairs) {
     return steps;
 }
 
-namespace {
-
 QString slotText(int slot, const stemoriginal::HotcueSlot& cue) {
     const auto minSec = [](double seconds) {
         const int whole = static_cast<int>(seconds);
@@ -249,6 +247,8 @@ QString slotText(int slot, const stemoriginal::HotcueSlot& cue) {
     }
     return text;
 }
+
+namespace {
 
 /// His "checked" cues (Andy 2026-12-07): anything but the orange default, a
 /// white loop (= loop not checked yet) and the A4 unchecked ◌.

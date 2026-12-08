@@ -128,6 +128,9 @@ QHash<TrackId, stemoriginal::HotcueBank> loadHotcueBanks(const QSqlDatabase& db)
 QList<HotcueLink> planHotcueLinks(const QList<Pair>& pairs,
         const QHash<TrackId, stemoriginal::HotcueBank>& banks);
 
+/// One cue as a line of text: "hotcue 3 at 0:51.620 loop 2.00 s colour #FF0000 \"label\"".
+QString slotText(int slot, const stemoriginal::HotcueSlot& cue);
+
 /// Human-readable list of every lost stem cue (slot, position, length, colour,
 /// label) so Andy can put any of them back by hand.
 QString hotcueLinkReport(const QList<HotcueLink>& links);

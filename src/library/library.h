@@ -201,6 +201,7 @@ class Library: public QObject {
     /// andy-custom IDEA-36: one-off "stem and original agree" sync, preview first.
     void slotSyncStemPairs();
     void slotLinkStemHotcues(); // andy-custom B3
+    void slotRetireDuplicateStems(); // andy-custom CP193
     void slotConvertCueColours(); // andy-custom A4
     /// andy-custom CP152: re-read the outbox ("Unsynced (N)"), e.g. after a box push.
     void slotRefreshUnsynced();

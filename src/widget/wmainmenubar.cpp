@@ -340,6 +340,18 @@ void WMainMenuBar::initialize() {
     connect(pLibraryLinkHotcues, &QAction::triggered, this, &WMainMenuBar::linkStemHotcues);
     pLibraryMenu->addAction(pLibraryLinkHotcues);
 
+    // andy-custom CP193: one-off - songs with two stems keep the newest one.
+    QString retireStemsTitle = tr("&Retire Duplicate Stems...");
+    QString retireStemsText = tr(
+            "Songs with an old and a new stem file keep the newest stem: the old one's "
+            "hotcues, playlist entries and plays move over, then it is hidden and its "
+            "file moved into a retiredStems folder.");
+    auto* pLibraryRetireStems = new QAction(retireStemsTitle, this);
+    pLibraryRetireStems->setStatusTip(retireStemsText);
+    pLibraryRetireStems->setWhatsThis(buildWhatsThis(retireStemsTitle, retireStemsText));
+    connect(pLibraryRetireStems, &QAction::triggered, this, &WMainMenuBar::retireDuplicateStems);
+    pLibraryMenu->addAction(pLibraryRetireStems);
+
     // andy-custom A4: one-off conversion of the old colour habits to marker types.
     QString convertCuesTitle = tr("Convert Cue Colours to &Marker Types...");
     QString convertCuesText = tr(

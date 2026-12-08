@@ -1423,6 +1423,7 @@ add_library(
   src/library/stemaudioalign.cpp
   src/library/stemoriginal.cpp
   src/library/stempairfollower.cpp
+  src/library/stemretire.cpp
   src/library/stemswap.cpp
   src/library/tabledelegates/bpmdelegate.cpp
   src/library/tabledelegates/checkboxdelegate.cpp
@@ -2867,6 +2868,7 @@ if(BUILD_TESTING)
     src/test/stemcolorconfigtest.cpp
     src/test/stemoriginal_test.cpp
     src/test/stempairfollower_test.cpp
+    src/test/stemretire_test.cpp
     src/test/synccontroltest.cpp
     src/test/synctrackmetadatatest.cpp
     src/test/tableview_test.cpp

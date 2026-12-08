@@ -1197,6 +1197,11 @@ void MixxxMainWindow::connectMenuBar() {
                 &Library::slotLinkStemHotcues,
                 Qt::UniqueConnection);
         connect(m_pMenuBar,
+                &WMainMenuBar::retireDuplicateStems,
+                m_pCoreServices->getLibrary().get(),
+                &Library::slotRetireDuplicateStems,
+                Qt::UniqueConnection);
+        connect(m_pMenuBar,
                 &WMainMenuBar::convertCueColours,
                 m_pCoreServices->getLibrary().get(),
                 &Library::slotConvertCueColours,

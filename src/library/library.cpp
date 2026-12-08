@@ -56,10 +56,12 @@
 #include "library/bpmapproval/bpmapproval.h"
 #include "library/dao/playlistdao.h"
 #include "library/stempairfollower.h"
+#include "library/stemretire.h"
 #include "library/trackedits/dlgtagtracks.h"
 #include "library/trackedits/trackeditlog.h"
 #include "library/traktor/traktorfeature.h"
 #include "mixer/playermanager.h"
+#include "mixer/playerinfo.h"
 #include "moc_library.cpp"
 #include "track/track.h"
 #include "util/assert.h"
@@ -1156,6 +1158,275 @@ void Library::slotLinkStemHotcues() {
                         .arg(conflictStems.size());
     }
     message += QStringLiteral("\n") + tr("Replaced stem cues: %1").arg(reportPath);
+    QMessageBox::information(pParent, title, message);
+}
+
+namespace {
+
+/// CP193: the old stem's playlist entries become the kept stem, same position.
+/// History (set log) playlists keep what was really played. Returns the
+/// number of entries changed.
+int swapPlaylistEntries(PlaylistDAO& playlistDao,
+        const QSqlDatabase& db,
+        TrackId retire,
+        TrackId keep) {
+    int changed = 0;
+    QSet<int> playlistIds;
+    playlistDao.getPlaylistsTrackIsIn(retire, &playlistIds);
+    for (const int playlistId : std::as_const(playlistIds)) {
+        if (playlistDao.getHiddenType(playlistId) == PlaylistDAO::PLHT_SET_LOG) {
+            continue;
+        }
+        QList<int> positions;
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral(
+                "SELECT position FROM PlaylistTracks WHERE playlist_id = :playlist "
+                "AND track_id = :track ORDER BY position DESC"));
+        query.bindValue(":playlist", playlistId);
+        query.bindValue(":track", retire.toVariant());
+        if (!query.exec()) {
+            continue;
+        }
+        while (query.next()) {
+            positions.append(query.value(0).toInt());
+        }
+        bool keepIsIn = playlistDao.getTrackIds(playlistId).contains(keep);
+        for (const int position : std::as_const(positions)) {
+            if (!keepIsIn && playlistDao.insertTrackIntoPlaylist(keep, playlistId, position)) {
+                keepIsIn = true;
+                playlistDao.removeTrackFromPlaylist(playlistId, position + 1);
+            } else {
+                // Already there (or the insert failed): only drop the old entry.
+                playlistDao.removeTrackFromPlaylist(playlistId, position);
+            }
+            ++changed;
+        }
+    }
+    return changed;
+}
+
+} // namespace
+
+void Library::slotRetireDuplicateStems() {
+    // CP193 (Andy 2026-12-08): songs with an old stem AND a newer stem keep the
+    // newer one; the old one is hidden and its file archived.
+    QWidget* pParent = QApplication::activeWindow();
+    if (!m_pStemPairFollower) {
+        return;
+    }
+    TrackCollection* pCollection = m_pTrackCollectionManager->internalCollection();
+    const QSqlDatabase db = pCollection->database();
+    const QList<mixxx::stemretire::RetirePlan> plans = mixxx::stemretire::planRetirements(db);
+    const QString title = tr("Retire Duplicate Stems");
+    QList<mixxx::stemretire::RetirePlan> ready;
+    QStringList lines;
+    for (const auto& plan : plans) {
+        lines.append(plan.line);
+        if (plan.ready()) {
+            ready.append(plan);
+        }
+    }
+    if (ready.isEmpty()) {
+        QMessageBox::information(pParent,
+                title,
+                plans.isEmpty()
+                        ? tr("No song has more than one stem file.")
+                        : tr("Every song with two stems has a conflict - see the log "
+                             "(mixxx.log, StemRetire) or run this again after fixing them."));
+        return;
+    }
+    const QStringList libraryDirs = pCollection->getRootDirStrings();
+    if (!confirmPreview(pParent,
+                title,
+                tr("%n song(s) have an older stem next to a newer one. The NEWEST stem "
+                   "stays. The old one's hotcues the original lacks go to the original and "
+                   "the kept stem; its playlist and crate entries become the kept stem "
+                   "(history stays); its plays and rating are added to the kept stem; then "
+                   "it is HIDDEN (not removed) and its file MOVED into a \"retiredStems\" "
+                   "folder next to its library folder - move that folder out yourself. "
+                   "%1 song(s) marked SKIPPED have a conflict and stay as they are.",
+                        "",
+                        static_cast<int>(ready.size()))
+                        .arg(plans.size() - ready.size()),
+                lines,
+                tr("Retire %n stem(s)", "", static_cast<int>(ready.size())))) {
+        return;
+    }
+
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyMMdd-HHmmss"));
+    const QString reportPath = QDir(m_pConfig->getSettingsPath())
+                                       .filePath(QStringLiteral("andy_retired_stems_%1.txt")
+                                                       .arg(stamp));
+    QFile report(reportPath);
+    if (!report.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(pParent,
+                title,
+                tr("Could not write the report %1 - nothing was changed.").arg(reportPath));
+        return;
+    }
+    const auto write = [&report](const QString& text) {
+        report.write((text + QLatin1Char('\n')).toUtf8());
+        report.flush();
+    };
+    write(QStringLiteral("Retire duplicate stems (CP193), %1").arg(stamp));
+    write(QStringLiteral("Undo per song: move the file back from the archive path, then "
+                         "Library -> Hidden Tracks -> Unhide."));
+    for (const auto& plan : plans) {
+        if (!plan.ready()) {
+            write(plan.line);
+        }
+    }
+    write(QString());
+
+    PlaylistDAO& playlistDao = pCollection->getPlaylistDAO();
+    QProgressDialog progress(
+            tr("Retiring duplicate stems..."), tr("Stop"), 0, static_cast<int>(ready.size()), pParent);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    int retired = 0;
+    int moved = 0;
+    int entries = 0;
+    int failed = 0;
+    QSet<QString> archiveFolders;
+    for (int i = 0; i < ready.size(); ++i) {
+        if (progress.wasCanceled()) {
+            break;
+        }
+        progress.setValue(i);
+        QCoreApplication::processEvents();
+        const auto& plan = ready[i];
+        write(plan.label);
+        write(QStringLiteral("  kept:    %1").arg(plan.keepLocation));
+        write(QStringLiteral("  retired: %1").arg(plan.retireLocation));
+        TrackPointer pOld = m_pTrackCollectionManager->getTrackById(plan.retire);
+        TrackPointer pKeep = m_pTrackCollectionManager->getTrackById(plan.keep);
+        if (!pOld || !pKeep) {
+            write(QStringLiteral("  FAILED: could not load the tracks - nothing changed"));
+            ++failed;
+            continue;
+        }
+        if (PlayerInfo::instance().isTrackLoaded(pOld)) {
+            write(QStringLiteral("  SKIPPED: the old stem is loaded in a deck - nothing changed"));
+            ++failed;
+            continue;
+        }
+        // 1. Cues: old stem -> original, then original -> kept stem (lined up
+        //    by audio like every other stem copy).
+        if (!plan.toOriginal.isEmpty()) {
+            mixxx::stempair::HotcueLink toOriginal;
+            toOriginal.stem = plan.retire;
+            toOriginal.original = plan.original;
+            toOriginal.toOriginal = plan.toOriginal;
+            if (!m_pStemPairFollower->applyHotcueLink(toOriginal)) {
+                write(QStringLiteral("  FAILED: old stem couldn't be lined up with the "
+                                     "original - nothing changed"));
+                ++failed;
+                continue;
+            }
+            mixxx::stempair::HotcueLink toKeep;
+            toKeep.stem = plan.keep;
+            toKeep.original = plan.original;
+            toKeep.toStem = plan.toOriginal;
+            QStringList slotNumbers;
+            for (int slot : plan.toOriginal) {
+                slotNumbers << QString::number(slot + 1);
+            }
+            write(QStringLiteral("  hotcues %1 -> original").arg(slotNumbers.join(QStringLiteral(", "))));
+            if (m_pStemPairFollower->applyHotcueLink(toKeep)) {
+                write(QStringLiteral("  hotcues %1 -> kept stem").arg(slotNumbers.join(QStringLiteral(", "))));
+            } else {
+                write(QStringLiteral("  NOTE: kept stem couldn't be lined up - run Share "
+                                     "Hotcues Between Stems and Originals for it"));
+            }
+        }
+        // 2. Playlists and crates (BEFORE hiding: Mixxx's hide drops the track
+        //    from every playlist).
+        const int swapped = swapPlaylistEntries(playlistDao, db, plan.retire, plan.keep);
+        entries += swapped;
+        const QSet<CrateId> keepCrates = pCollection->crates().collectCrateIdsOfTracks({plan.keep});
+        int crateCount = 0;
+        for (const CrateId& crateId :
+                pCollection->crates().collectCrateIdsOfTracks({plan.retire})) {
+            if (!keepCrates.contains(crateId)) {
+                pCollection->addCrateTracks(crateId, {plan.keep});
+            }
+            pCollection->removeCrateTracks(crateId, {plan.retire});
+            ++crateCount;
+        }
+        entries += crateCount;
+        write(QStringLiteral("  playlist entries swapped: %1, crates: %2").arg(swapped).arg(crateCount));
+        // 3. Plays and rating.
+        const PlayCounter oldPlays = pOld->getPlayCounter();
+        if (oldPlays.getTimesPlayed() > 0 || oldPlays.isPlayed()) {
+            PlayCounter plays = pKeep->getPlayCounter();
+            plays.setTimesPlayed(plays.getTimesPlayed() + oldPlays.getTimesPlayed());
+            if (oldPlays.getLastPlayedAt() > plays.getLastPlayedAt()) {
+                plays.setLastPlayedAt(oldPlays.getLastPlayedAt());
+            }
+            plays.setPlayedFlag(plays.isPlayed() || oldPlays.isPlayed());
+            pKeep->setPlayCounter(plays);
+            write(QStringLiteral("  plays +%1").arg(oldPlays.getTimesPlayed()));
+        }
+        if (pKeep->getRating() <= 0 && pOld->getRating() > 0) {
+            pKeep->setRating(pOld->getRating());
+            write(QStringLiteral("  rating %1").arg(pOld->getRating()));
+        }
+        const QString oldLocation = pOld->getLocation();
+        pOld.reset();
+        pKeep.reset();
+        // 4. Hide (never purge).
+        if (!m_pTrackCollectionManager->hideTracks({plan.retire})) {
+            write(QStringLiteral("  FAILED to hide - file left in place"));
+            ++failed;
+            continue;
+        }
+        ++retired;
+        // 5. Archive the file.
+        QString error;
+        QString target = mixxx::stemretire::archivePathFor(oldLocation, libraryDirs, &error);
+        if (target.isEmpty()) {
+            write(QStringLiteral("  hidden; file NOT moved: %1").arg(error));
+            continue;
+        }
+        const QFileInfo targetInfo(target);
+        QDir().mkpath(targetInfo.path());
+        for (int n = 2; QFileInfo::exists(target); ++n) {
+            target = targetInfo.path() + QLatin1Char('/') + targetInfo.completeBaseName() +
+                    QStringLiteral(" (%1).").arg(n) + targetInfo.suffix();
+        }
+        if (QFile::rename(oldLocation, target)) {
+            ++moved;
+            archiveFolders.insert(QDir::toNativeSeparators(
+                    target.left(target.indexOf(QStringLiteral("/retiredStems/")) +
+                            QStringLiteral("/retiredStems").size())));
+            write(QStringLiteral("  hidden; file -> %1").arg(target));
+        } else {
+            write(QStringLiteral("  hidden; file NOT moved (in use?) - move it by hand: %1")
+                            .arg(oldLocation));
+        }
+    }
+    progress.setValue(static_cast<int>(ready.size()));
+    report.close();
+
+    QString message = tr("%1 of %2 old stem(s) hidden, %3 file(s) moved, %4 playlist/crate "
+                         "entries now point at the kept stem.")
+                              .arg(retired)
+                              .arg(ready.size())
+                              .arg(moved)
+                              .arg(entries);
+    if (!archiveFolders.isEmpty()) {
+        message += QStringLiteral("\n") +
+                tr("Archive: %1").arg(archiveFolders.values().join(QStringLiteral(", ")));
+    }
+    if (failed > 0) {
+        message += QStringLiteral("\n") + tr("%1 song(s) left alone - see the report.").arg(failed);
+    }
+    if (plans.size() > ready.size()) {
+        message += QStringLiteral("\n") +
+                tr("%1 song(s) skipped because of a conflict - listed in the report.")
+                        .arg(plans.size() - ready.size());
+    }
+    message += QStringLiteral("\n") + tr("Report: %1").arg(reportPath);
     QMessageBox::information(pParent, title, message);
 }
 
