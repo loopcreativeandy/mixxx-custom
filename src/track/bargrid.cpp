@@ -286,13 +286,13 @@ AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
             continue;
         }
         const double seconds = snap ? snap(suggestion.seconds) : suggestion.seconds;
-        const bool near = std::any_of(markers.cbegin(),
+        const bool nearExisting = std::any_of(markers.cbegin(),
                 markers.cend(),
                 [&](const ExistingHotcue& cue) {
                     return cue.kind == suggestion.kind &&
                             std::abs(cue.seconds - seconds) <= kAutoMarkerNearSeconds;
                 });
-        if (near) {
+        if (nearExisting) {
             ++plan.alreadyMarked;
             continue;
         }
