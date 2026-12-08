@@ -758,6 +758,26 @@ boxsync::LaptopScan boxsync::scanLaptopFiles(const QString& libraryRoot,
     return scan;
 }
 
+void BoxSync::saveLoadedTracks() {
+    if (!m_loadedTracksProvider || !m_pTrackCollectionManager) {
+        return;
+    }
+    int saved = 0;
+    const TrackPointerList tracks = m_loadedTracksProvider();
+    for (const TrackPointer& pTrack : tracks) {
+        if (!pTrack || !pTrack->isDirty()) {
+            continue;
+        }
+        if (m_pTrackCollectionManager->saveTrack(pTrack) ==
+                TrackCollectionManager::SaveTrackResult::Saved) {
+            ++saved;
+        }
+    }
+    if (saved > 0) {
+        kLogger.info() << "saved" << saved << "loaded track(s) before the sync";
+    }
+}
+
 void BoxSync::startAutomatic() {
     if (m_state == State::Idle || m_state == State::Done || m_state == State::Unreachable ||
             m_state == State::Failed) {
@@ -784,6 +804,7 @@ void BoxSync::start() {
         return;
     }
     loadState();
+    saveLoadedTracks();
     m_pendingEditPaths.clear();
     const QSet<QString> pending =
             mixxx::trackedits::unsyncedLocations(m_pConfig->getSettingsPath());

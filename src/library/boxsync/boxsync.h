@@ -10,8 +10,10 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <functional>
 
 #include "preferences/usersettings.h"
+#include "track/track_decl.h"
 
 class QCheckBox;
 class QDialog;
@@ -251,6 +253,13 @@ class BoxSync : public QObject {
     }
     /// Safe to call repeatedly (same menu bar → no-op).
     void attachToMenuBar(QMenuBar* pMenuBar);
+    /// CP184 (roadmap G4): returns the tracks loaded in decks / samplers / preview decks.
+    /// start() saves the modified ones to the DB first - Mixxx only writes a loaded
+    /// track's edits (BPM, key, cues) when it leaves the track cache, so without this
+    /// Ctrl+B read the OLD values of every loaded track. Unset (tests) = nothing saved.
+    void setLoadedTracksProvider(std::function<TrackPointerList()> provider) {
+        m_loadedTracksProvider = std::move(provider);
+    }
 
   public slots:
     /// Starts a sync (or just shows the dialog if one is running).
@@ -354,6 +363,9 @@ class BoxSync : public QObject {
     void ensureDialog();
 
     TrackCollectionManager* const m_pTrackCollectionManager;
+    std::function<TrackPointerList()> m_loadedTracksProvider; // CP184
+    /// CP184: saves modified loaded tracks so the sync reads their current values.
+    void saveLoadedTracks();
     const UserSettingsPointer m_pConfig;
     QPointer<QWidget> m_pParentWindow;
     QNetworkAccessManager* m_pNetwork;

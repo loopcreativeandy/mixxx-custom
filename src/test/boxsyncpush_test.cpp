@@ -743,6 +743,60 @@ TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
     EXPECT_FALSE(halved.contains(QStringLiteral("key")));
 }
 
+// CP184 (roadmap G4): a BPM change on a LOADED track is only in memory until the track
+// leaves the cache - Ctrl+B must save the loaded tracks first, or it syncs the old value.
+TEST_F(BoxSyncPushFlowTest, SyncSavesLoadedTracksBeforeReadingBpm) {
+    QList<QJsonArray> pushed;
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            const QJsonArray edits =
+                    QJsonDocument::fromJson(r.body).object().value(QStringLiteral("edits")).toArray();
+            pushed.append(edits);
+            QJsonArray results;
+            for (const auto& e : edits) {
+                results.append(QJsonObject{{"id", e.toObject().value(QStringLiteral("id"))},
+                        {"status", "confirmed"},
+                        {"comment", ""},
+                        {"grouping", ""}});
+            }
+            return {200, QJsonObject{{"rev", 2}, {"results", results}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    m_trackA->trySetBpm(140.42);
+    trackCollectionManager()->saveTrack(m_trackA);
+    {
+        // first sync: baseline only
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_TRUE(pushed.isEmpty());
+
+    // Andy halves the BPM of the track in a deck - NOT saved to the DB yet
+    m_trackA->trySetBpm(70.21);
+    ASSERT_TRUE(m_trackA->isDirty());
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.setLoadedTracksProvider([this]() { return TrackPointerList{m_trackA}; });
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_FALSE(m_trackA->isDirty());
+    ASSERT_EQ(1, pushed.size());
+    ASSERT_EQ(1, pushed[0].size());
+    const QJsonObject sent = pushed[0][0].toObject();
+    EXPECT_EQ(QStringLiteral("2026/a.mp3"), sent.value(QStringLiteral("relpath")).toString());
+    EXPECT_NEAR(70.21, sent.value(QStringLiteral("bpm")).toDouble(), 0.001);
+    EXPECT_EQ(QStringLiteral("high"), sent.value(QStringLiteral("bpm_conf")).toString());
+}
+
 // ---------- CP156 laptop MP3 scan (step 5) ----------
 
 TEST(BoxSyncLaptopFileTest, DiffsTheFilesOwnTagsOnly) {

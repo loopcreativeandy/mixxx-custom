@@ -431,6 +431,17 @@ void MixxxMainWindow::initialize() {
             m_pCoreServices->getTrackCollectionManager().get(),
             m_pCoreServices->getSettings(),
             this);
+    // CP184 (G4): Ctrl+B first saves the loaded tracks, so their current BPM/key count.
+    m_pBoxSync->setLoadedTracksProvider([]() {
+        TrackPointerList tracks;
+        const auto loaded = PlayerInfo::instance().getLoadedTracks();
+        for (const TrackPointer& pTrack : loaded) {
+            if (pTrack && !tracks.contains(pTrack)) {
+                tracks.append(pTrack);
+            }
+        }
+        return tracks;
+    });
     // CP153: a push empties the outbox -> Unsynced view; a Ctrl+T save -> Box menu count.
     connect(m_pBoxSync.get(),
             &BoxSync::outboxChanged,
