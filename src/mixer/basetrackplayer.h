@@ -150,6 +150,10 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     void slotTrackRatingChangeRequest(int rating) final;
     void slotPlayToggled(double);
 
+  private:
+    // andy-custom (2026-12-08): bar/phrase ONE positions for the preview beat click.
+    void updateBeatClickOnes(const TrackPointer& pTrack);
+
   private slots:
     void slotUpdateBpmApproved(); // andy-custom CP162
     void slotUpdateBarWarnings(); // andy-custom IDEA-32 (step 5)

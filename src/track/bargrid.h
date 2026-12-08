@@ -370,6 +370,18 @@ int applyOneMarkerColours(const QList<CuePointer>& cues,
         const BarCounter& counter,
         const std::function<mixxx::RgbColor(int hotcueIndex)>& normalColor);
 
+/// andy-custom (Andy voice 2026-12-08 18:59): frame positions of every bar ONE
+/// and every phrase ONE of a track (from frame 0 up to `endPosition`), sorted.
+/// The preview beat click uses them to tick differently on the ONEs; the engine
+/// thread gets this snapshot instead of the Store/BarCounter.
+struct OnePositions {
+    std::vector<double> bars;    // bar ONEs that are not a phrase start
+    std::vector<double> phrases; // phrase ONEs (every 4th bar from a ONE)
+};
+OnePositions onePositions(const Beats& beats,
+        const BarCounter& counter,
+        audio::FramePos endPosition);
+
 /// True when the beat nearest `position` is a ONE in `counter`.
 bool isOneAt(const Beats& beats, const BarCounter& counter, audio::FramePos position);
 

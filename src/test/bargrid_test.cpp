@@ -1346,3 +1346,21 @@ TEST(BarGridTest, AutoMarkerMoveTargetsAndPlacedMarkers) {
     EXPECT_FALSE(isPlacedAutoMarker(MarkerKind::TempoChange, 25.0, placed));
     EXPECT_FALSE(isPlacedAutoMarker(MarkerKind::One, 18.0, placed));
 }
+
+namespace {
+
+TEST(BarGridTest, OnePositionsSplitBarsAndPhrasesUpToTheEnd) {
+    // andy-custom (2026-12-08): what the preview beat click gets.
+    const BeatsPointer pBeats = grid();
+    const BarCounter counter({4});
+    const OnePositions ones = onePositions(*pBeats, counter, audio::FramePos(beatPos(21)));
+    EXPECT_EQ((std::vector<double>{beatPos(4), beatPos(20)}), ones.phrases);
+    // beat 0 is the bar before the ONE (counted backwards), not a phrase
+    EXPECT_EQ((std::vector<double>{beatPos(0), beatPos(8), beatPos(12), beatPos(16)}), ones.bars);
+    // no ONEs (Not 4/4) -> nothing to accent
+    const OnePositions none = onePositions(*pBeats, BarCounter(), audio::FramePos(beatPos(21)));
+    EXPECT_TRUE(none.bars.empty());
+    EXPECT_TRUE(none.phrases.empty());
+}
+
+} // namespace

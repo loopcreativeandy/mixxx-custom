@@ -658,8 +658,30 @@ void BaseTrackPlayerImpl::slotUpdateBarWarnings() {
             keyTint = static_cast<int>(bg::keyTint(warnings));
         }
     }
+    updateBeatClickOnes(m_pLoadedTrack);
     m_pBpmTint->forceSet(bpmTint);
     m_pKeyTint->forceSet(keyTint);
+}
+
+void BaseTrackPlayerImpl::updateBeatClickOnes(const TrackPointer& pTrack) {
+    // andy-custom (Andy voice 2026-12-08 18:59): the preview beat click ticks
+    // differently on bar ONEs and phrase ONEs - hand it their positions.
+    if (!m_pChannel || !m_pChannel->isPreviewDeck()) {
+        return;
+    }
+    namespace bg = mixxx::bargrid;
+    const mixxx::BeatsPointer pBeats = pTrack ? pTrack->getBeats() : nullptr;
+    if (!pBeats) {
+        m_pChannel->setBeatClickOnes({}, {});
+        return;
+    }
+    const bg::TrackBars bars = bg::barsForTrack(*pTrack);
+    // Duration unknown (0): 30 minutes is longer than any song.
+    const double seconds = pTrack->getDuration() > 0 ? pTrack->getDuration() : 30 * 60;
+    bg::OnePositions ones = bg::onePositions(*pBeats,
+            bars.counter,
+            mixxx::audio::FramePos(seconds * pBeats->getSampleRate().toDouble()));
+    m_pChannel->setBeatClickOnes(std::move(ones.bars), std::move(ones.phrases));
 }
 
 void BaseTrackPlayerImpl::disconnectLoadedTrack() {
@@ -691,6 +713,7 @@ void BaseTrackPlayerImpl::slotLoadTrack(TrackPointer pNewTrack,
     }
 
     auto pOldTrack = unloadTrack();
+    updateBeatClickOnes(nullptr); // no ticks on the old track's ONEs while loading
 
     loadTrack(pNewTrack);
 

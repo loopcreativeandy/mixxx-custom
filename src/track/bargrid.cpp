@@ -643,6 +643,29 @@ long long beatIndexOf(const Beats& beats, audio::FramePos position) {
     return static_cast<long long>(it - beats.cfirstmarker());
 }
 
+OnePositions onePositions(const Beats& beats,
+        const BarCounter& counter,
+        audio::FramePos endPosition) {
+    OnePositions positions;
+    if (counter.isEmpty() || !endPosition.isValid()) {
+        return positions;
+    }
+    // A song has a few hundred beats; the cap only guards a broken grid.
+    constexpr int kMaxBeats = 100000;
+    auto it = beats.iteratorFrom(audio::FramePos(0));
+    long long index = it - beats.cfirstmarker();
+    for (int n = 0; n < kMaxBeats && it != beats.cend() && *it <= endPosition;
+            ++n, ++it, ++index) {
+        const BarCounter::Pos pos = counter.at(index);
+        if (pos.isPhraseOne()) {
+            positions.phrases.push_back((*it).value());
+        } else if (pos.isOne()) {
+            positions.bars.push_back((*it).value());
+        }
+    }
+    return positions;
+}
+
 BarCounter::BarCounter(std::vector<long long> oneBeatIndices)
         : m_ones(std::move(oneBeatIndices)) {
     std::sort(m_ones.begin(), m_ones.end());

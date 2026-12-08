@@ -2,6 +2,7 @@
 
 #include <QScopedPointer>
 #include <memory>
+#include <vector>
 
 #include "engine/beatclick.h"
 #include "engine/channels/enginechannel.h"
@@ -80,6 +81,13 @@ class EngineDeck : public EngineChannel, public AudioDestination {
     // check if the loaded track is a stem so this should only be used in case
     // of stem track
     void cloneStemState(const EngineDeck* deckToClone);
+
+    bool isPreviewDeck() const {
+        return m_bIsPreviewDeck;
+    }
+    /// andy-custom (Andy 2026-12-08): frame positions of the loaded track's bar
+    /// and phrase ONEs for the preview beat click (main thread; no-op on other decks).
+    void setBeatClickOnes(std::vector<double> barOnes, std::vector<double> phraseOnes);
     void addStemHandle(const ChannelHandleAndGroup& stemHandleGroup);
     static QString getGroupForStem(QStringView deckGroup, int stemIdx);
 #endif
@@ -141,4 +149,8 @@ class EngineDeck : public EngineChannel, public AudioDestination {
     std::unique_ptr<ControlProxy> m_pBeatClickEnabled;
     std::unique_ptr<ControlProxy> m_pBeatClickGain;
     BeatClick m_beatClick;
+    std::unique_ptr<ControlProxy> m_pBeatPrev;
+    std::unique_ptr<ControlProxy> m_pBeatNext;
+    // beat_prev / beat_next value in frames, NaN when unknown.
+    static double beatFrameOf(const ControlProxy* pBeat);
 };

@@ -1,6 +1,7 @@
 #include "engine/channels/enginedeck.h"
 
 #include <array>
+#include <cmath>
 
 #include <QStringView>
 
@@ -9,6 +10,7 @@
 #include "effects/effectsmanager.h"
 #include "engine/controls/bpmcontrol.h"
 #include "engine/effects/engineeffectsmanager.h"
+#include "audio/frame.h"
 #include "engine/effects/groupfeaturestate.h"
 #include "engine/enginebuffer.h"
 #include "engine/enginepregain.h"
@@ -79,6 +81,15 @@ EngineDeck::EngineDeck(
             mixxx::audio::ChannelCount::stereo()
 #endif
     );
+
+    // andy-custom: which beat the click is on (beat_prev / beat_next exist now
+    // that the EngineBuffer made its QuantizeControl).
+    if (m_bIsPreviewDeck) {
+        m_pBeatPrev = std::make_unique<ControlProxy>(
+                ConfigKey(getGroup(), QStringLiteral("beat_prev")), this);
+        m_pBeatNext = std::make_unique<ControlProxy>(
+                ConfigKey(getGroup(), QStringLiteral("beat_next")), this);
+    }
 
 #ifdef __STEM__
     if (!primaryDeck) {
@@ -384,13 +395,30 @@ void EngineDeck::process(CSAMPLE* pOut, const std::size_t bufferSize) {
                 bufferSize,
                 mixxx::audio::SampleRate::fromDouble(m_sampleRate.get()),
                 featureState,
-                static_cast<CSAMPLE_GAIN>(db2ratio(m_pBeatClickGain->get())));
+                static_cast<CSAMPLE_GAIN>(db2ratio(m_pBeatClickGain->get())),
+                beatFrameOf(m_pBeatPrev.get()),
+                beatFrameOf(m_pBeatNext.get()));
     } else if (m_bIsPreviewDeck) {
         m_beatClick.reset();
     }
 
     // Update VU meter
     m_vuMeter.process(pOut, bufferSize);
+}
+
+// static
+double EngineDeck::beatFrameOf(const ControlProxy* pBeat) {
+    if (!pBeat) {
+        return std::nan("");
+    }
+    const auto position = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(pBeat->get());
+    return position.isValid() ? position.value() : std::nan("");
+}
+
+void EngineDeck::setBeatClickOnes(std::vector<double> barOnes, std::vector<double> phraseOnes) {
+    if (m_bIsPreviewDeck) {
+        m_beatClick.setOnes(std::move(barOnes), std::move(phraseOnes));
+    }
 }
 
 void EngineDeck::collectFeatures(GroupFeatureState* pGroupFeatures) const {
