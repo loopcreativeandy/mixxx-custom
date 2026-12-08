@@ -815,8 +815,8 @@ bool sameHotcue(const HotcueSlot& a,
                             toleranceSeconds)) {
         return false;
     }
-    const bool bothOnes = bargrid::markerKindOf(a.label) == bargrid::MarkerKind::One &&
-            bargrid::markerKindOf(b.label) == bargrid::MarkerKind::One;
+    const bool bothOnes = bargrid::isOneKind(bargrid::markerKindOf(a.label)) &&
+            bargrid::isOneKind(bargrid::markerKindOf(b.label));
     return bothOnes || a.color == b.color;
 }
 
@@ -856,7 +856,7 @@ bool copyHotcueSlotToCounterpart(Track& target,
     shiftCueInfo(&info, offsetSeconds * 1000.0);
     const Cue moved(info, targetRate, false);
     const bool sourceIsOne =
-            bargrid::markerKindOf(moved.getLabel()) == bargrid::MarkerKind::One;
+            bargrid::isOneKind(bargrid::markerKindOf(moved.getLabel()));
     if (!pTarget) {
         const CuePointer pNew = target.createAndAddCue(moved.getType(),
                 hotcueIndex,
@@ -885,7 +885,7 @@ bool copyHotcueSlotToCounterpart(Track& target,
         changed = true;
     }
     const bool targetWasOne =
-            bargrid::markerKindOf(pTarget->getLabel()) == bargrid::MarkerKind::One;
+            bargrid::isOneKind(bargrid::markerKindOf(pTarget->getLabel()));
     if (pTarget->getLabel() != moved.getLabel()) {
         pTarget->setLabel(moved.getLabel());
         changed = true;

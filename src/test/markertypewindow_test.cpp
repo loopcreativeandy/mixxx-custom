@@ -35,12 +35,17 @@ TEST_F(MarkerTypeWindowTest, LetterTypesTheNewCueAndIsSwallowedOnce) {
     // N4: the window stays open - each letter adds a type, the colour follows the
     // most important one; a letter it already has removes that type
     EXPECT_TRUE(window.isOpen());
-    EXPECT_TRUE(window.handleKey(Qt::Key_1, Qt::NoModifier));
-    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::One, bg::MarkerKind::Chorus}),
+    EXPECT_TRUE(window.handleKey(Qt::Key_V, Qt::NoModifier));
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Chorus, bg::MarkerKind::VocalStart}),
             bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel()));
-    EXPECT_EQ(bg::kOneColor, pTrack->findHotcueByIndex(2)->getColor());
+    EXPECT_EQ(bg::kStartChorusColor, pTrack->findHotcueByIndex(2)->getColor());
+    EXPECT_TRUE(window.handleKey(Qt::Key_V, Qt::NoModifier));
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Chorus}),
+            bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel()));
+    // CP190: ❶ on a chorus adds nothing - a chorus is a phrase is a ONE
     EXPECT_TRUE(window.handleKey(Qt::Key_1, Qt::NoModifier));
-    EXPECT_EQ(bg::MarkerKind::Chorus, bg::markerKindOf(pTrack->findHotcueByIndex(2)->getLabel()));
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Chorus}),
+            bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel()));
     EXPECT_EQ(bg::kStartChorusColor, pTrack->findHotcueByIndex(2)->getColor());
     // any other key closes it and goes on as a normal key
     EXPECT_FALSE(window.handleKey(Qt::Key_X, Qt::NoModifier));

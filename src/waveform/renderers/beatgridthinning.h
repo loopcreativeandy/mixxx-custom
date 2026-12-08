@@ -96,7 +96,7 @@ enum class Line {
     Skip,
     Beat,
     Bar,    // a bar ONE (every 4 beats from a ONE), not a phrase start
-    Phrase, // a phrase ONE (every 16 beats from a ONE; every ONE marker is one)
+    Phrase, // a phrase ONE (every 4th bar from a phrase marker Ⓟ Ⓒ Ⓢ, CP190)
 };
 
 struct Plan {

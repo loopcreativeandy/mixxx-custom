@@ -36,15 +36,17 @@ long long floorDiv(long long a, long long b) {
 } // namespace
 
 namespace {
-// N4 colour priority (Andy 2026-12-08 12:39; chorus > start > phrase = my tie-break).
+// N4 colour priority (Andy 2026-12-08 12:39). CP190 (Andy 19:51): the grid
+// hierarchy chorus/start > phrase > ONE - the strongest type shows its colour
+// (a chorus is yellow although it is a phrase and a ONE too).
 constexpr MarkerKind kPriority[] = {MarkerKind::Alert,
         MarkerKind::KeyChange,
         MarkerKind::TempoChange,
-        MarkerKind::One,
         MarkerKind::Drop,
         MarkerKind::Chorus,
         MarkerKind::Start,
         MarkerKind::Phrase,
+        MarkerKind::One,
         MarkerKind::VocalStart};
 
 int priorityOf(MarkerKind kind) {
@@ -100,6 +102,24 @@ MarkerKind markerKindOf(const QString& rawLabel) {
 
 bool hasMarkerKind(const QString& label, MarkerKind kind) {
     return kind != MarkerKind::None && markerKindsOf(label).contains(kind);
+}
+
+bool isPhraseKind(MarkerKind kind) {
+    return kind == MarkerKind::Phrase || kind == MarkerKind::Chorus || kind == MarkerKind::Start;
+}
+
+bool isOneKind(MarkerKind kind) {
+    return kind == MarkerKind::One || isPhraseKind(kind);
+}
+
+bool marksOne(const QString& label) {
+    const QList<MarkerKind> kinds = markerKindsOf(label);
+    return std::any_of(kinds.begin(), kinds.end(), isOneKind);
+}
+
+bool marksPhrase(const QString& label) {
+    const QList<MarkerKind> kinds = markerKindsOf(label);
+    return std::any_of(kinds.begin(), kinds.end(), isPhraseKind);
 }
 
 MarkerKind changeKindOf(const QString& label) {
@@ -255,6 +275,14 @@ bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
         kinds.removeAll(kind);
     } else {
         kinds.append(kind);
+        // CP190 (Andy 2026-12-08 19:51): "just mark it as a chorus" - a stronger
+        // grid type implies the weaker ones, so their symbols go (Ⓒ/Ⓢ ⊃ Ⓟ ⊃ ❶).
+        if (kinds.contains(MarkerKind::Chorus) || kinds.contains(MarkerKind::Start)) {
+            kinds.removeAll(MarkerKind::Phrase);
+        }
+        if (std::any_of(kinds.begin(), kinds.end(), isPhraseKind)) {
+            kinds.removeAll(MarkerKind::One);
+        }
     }
     const QString marked = markedLabel(kinds, plainLabel(label));
     // An unchecked auto marker (typed already) that still has a type stays
@@ -549,7 +577,7 @@ audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues
     std::optional<audio::FramePos> first;
     for (const CuePointer& pCue : cues) {
         if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
-                !hasMarkerKind(pCue->getLabel(), MarkerKind::One)) {
+                !marksOne(pCue->getLabel())) { // CP190: Ⓟ Ⓒ Ⓢ are ONEs too
             continue;
         }
         const audio::FramePos position = pCue->getPosition();
@@ -606,9 +634,12 @@ Resolved resolve(const Row* pRow,
         if (!position.isValid()) {
             continue;
         }
-        if (pCue->getType() == mixxx::CueType::HotCue &&
-                hasMarkerKind(pCue->getLabel(), MarkerKind::One)) {
+        if (pCue->getType() == mixxx::CueType::HotCue && marksOne(pCue->getLabel())) {
+            // CP190: ❶ = a bar ONE; Ⓟ Ⓒ Ⓢ = a phrase ONE (and a bar ONE).
             result.ones.append(position);
+            if (marksPhrase(pCue->getLabel())) {
+                result.phraseOnes.append(position);
+            }
         } else if (pCue->getHotCue() == mixxx::kFirstHotCueIndex && !isFlaggedCue(*pCue)) {
             hotcue1 = position;
         }
@@ -666,10 +697,31 @@ OnePositions onePositions(const Beats& beats,
     return positions;
 }
 
-BarCounter::BarCounter(std::vector<long long> oneBeatIndices)
-        : m_ones(std::move(oneBeatIndices)) {
+BarCounter::BarCounter(std::vector<long long> oneBeatIndices,
+        std::vector<long long> phraseBeatIndices)
+        : m_ones(std::move(oneBeatIndices)),
+          m_phrases(std::move(phraseBeatIndices)) {
+    m_ones.insert(m_ones.end(), m_phrases.begin(), m_phrases.end());
     std::sort(m_ones.begin(), m_ones.end());
     m_ones.erase(std::unique(m_ones.begin(), m_ones.end()), m_ones.end());
+    std::sort(m_phrases.begin(), m_phrases.end());
+    m_phrases.erase(std::unique(m_phrases.begin(), m_phrases.end()), m_phrases.end());
+    m_ordinals.reserve(m_ones.size());
+    for (size_t i = 0; i < m_ones.size(); ++i) {
+        if (i == 0) {
+            m_ordinals.push_back(0);
+            continue;
+        }
+        // Bars from the previous ONE up to this one; a shortened last bar
+        // (this ONE restarts the count) still counts as a bar.
+        const long long distance = m_ones[i] - m_ones[i - 1];
+        m_ordinals.push_back(m_ordinals.back() + (distance + kBeatsPerBar - 1) / kBeatsPerBar);
+    }
+    m_phraseOrdinals.reserve(m_phrases.size());
+    for (long long phrase : m_phrases) {
+        const auto it = std::lower_bound(m_ones.begin(), m_ones.end(), phrase);
+        m_phraseOrdinals.push_back(m_ordinals[it - m_ones.begin()]);
+    }
 }
 
 BarCounter BarCounter::fromResolved(const Beats& beats, const Resolved& resolved) {
@@ -681,7 +733,29 @@ BarCounter BarCounter::fromResolved(const Beats& beats, const Resolved& resolved
     for (const audio::FramePos& one : resolved.ones) {
         indices.push_back(beatIndexOf(beats, one));
     }
-    return BarCounter(std::move(indices));
+    std::vector<long long> phrases;
+    phrases.reserve(resolved.phraseOnes.size());
+    for (const audio::FramePos& one : resolved.phraseOnes) {
+        phrases.push_back(beatIndexOf(beats, one));
+    }
+    return BarCounter(std::move(indices), std::move(phrases));
+}
+
+long long BarCounter::barOrdinal(long long beatIndex, Pos* pPos) const {
+    // Governing ONE = the last ONE at or before beatIndex.
+    auto it = std::upper_bound(m_ones.begin(), m_ones.end(), beatIndex);
+    if (it == m_ones.begin()) {
+        // Before the first ONE: count backwards from it.
+        const long long offset = beatIndex - m_ones.front(); // < 0
+        pPos->bar = floorDiv(offset, kBeatsPerBar);
+        pPos->beatInBar = static_cast<int>(offset - pPos->bar * kBeatsPerBar);
+        return pPos->bar;
+    }
+    --it;
+    const long long offset = beatIndex - *it; // >= 0
+    pPos->bar = offset / kBeatsPerBar;
+    pPos->beatInBar = static_cast<int>(offset % kBeatsPerBar);
+    return m_ordinals[it - m_ones.begin()] + pPos->bar;
 }
 
 BarCounter::Pos BarCounter::at(long long beatIndex) const {
@@ -689,19 +763,20 @@ BarCounter::Pos BarCounter::at(long long beatIndex) const {
     if (m_ones.empty()) {
         return pos;
     }
-    // Governing ONE = the last ONE at or before beatIndex.
-    auto it = std::upper_bound(m_ones.begin(), m_ones.end(), beatIndex);
-    if (it == m_ones.begin()) {
-        // Before the first ONE: count backwards from it.
-        const long long offset = beatIndex - m_ones.front(); // < 0
-        pos.bar = floorDiv(offset, kBeatsPerBar);
-        pos.beatInBar = static_cast<int>(offset - pos.bar * kBeatsPerBar);
-        return pos;
+    const long long ordinal = barOrdinal(beatIndex, &pos);
+    // Phrase anchor: the last phrase marker at or before the beat (before the
+    // first one: the first one, counted backwards); none = the first ONE.
+    long long anchor = 0;
+    if (!m_phrases.empty()) {
+        auto it = std::upper_bound(m_phrases.begin(), m_phrases.end(), beatIndex);
+        if (it != m_phrases.begin()) {
+            --it;
+        }
+        anchor = m_phraseOrdinals[it - m_phrases.begin()];
     }
-    --it;
-    const long long offset = beatIndex - *it; // >= 0
-    pos.bar = offset / kBeatsPerBar;
-    pos.beatInBar = static_cast<int>(offset % kBeatsPerBar);
+    const long long inPhrase = ordinal - anchor;
+    pos.barInPhrase = static_cast<int>(
+            inPhrase - floorDiv(inPhrase, kBarsPerPhrase) * kBarsPerPhrase);
     return pos;
 }
 
@@ -715,8 +790,11 @@ bool BarCounter::isIrregular() const {
 }
 
 bool BarCounter::isPhraseIrregular() const {
-    for (size_t i = 1; i < m_ones.size(); ++i) {
-        if ((m_ones[i] - m_ones[i - 1]) % kBeatsPerPhrase != 0) {
+    if (isIrregular()) {
+        return true;
+    }
+    for (size_t i = 1; i < m_phraseOrdinals.size(); ++i) {
+        if ((m_phraseOrdinals[i] - m_phraseOrdinals[i - 1]) % kBarsPerPhrase != 0) {
             return true;
         }
     }
@@ -732,11 +810,15 @@ bool BarCounter::restartsCount(long long beatIndex) const {
 }
 
 bool BarCounter::breaksPhrase(long long beatIndex) const {
-    const auto it = std::lower_bound(m_ones.begin(), m_ones.end(), beatIndex);
-    if (it == m_ones.end() || *it != beatIndex || it == m_ones.begin()) {
+    const auto it = std::lower_bound(m_phrases.begin(), m_phrases.end(), beatIndex);
+    if (it == m_phrases.end() || *it != beatIndex || it == m_phrases.begin()) {
         return false;
     }
-    return (beatIndex - *(it - 1)) % kBeatsPerPhrase != 0;
+    if (restartsCount(beatIndex)) {
+        return true;
+    }
+    const size_t i = it - m_phrases.begin();
+    return (m_phraseOrdinals[i] - m_phraseOrdinals[i - 1]) % kBarsPerPhrase != 0;
 }
 
 int applyOneMarkerColours(const QList<CuePointer>& cues,
@@ -745,20 +827,28 @@ int applyOneMarkerColours(const QList<CuePointer>& cues,
         const std::function<mixxx::RgbColor(int hotcueIndex)>& normalColor) {
     int changed = 0;
     for (const CuePointer& pCue : cues) {
-        if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
-                markerKindOf(pCue->getLabel()) != MarkerKind::One) {
+        if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
+            continue;
+        }
+        // The strongest type decides (CP190): ⚠/🔑/⏱ and drop are left alone.
+        const MarkerKind primary = markerKindOf(pCue->getLabel());
+        if (!isOneKind(primary)) {
             continue;
         }
         const audio::FramePos position = pCue->getPosition();
         if (!position.isValid()) {
             continue;
         }
+        const long long index = beatIndexOf(beats, position);
+        const bool red = isPhraseKind(primary) ? counter.breaksPhrase(index)
+                                               : counter.restartsCount(index);
         const mixxx::RgbColor color = pCue->getColor();
         mixxx::RgbColor wanted = color;
-        if (counter.breaksPhrase(beatIndexOf(beats, position))) {
+        if (red) {
             wanted = kMarkerColor;
         } else if (color == kMarkerColor) {
-            wanted = normalColor(pCue->getHotCue());
+            wanted = primary == MarkerKind::One ? normalColor(pCue->getHotCue())
+                                                : *markerColor(primary);
         }
         if (wanted != color) {
             pCue->setColor(wanted);

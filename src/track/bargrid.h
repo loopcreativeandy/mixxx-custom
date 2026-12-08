@@ -95,6 +95,14 @@ QList<MarkerKind> markerKindsOf(const QString& label);
 MarkerKind markerKindOf(const QString& label);
 /// Does the label carry `kind` (any position)? ONE semantics use this.
 bool hasMarkerKind(const QString& label, MarkerKind kind);
+/// CP190 (Andy 2026-12-08 19:51) grid hierarchy: chorus / start ⊂ phrase ⊂ ONE.
+/// A phrase-level kind (Ⓟ Ⓒ Ⓢ) marks the ONE of a phrase AND of a bar.
+bool isPhraseKind(MarkerKind kind);
+/// ONE-level kind: ❶ or a phrase-level kind.
+bool isOneKind(MarkerKind kind);
+/// The label carries a ONE-level / phrase-level type (any position).
+bool marksOne(const QString& label);
+bool marksPhrase(const QString& label);
 /// The tempo/key-change kind a cue carries (🔑 before ⏱), else markerKindOf().
 MarkerKind changeKindOf(const QString& label);
 QString markerOf(MarkerKind kind);
@@ -263,6 +271,9 @@ struct Resolved {
     bool modeFromTag = false; // NoOnes because of a Waltz tag (no row says so)
     Source source = Source::None;
     QList<audio::FramePos> ones;
+    /// CP190: phrase starts (Ⓟ Ⓒ Ⓢ hotcues), also in `ones`. Empty = phrases
+    /// counted from the first ONE.
+    QList<audio::FramePos> phraseOnes;
     bool assumed() const {
         return source == Source::Hotcue1 || source == Source::Soft ||
                 source == Source::FirstBeat;
@@ -288,19 +299,24 @@ class BarCounter {
     struct Pos {
         int beatInBar = -1; // 0 = the ONE, 1..3; -1 = no bars
         long long bar = 0;  // bar number relative to the governing ONE (negative before the first)
+        int barInPhrase = 0; // 0..3: bar within the 4-bar phrase (CP190)
         bool isOne() const {
             return beatInBar == 0;
         }
-        /// The ONE of a 4-bar phrase: every 4th bar from the governing ONE
-        /// (each ONE marks a phrase start; before the first ONE counted backwards).
+        /// The ONE of a 4-bar phrase. CP190 (Andy 2026-12-08 19:51): phrases are
+        /// counted in bars from the governing PHRASE marker (Ⓟ Ⓒ Ⓢ; before the
+        /// first one backwards; none = from the first ONE). A plain ❶ restarts
+        /// the BAR count only - the phrase count runs on through it.
         bool isPhraseOne() const {
-            return isOne() && ((bar % kBarsPerPhrase) + kBarsPerPhrase) % kBarsPerPhrase == 0;
+            return isOne() && barInPhrase == 0;
         }
     };
 
     BarCounter() = default;
-    /// Sorted + de-duplicated here.
-    explicit BarCounter(std::vector<long long> oneBeatIndices);
+    /// Sorted + de-duplicated here. `phraseBeatIndices` = phrase starts (are
+    /// added to the ONEs too); empty = phrases counted from the first ONE.
+    explicit BarCounter(std::vector<long long> oneBeatIndices,
+            std::vector<long long> phraseBeatIndices = {});
     static BarCounter fromResolved(const Beats& beats, const Resolved& resolved);
 
     bool isEmpty() const {
@@ -309,22 +325,33 @@ class BarCounter {
     Pos at(long long beatIndex) const;
     /// Two consecutive ONEs whose distance is not a multiple of four beats.
     bool isIrregular() const;
-    /// Two consecutive ONEs whose distance is not a multiple of a phrase (16
-    /// beats). Implied by isIrregular() (a broken bar breaks the phrase too).
+    /// The phrase count breaks somewhere: two consecutive phrase markers that
+    /// are not a whole number of phrases (4 bars) apart. Implied by isIrregular()
+    /// (a broken bar breaks the phrase too).
     bool isPhraseIrregular() const;
     /// The ONE at `beatIndex` restarts the count: it is NOT a multiple of four
     /// beats after the previous ONE. False for the first ONE and for non-ONEs.
     bool restartsCount(long long beatIndex) const;
-    /// The ONE at `beatIndex` breaks the PHRASE count: it is NOT a multiple of 16
-    /// beats after the previous ONE (Andy 2026-12-08 18:47: red whenever any line
-    /// goes orange because of it). False for the first ONE and for non-ONEs.
+    /// The PHRASE marker at `beatIndex` breaks the phrase count: it restarts the
+    /// bar count, or it is not a whole number of phrases (4 bars) after the
+    /// previous phrase marker. False for the first phrase marker and non-markers.
     bool breaksPhrase(long long beatIndex) const;
     const std::vector<long long>& ones() const {
         return m_ones;
     }
+    const std::vector<long long>& phraseOnes() const {
+        return m_phrases;
+    }
 
   private:
+    /// Bar number of beat `beatIndex` counted over all ONEs (bar 0 = the first
+    /// ONE; each ONE starts a new bar, a shortened bar before it counts as one).
+    long long barOrdinal(long long beatIndex, Pos* pPos) const;
+
     std::vector<long long> m_ones;
+    std::vector<long long> m_ordinals; // barOrdinal of each ONE
+    std::vector<long long> m_phrases;  // phrase-marker beat indices (sorted)
+    std::vector<long long> m_phraseOrdinals;
 };
 
 // ---- step 3 (IDEA-29): how the ONEs get set. Pure row edits; the Store
@@ -361,8 +388,10 @@ std::optional<Row> rowWithOneRemoved(const Row* pRow,
         const Beats& beats,
         audio::FramePos position);
 
-/// ❶ ONE-marker hotcue colours (Andy 2026-12-06, note 1205-141235): red only
-/// when the marker is off the count (CP187: breaksPhrase - not 16 beats on from the previous ONE), else `normalColor(hotcueIndex)`
+/// Grid-marker hotcue colours (Andy 2026-12-06, note 1205-141235; CP190
+/// 2026-12-08 19:51): a ❶ is red only when it is off the BAR count
+/// (restartsCount); a phrase-level marker (Ⓟ Ⓒ Ⓢ = its colour) is red when it
+/// breaks the phrase count (breaksPhrase). Else ❶ → `normalColor(hotcueIndex)`
 /// (A4: cyan kOneColor; a red one turns back to it; any other colour is kept). 🔑/⏱ markers are not touched (always red). Returns how
 /// many cues changed.
 int applyOneMarkerColours(const QList<CuePointer>& cues,

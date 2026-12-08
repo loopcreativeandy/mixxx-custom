@@ -348,28 +348,41 @@ TEST(BarGridTest, ThinningKeepsRealBars) {
     beatgridthinning::Plan plan;
     const BarCounter bars({2, 8}); // irregular: 6 beats apart
     plan.pBars = &bars;
-    // all beats: every ONE marker starts a phrase, every 4th beat after it is a bar
+    // all beats: the first ONE starts the phrases, every 4th beat after a ONE is a bar
     plan.stride = 1;
     EXPECT_EQ(Line::Phrase, plan.line(2));
     EXPECT_EQ(Line::Beat, plan.line(3));
     EXPECT_EQ(Line::Bar, plan.line(6));
-    EXPECT_EQ(Line::Phrase, plan.line(8)); // a ONE marker restarts the phrase count
+    // CP190 (Andy 2026-12-08 19:51): a plain ❶ restarts the BARS only - the
+    // phrase count runs on (2 = bar 0, 6 = bar 1, 8 = bar 2, 12 = bar 3, 16 = 4)
+    EXPECT_EQ(Line::Bar, plan.line(8));
     EXPECT_EQ(Line::Bar, plan.line(12));
-    EXPECT_EQ(Line::Phrase, plan.line(24)); // 16 beats after the ONE at 8
-    EXPECT_EQ(Line::Bar, plan.line(-2));    // before the first ONE: counted backwards
+    EXPECT_EQ(Line::Phrase, plan.line(16));
+    EXPECT_EQ(Line::Bar, plan.line(24));
+    EXPECT_EQ(Line::Bar, plan.line(-2)); // before the first ONE: counted backwards
     EXPECT_EQ(Line::Phrase, plan.line(-14));
     // bars: bar + phrase ONEs (8 is a ONE although 4 + 4 from 2 would say 10)
     plan.stride = 4;
-    EXPECT_EQ(Line::Phrase, plan.line(8));
-    EXPECT_EQ(Line::Bar, plan.line(12));
+    EXPECT_EQ(Line::Bar, plan.line(8));
+    EXPECT_EQ(Line::Phrase, plan.line(16));
     EXPECT_EQ(Line::Skip, plan.line(10));
     EXPECT_EQ(Line::Skip, plan.line(7));
     // phrases only (Andy 2026-12-08: beats go first, then bars)
     plan.stride = 16;
+    EXPECT_EQ(Line::Phrase, plan.line(16));
+    EXPECT_EQ(Line::Phrase, plan.line(32));
+    EXPECT_EQ(Line::Skip, plan.line(8));
+    EXPECT_EQ(Line::Skip, plan.line(9));
+    // a PHRASE marker at 8 restarts the phrase count there
+    const BarCounter phrased({2}, {8});
+    plan.pBars = &phrased;
+    plan.stride = 1;
     EXPECT_EQ(Line::Phrase, plan.line(8));
     EXPECT_EQ(Line::Phrase, plan.line(24));
-    EXPECT_EQ(Line::Skip, plan.line(12));
-    EXPECT_EQ(Line::Skip, plan.line(9));
+    EXPECT_EQ(Line::Bar, plan.line(12));
+    EXPECT_EQ(Line::Bar, plan.line(2));     // 2 bars before the phrase marker
+    EXPECT_EQ(Line::Phrase, plan.line(-6)); // backwards from the first phrase marker
+    plan.pBars = &bars;
     // further out: nothing
     plan.stride = 0;
     EXPECT_EQ(Line::Skip, plan.line(8));
@@ -396,10 +409,15 @@ TEST(BarGridTest, PhraseOnesEverySixteenBeats) {
     EXPECT_FALSE(counter.at(0).isPhraseOne());
     EXPECT_FALSE(counter.isIrregular());
     EXPECT_FALSE(counter.isPhraseIrregular());
-    // 8 beats apart: bars fine, phrases break
-    const BarCounter shifted({0, 24});
+    // CP190: plain ONEs 8 beats apart don't touch the phrases ...
+    const BarCounter plainOnes({0, 24});
+    EXPECT_FALSE(plainOnes.isIrregular());
+    EXPECT_FALSE(plainOnes.isPhraseIrregular());
+    // ... PHRASE markers 8 beats apart: bars fine, phrases break
+    const BarCounter shifted({}, {0, 24});
     EXPECT_FALSE(shifted.isIrregular());
     EXPECT_TRUE(shifted.isPhraseIrregular());
+    EXPECT_EQ((std::vector<long long>{0, 24}), shifted.ones()); // phrase markers are ONEs
     // 6 beats apart: both break
     const BarCounter broken({0, 6});
     EXPECT_TRUE(broken.isIrregular());
@@ -492,35 +510,30 @@ TEST(BarGridTest, MarkerLabelsAndFlagging) {
 TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
     // Andy 2026-12-06 (note 1205-141235): a ❶ ONE that lands a multiple of 4
     // beats after the previous ONE keeps the normal colour; red only when off.
+    // CP190 (Andy 2026-12-08 19:51, replaces the CP188 phrase rule): a plain ❶
+    // may sit on any bar of a phrase - red only when it is off the BAR grid.
     const BeatsPointer pBeats = grid();
-    // CP187 (Andy 2026-12-08 18:47): red as soon as it breaks the PHRASE count
-    // (not a multiple of 16 beats after the previous ONE), bars or not.
-    const CuePointer first = cue(1, beatPos(2), kOneMarker);           // first ONE
-    const CuePointer onCount = cue(2, beatPos(34), kOneMarker);        // 32 after 2
-    const CuePointer offPhrase = cue(7, beatPos(42), kOneMarker);      // 8 after 34
-    const CuePointer off = cue(3, beatPos(48), kOneMarker);            // 6 after 42
-    const CuePointer afterOff = cue(4, beatPos(64), kOneMarker);       // 16 after 48
+    const CuePointer first = cue(1, beatPos(2), kOneMarker);      // first ONE
+    const CuePointer onCount = cue(2, beatPos(34), kOneMarker);   // 32 after 2
+    const CuePointer bar3 = cue(7, beatPos(42), kOneMarker);      // 8 after 34: fine now
+    const CuePointer off = cue(3, beatPos(48), kOneMarker);       // 6 after 42
+    const CuePointer afterOff = cue(4, beatPos(64), kOneMarker);  // 16 after 48
     const CuePointer key = cue(5, beatPos(70), kKeyChangeMarker);
     const CuePointer plain = cue(6, beatPos(73));
-    for (const CuePointer& c : {first, onCount, offPhrase, off, afterOff, key}) {
+    for (const CuePointer& c : {first, onCount, bar3, off, afterOff, key}) {
         c->setColor(kMarkerColor); // freshly flagged = red
     }
-    const QList<CuePointer> cues{first, onCount, offPhrase, off, afterOff, key, plain};
+    const QList<CuePointer> cues{first, onCount, bar3, off, afterOff, key, plain};
     Resolved resolved = resolve(nullptr, cues, QString(), pBeats);
     const BarCounter counter = BarCounter::fromResolved(*pBeats, resolved);
-    EXPECT_FALSE(counter.restartsCount(42)); // bars fine ...
-    EXPECT_TRUE(counter.breaksPhrase(42));   // ... phrase broken
+    EXPECT_FALSE(counter.restartsCount(42));
+    EXPECT_FALSE(counter.breaksPhrase(42)); // not a phrase marker
     EXPECT_TRUE(counter.restartsCount(48));
-    EXPECT_TRUE(counter.breaksPhrase(48));
-    EXPECT_FALSE(counter.breaksPhrase(2));
-    EXPECT_FALSE(counter.breaksPhrase(34));
-    EXPECT_FALSE(counter.breaksPhrase(64));
-    EXPECT_FALSE(counter.breaksPhrase(11)); // not a ONE
     const auto normal = [](int hotcue) { return RgbColor(0x000100 * hotcue); };
-    EXPECT_EQ(3, applyOneMarkerColours(cues, *pBeats, counter, normal));
+    EXPECT_EQ(4, applyOneMarkerColours(cues, *pBeats, counter, normal));
     EXPECT_EQ(RgbColor(0x000100), first->getColor());
     EXPECT_EQ(RgbColor(0x000200), onCount->getColor());
-    EXPECT_EQ(kMarkerColor, offPhrase->getColor());
+    EXPECT_EQ(RgbColor(0x000700), bar3->getColor());
     EXPECT_EQ(kMarkerColor, off->getColor());
     EXPECT_EQ(RgbColor(0x000400), afterOff->getColor());
     EXPECT_EQ(kMarkerColor, key->getColor()); // 🔑/⏱ always red
@@ -528,16 +541,81 @@ TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
     // idempotent: nothing left to change
     EXPECT_EQ(0, applyOneMarkerColours(cues, *pBeats, counter, normal));
     // a custom colour on an on-count ONE is kept; moving the off ONE onto the
-    // phrase count turns it normal, moving an on-count one off turns it red
+    // bar count turns it normal, moving an on-count one off turns it red
     onCount->setColor(RgbColor(0x123456));
-    off->setStartPosition(audio::FramePos(beatPos(58)));      // 16 after 42
-    afterOff->setStartPosition(audio::FramePos(beatPos(62))); // 4 after 58: bars ok, phrase not
+    off->setStartPosition(audio::FramePos(beatPos(50)));      // 8 after 42
+    afterOff->setStartPosition(audio::FramePos(beatPos(61))); // 11 after 50: off the bars
     resolved = resolve(nullptr, cues, QString(), pBeats);
     const BarCounter moved = BarCounter::fromResolved(*pBeats, resolved);
     EXPECT_EQ(2, applyOneMarkerColours(cues, *pBeats, moved, normal));
     EXPECT_EQ(RgbColor(0x123456), onCount->getColor());
     EXPECT_EQ(RgbColor(0x000300), off->getColor());
     EXPECT_EQ(kMarkerColor, afterOff->getColor());
+}
+
+TEST(BarGridTest, PhraseMarkersAreOnesAndCountThePhrases) {
+    // CP190 (Andy 2026-12-08 19:51): Ⓟ = the ONE of a phrase AND of a bar;
+    // Ⓒ chorus and Ⓢ start are phrase markers too; Ⓓ / Ⓥ mean nothing here.
+    EXPECT_TRUE(isOneKind(MarkerKind::Chorus));
+    EXPECT_TRUE(isPhraseKind(MarkerKind::Start));
+    EXPECT_FALSE(isPhraseKind(MarkerKind::One));
+    EXPECT_FALSE(isOneKind(MarkerKind::Drop));
+    EXPECT_FALSE(isOneKind(MarkerKind::VocalStart));
+    const BeatsPointer pBeats = grid();
+    const CuePointer phrase = cue(1, beatPos(2), kPhraseMarker);
+    const CuePointer one = cue(2, beatPos(10), kOneMarker);      // bar 3 of the phrase: fine
+    const CuePointer chorus = cue(3, beatPos(18), kChorusMarker); // 16 after 2: fine
+    const CuePointer start = cue(4, beatPos(26), kStartMarker);   // 8 after 18: phrase broken
+    const CuePointer offBar = cue(5, beatPos(43), kPhraseMarker); // 17 after 26: bars broken
+    const CuePointer drop = cue(6, beatPos(49), kDropMarker);     // no grid meaning
+    for (const CuePointer& c : {phrase, one, chorus, start, offBar}) {
+        c->setColor(kMarkerColor);
+    }
+    drop->setColor(kDropColor);
+    const QList<CuePointer> cues{phrase, one, chorus, start, offBar, drop};
+    Resolved resolved = resolve(nullptr, cues, QString(), pBeats);
+    EXPECT_EQ(Source::Explicit, resolved.source);
+    EXPECT_EQ(5, resolved.ones.size()); // not the drop
+    EXPECT_EQ(4, resolved.phraseOnes.size());
+    const BarCounter counter = BarCounter::fromResolved(*pBeats, resolved);
+    EXPECT_TRUE(counter.at(2).isPhraseOne());
+    EXPECT_TRUE(counter.at(10).isOne());
+    EXPECT_FALSE(counter.at(10).isPhraseOne());
+    EXPECT_TRUE(counter.at(18).isPhraseOne());
+    EXPECT_TRUE(counter.at(26).isPhraseOne()); // the start marker restarts the phrase
+    EXPECT_FALSE(counter.at(34).isPhraseOne());
+    EXPECT_TRUE(counter.at(43).isPhraseOne());
+    EXPECT_FALSE(counter.at(49).isOne()); // the drop isn't a ONE
+    EXPECT_FALSE(counter.breaksPhrase(2));
+    EXPECT_FALSE(counter.breaksPhrase(10)); // ❶: not a phrase marker
+    EXPECT_FALSE(counter.breaksPhrase(18));
+    EXPECT_TRUE(counter.breaksPhrase(26));
+    EXPECT_TRUE(counter.breaksPhrase(43));
+    EXPECT_TRUE(counter.isPhraseIrregular());
+    const auto normal = [](int) { return kOneColor; };
+    EXPECT_EQ(3, applyOneMarkerColours(cues, *pBeats, counter, normal));
+    EXPECT_EQ(kPhraseColor, phrase->getColor());
+    EXPECT_EQ(kOneColor, one->getColor());
+    EXPECT_EQ(kStartChorusColor, chorus->getColor());
+    EXPECT_EQ(kMarkerColor, start->getColor());
+    EXPECT_EQ(kMarkerColor, offBar->getColor());
+    EXPECT_EQ(kDropColor, drop->getColor());
+    // the start marker onto the phrase count (16 after the chorus) → yellow again
+    start->setStartPosition(audio::FramePos(beatPos(34)));
+    resolved = resolve(nullptr, cues, QString(), pBeats);
+    const BarCounter moved = BarCounter::fromResolved(*pBeats, resolved);
+    EXPECT_FALSE(moved.breaksPhrase(34));
+    EXPECT_EQ(1, applyOneMarkerColours(cues, *pBeats, moved, normal));
+    EXPECT_EQ(kStartChorusColor, start->getColor());
+    // a loop's ONE can be any ONE-level marker
+    const CuePointer loop = cue(7, beatPos(16), QString(), CueType::Loop);
+    loop->setStartAndEndPosition(audio::FramePos(beatPos(16)), audio::FramePos(beatPos(24)));
+    EXPECT_EQ(audio::FramePos(beatPos(18)), loopEntryPosition(*loop, cues));
+    // a chorus on hotcue 1 is explicit, not the "hotcue 1" default
+    const CuePointer only = cue(1, beatPos(6), kChorusMarker);
+    const Resolved single = resolve(nullptr, {only}, QString(), pBeats);
+    EXPECT_EQ(Source::Explicit, single.source);
+    EXPECT_EQ(1, single.phraseOnes.size());
 }
 
 // ---- A4 marker types (Andy 2026-12-07) ----
@@ -592,7 +670,7 @@ TEST(BarGridTest, A4MarkerTypes) {
 }
 
 TEST(BarGridTest, N4SeveralTypesOnOneCue) {
-    // Andy 2026-12-08 12:39: red > ONE > drop > chorus > start > phrase > vocal start
+    // Andy 2026-12-08 12:39 + CP190 19:51: red > drop > chorus > start > phrase > ONE > vocal start
     const QString label = kVocalStartMarker + kOneMarker + kTempoChangeMarker + QStringLiteral(" x");
     EXPECT_EQ(QList<MarkerKind>({MarkerKind::TempoChange, MarkerKind::One, MarkerKind::VocalStart}),
             markerKindsOf(label));
@@ -607,18 +685,30 @@ TEST(BarGridTest, N4SeveralTypesOnOneCue) {
     EXPECT_EQ(MarkerKind::Drop, markerKindOf(kChorusMarker + kDropMarker));
     EXPECT_EQ(kTempoChangeMarker + kOneMarker + QStringLiteral(" y"),
             markedLabel({MarkerKind::One, MarkerKind::TempoChange}, QStringLiteral("y")));
-    // toggles: ONE + chorus = cyan; + tempo change = red; ONE still counts
+    EXPECT_EQ(MarkerKind::Chorus, markerKindOf(kOneMarker + kChorusMarker)); // CP190
+    EXPECT_EQ(MarkerKind::Phrase, markerKindOf(kOneMarker + kPhraseMarker));
+    // toggles: ❶ + Ⓟ → just Ⓟ (CP190: the stronger type implies the weaker)
     const CuePointer pCue = cue(2, beatPos(8), QStringLiteral("y"));
-    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::Chorus, kNoTypeColor));
     ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::One, kNoTypeColor));
-    EXPECT_EQ(kOneMarker + kChorusMarker + QStringLiteral(" y"), pCue->getLabel());
     EXPECT_EQ(kOneColor, pCue->getColor());
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::Phrase, kNoTypeColor));
+    EXPECT_EQ(kPhraseMarker + QStringLiteral(" y"), pCue->getLabel());
+    EXPECT_EQ(kPhraseColor, pCue->getColor());
+    // ... + Ⓒ → just Ⓒ (yellow), still a ONE and a phrase
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::Chorus, kNoTypeColor));
+    EXPECT_EQ(kChorusMarker + QStringLiteral(" y"), pCue->getLabel());
+    EXPECT_EQ(kStartChorusColor, pCue->getColor());
+    EXPECT_TRUE(marksOne(pCue->getLabel()));
+    EXPECT_TRUE(marksPhrase(pCue->getLabel()));
+    // ❶ on a chorus adds nothing (implied)
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::One, kNoTypeColor));
+    EXPECT_EQ(kChorusMarker + QStringLiteral(" y"), pCue->getLabel());
+    // + tempo change = red, still a ONE
     ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::TempoChange, kNoTypeColor));
     EXPECT_EQ(kMarkerColor, pCue->getColor());
-    EXPECT_TRUE(hasMarkerKind(pCue->getLabel(), MarkerKind::One));
+    EXPECT_TRUE(marksOne(pCue->getLabel()));
     // all removed: plain cue, colour back
     toggleMarker(pCue.get(), MarkerKind::TempoChange, kNoTypeColor);
-    toggleMarker(pCue.get(), MarkerKind::One, kNoTypeColor);
     toggleMarker(pCue.get(), MarkerKind::Chorus, kNoTypeColor);
     EXPECT_EQ(QStringLiteral("y"), pCue->getLabel());
     EXPECT_EQ(kNoTypeColor, pCue->getColor());
@@ -666,7 +756,7 @@ TEST(BarGridTest, A4LoopEntryIsTheOneInside) {
             cue(2, beatPos(4), kOneMarker),                  // before the loop
             cue(3, beatPos(16), kOneMarker),                 // inside (second)
             cue(4, beatPos(12), kOneMarker + QStringLiteral(" x")), // inside (first)
-            cue(5, beatPos(10), kChorusMarker),              // inside, not a ONE
+            cue(5, beatPos(10), kDropMarker), // inside, not a ONE (CP190: Ⓒ would be)
             cue(6, beatPos(24), kOneMarker)};                // at the end = outside
     EXPECT_EQ(audio::FramePos(beatPos(12)), loopEntryPosition(*pLoop, cues));
     // a ONE exactly on the loop start counts
