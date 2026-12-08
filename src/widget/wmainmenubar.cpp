@@ -343,7 +343,7 @@ void WMainMenuBar::initialize() {
     // andy-custom A4: one-off conversion of the old colour habits to marker types.
     QString convertCuesTitle = tr("Convert Cue Colours to &Marker Types...");
     QString convertCuesText = tr(
-            "Once: cyan cues become ONE markers, yellow cues checked orange, orange cues "
+            "Once: cyan cues become downbeat markers, yellow cues checked orange, orange cues "
             "unchecked (faded). Shows the list first.");
     auto* pLibraryConvertCues = new QAction(convertCuesTitle, this);
     pLibraryConvertCues->setStatusTip(convertCuesText);
@@ -684,9 +684,9 @@ void WMainMenuBar::initialize() {
     // CP176: nothing playing -> the library selection instead.
     QString approveGridTitle = tr("Approve &Grid of the Playing Track");
     QString approveGridText = tr(
-            "Approves BPM, beat grid and ONEs (downbeats) of the track playing "
+            "Approves BPM, beat grid and downbeats of the track playing "
             "right now - the loudest deck if several play. When nothing plays: "
-            "the tracks selected in the library. Changing the grid or the ONEs "
+            "the tracks selected in the library. Changing the grid or the downbeats "
             "later removes the approval by itself.");
     auto* pApproveGrid = new QAction(approveGridTitle, this);
     pApproveGrid->setShortcut(safeKeySequence(m_pKbdConfig->getValue(
@@ -726,7 +726,7 @@ void WMainMenuBar::initialize() {
     // Ctrl+Alt+K is unused in every keyboard mapping (AltGr+K types nothing on de/at).
     QString approveGridSelTitle = tr("Approve Grid of the &Selected Tracks");
     QString approveGridSelText = tr(
-            "Approves BPM, beat grid and ONEs (downbeats) of the tracks selected "
+            "Approves BPM, beat grid and downbeats of the tracks selected "
             "in the library (one or several), also while music is playing.");
     auto* pApproveGridSel = new QAction(approveGridSelTitle, this);
     pApproveGridSel->setShortcut(safeKeySequence(m_pKbdConfig->getValue(

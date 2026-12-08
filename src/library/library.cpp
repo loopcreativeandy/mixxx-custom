@@ -909,7 +909,7 @@ void Library::slotConvertCueColours() {
     const QString intro =
             tr("Your cue colours meant checked status until now. Once, they become marker "
                "types:\n"
-               "- cyan cues -> ONE markers (%1; inside a loop = that loop's ONE)\n"
+               "- cyan cues -> downbeat markers (%1; inside a loop = that loop's downbeat)\n"
                "- yellow cues -> no type, checked = full orange (%2)\n"
                "- \"keychange\" labels -> key-change markers (%3)\n"
                "Orange cues stay as they are (checked). Loops stay as they are (green = "

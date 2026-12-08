@@ -639,19 +639,19 @@ void WTrackMenu::createActions() {
                 this,
                 &WTrackMenu::slotRemoveBpmApproval);
         // andy-custom IDEA-29 step 3: plain grid without ONEs (waltz etc.)
-        m_pNoOnesAction = make_parented<QAction>(tr("Not 4/4 (no ONEs)"), m_pBPMMenu);
+        m_pNoOnesAction = make_parented<QAction>(tr("Not 4/4 (no downbeats)"), m_pBPMMenu);
         m_pNoOnesAction->setCheckable(true);
         m_pNoOnesAction->setToolTip(
-                tr("Plain beat grid without ONEs (downbeats), e.g. for a waltz. "
+                tr("Plain beat grid without downbeats, e.g. for a waltz. "
                    "Songs tagged Waltz / Waltzy / beatWaltz start like this."));
         connect(m_pNoOnesAction, &QAction::triggered, this, &WTrackMenu::slotToggleNoOnes);
         // andy-custom IDEA-29 step 4: one approval level = BPM + grid + ONEs.
         m_pGridApproveAction = make_parented<QAction>(
-                tr("Approve grid (BPM + grid + ONEs)"), m_pBPMMenu);
+                tr("Approve grid (BPM + grid + downbeats)"), m_pBPMMenu);
         // No setShortcut() here: a second action with Ctrl+Shift+K (the app-wide
         // one in Options) would make the key ambiguous while this menu is open.
         m_pGridApproveAction->setToolTip(
-                tr("Approves BPM, beat grid and ONEs together (Ctrl+Shift+K = the playing deck, Ctrl+Alt+K = the library selection)"));
+                tr("Approves BPM, beat grid and downbeats together (Ctrl+Shift+K = the playing deck, Ctrl+Alt+K = the library selection)"));
         m_pGridRemoveApprovalAction =
                 make_parented<QAction>(tr("Remove grid approval"), m_pBPMMenu);
         connect(m_pGridApproveAction, &QAction::triggered, this, &WTrackMenu::slotApproveGrid);

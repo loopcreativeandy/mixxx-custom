@@ -112,13 +112,12 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
             {MarkerKind::One,
                     QStringLiteral("CueOneMarkerButton"),
                     QStringLiteral("1"),
-                    tr("ONE marker: this hotcue is a ONE (downbeat) of the bar grid") +
-                            "\n\n" +
-                            tr("As long as the hotcue exists it is a ONE; moving it moves the "
-                               "ONE. It marks a bar only: the phrase count runs on through it. "
+                    tr("Downbeat marker: this hotcue is the 1 of a bar") + "\n\n" +
+                            tr("As long as the hotcue exists it is a downbeat; moving it moves "
+                               "it. It marks a bar only: the phrase count runs on through it. "
                                "Cyan; red when it is off the bar count (then the bars restart "
-                               "here). Inside a loop it is that loop's ONE: the loop's pad "
-                               "starts there. Phrase, chorus and start markers are ONEs too.")},
+                               "here). Inside a loop it is that loop's downbeat: the loop's pad "
+                               "starts there. ONE, chorus and start markers are downbeats too.")},
             {MarkerKind::KeyChange,
                     QStringLiteral("CueKeyChangeMarkerButton"),
                     QStringLiteral("K"),
@@ -133,19 +132,19 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
                     QStringLiteral("CueStartMarkerButton"),
                     QStringLiteral("S"),
                     tr("Start marker: the song starts here (past the intro)") + "\n\n" +
-                            tr("Also a phrase marker (and so a ONE).")},
+                            tr("Also a ONE (start of a phrase) and so a downbeat.")},
             {MarkerKind::Chorus,
                     QStringLiteral("CueChorusMarkerButton"),
                     QStringLiteral("C"),
                     tr("Chorus marker") + "\n\n" +
-                            tr("Also a phrase marker (and so a ONE) - no need to set those too.")},
+                            tr("Also a ONE (start of a phrase) and so a downbeat - no need to set those too.")},
             {MarkerKind::Phrase,
                     QStringLiteral("CuePhraseMarkerButton"),
                     QStringLiteral("P"),
-                    tr("Phrase / verse marker: the ONE of a 4-bar phrase") + "\n\n" +
-                            tr("Also a ONE. The phrase lines count from here; red when it is "
-                               "off the bar count or not whole phrases after the previous "
-                               "phrase marker.")},
+                    tr("ONE marker: a phrase starts here") + "\n\n" +
+                            tr("Also a downbeat. The phrase lines count from here; red when it "
+                               "is off the bar count or not whole 4-bar phrases after the "
+                               "previous ONE / chorus / start marker.")},
             {MarkerKind::Drop,
                     QStringLiteral("CueDropMarkerButton"),
                     QStringLiteral("D"),

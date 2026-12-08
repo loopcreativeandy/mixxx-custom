@@ -247,10 +247,10 @@ void WWaveformViewer::showBarGridMenu(const QPoint& widgetPos, const QPoint& glo
     QMenu menu(this);
     QAction* pSet = menu.addAction(
             bars.resolved.mode == mixxx::bargrid::Mode::NoOnes
-                    ? tr("Set the ONE here (back to 4/4)")
-                    : tr("Set the ONE here"));
+                    ? tr("Set a downbeat here (back to 4/4)")
+                    : tr("Set a downbeat here"));
     pSet->setEnabled(!canRemove);
-    QAction* pRemove = menu.addAction(tr("Remove this ONE"));
+    QAction* pRemove = menu.addAction(tr("Remove this downbeat"));
     pRemove->setEnabled(canRemove);
     QAction* pChosen = menu.exec(globalPos);
     if (pChosen == pSet) {

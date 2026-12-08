@@ -184,8 +184,10 @@ std::optional<mixxx::RgbColor> markerColor(MarkerKind kind) {
 
 QString markerName(MarkerKind kind) {
     switch (kind) {
+    // CP191 (Andy 2026-12-08 19:58): ❶ = "Downbeat" (the bar's 1), Ⓟ = "ONE"
+    // (the start of a phrase). Names only - symbols, keys, storage unchanged.
     case MarkerKind::One:
-        return QObject::tr("ONE");
+        return QObject::tr("Downbeat");
     case MarkerKind::KeyChange:
         return QObject::tr("Key change");
     case MarkerKind::TempoChange:
@@ -195,7 +197,7 @@ QString markerName(MarkerKind kind) {
     case MarkerKind::Chorus:
         return QObject::tr("Chorus");
     case MarkerKind::Phrase:
-        return QObject::tr("Phrase");
+        return QObject::tr("ONE");
     case MarkerKind::Drop:
         return QObject::tr("Drop");
     case MarkerKind::VocalStart:
@@ -1151,8 +1153,8 @@ QString bpmTooltip(const Warnings& warnings) {
     }
     if (warnings.gridApproved) {
         lines.append(warnings.irregular
-                        ? QObject::tr("Grid approved - irregular ONEs (bars not all 4 beats)")
-                        : QObject::tr("Grid approved (BPM + grid + ONEs)"));
+                        ? QObject::tr("Grid approved - irregular downbeats (bars not all 4 beats)")
+                        : QObject::tr("Grid approved (BPM + grid + downbeats)"));
     }
     return lines.join(QLatin1Char('\n'));
 }
