@@ -315,6 +315,10 @@ class BarCounter {
     /// The ONE at `beatIndex` restarts the count: it is NOT a multiple of four
     /// beats after the previous ONE. False for the first ONE and for non-ONEs.
     bool restartsCount(long long beatIndex) const;
+    /// The ONE at `beatIndex` breaks the PHRASE count: it is NOT a multiple of 16
+    /// beats after the previous ONE (Andy 2026-12-08 18:47: red whenever any line
+    /// goes orange because of it). False for the first ONE and for non-ONEs.
+    bool breaksPhrase(long long beatIndex) const;
     const std::vector<long long>& ones() const {
         return m_ones;
     }
@@ -358,7 +362,7 @@ std::optional<Row> rowWithOneRemoved(const Row* pRow,
         audio::FramePos position);
 
 /// ❶ ONE-marker hotcue colours (Andy 2026-12-06, note 1205-141235): red only
-/// when the marker is off the count (restartsCount), else `normalColor(hotcueIndex)`
+/// when the marker is off the count (CP187: breaksPhrase - not 16 beats on from the previous ONE), else `normalColor(hotcueIndex)`
 /// (A4: cyan kOneColor; a red one turns back to it; any other colour is kept). 🔑/⏱ markers are not touched (always red). Returns how
 /// many cues changed.
 int applyOneMarkerColours(const QList<CuePointer>& cues,

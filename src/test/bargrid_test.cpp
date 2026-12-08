@@ -493,27 +493,34 @@ TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
     // Andy 2026-12-06 (note 1205-141235): a ❶ ONE that lands a multiple of 4
     // beats after the previous ONE keeps the normal colour; red only when off.
     const BeatsPointer pBeats = grid();
+    // CP187 (Andy 2026-12-08 18:47): red as soon as it breaks the PHRASE count
+    // (not a multiple of 16 beats after the previous ONE), bars or not.
     const CuePointer first = cue(1, beatPos(2), kOneMarker);           // first ONE
-    const CuePointer onCount = cue(2, beatPos(10), kOneMarker);        // 8 after 2
-    const CuePointer off = cue(3, beatPos(16), kOneMarker);            // 6 after 10
-    const CuePointer afterOff = cue(4, beatPos(20), kOneMarker);       // 4 after 16
-    const CuePointer key = cue(5, beatPos(30), kKeyChangeMarker);
-    const CuePointer plain = cue(6, beatPos(33));
-    for (const CuePointer& c : {first, onCount, off, afterOff, key}) {
+    const CuePointer onCount = cue(2, beatPos(34), kOneMarker);        // 32 after 2
+    const CuePointer offPhrase = cue(7, beatPos(42), kOneMarker);      // 8 after 34
+    const CuePointer off = cue(3, beatPos(48), kOneMarker);            // 6 after 42
+    const CuePointer afterOff = cue(4, beatPos(64), kOneMarker);       // 16 after 48
+    const CuePointer key = cue(5, beatPos(70), kKeyChangeMarker);
+    const CuePointer plain = cue(6, beatPos(73));
+    for (const CuePointer& c : {first, onCount, offPhrase, off, afterOff, key}) {
         c->setColor(kMarkerColor); // freshly flagged = red
     }
-    const QList<CuePointer> cues{first, onCount, off, afterOff, key, plain};
+    const QList<CuePointer> cues{first, onCount, offPhrase, off, afterOff, key, plain};
     Resolved resolved = resolve(nullptr, cues, QString(), pBeats);
     const BarCounter counter = BarCounter::fromResolved(*pBeats, resolved);
-    EXPECT_FALSE(counter.restartsCount(2));
-    EXPECT_FALSE(counter.restartsCount(10));
-    EXPECT_TRUE(counter.restartsCount(16));
-    EXPECT_FALSE(counter.restartsCount(20));
-    EXPECT_FALSE(counter.restartsCount(11)); // not a ONE
+    EXPECT_FALSE(counter.restartsCount(42)); // bars fine ...
+    EXPECT_TRUE(counter.breaksPhrase(42));   // ... phrase broken
+    EXPECT_TRUE(counter.restartsCount(48));
+    EXPECT_TRUE(counter.breaksPhrase(48));
+    EXPECT_FALSE(counter.breaksPhrase(2));
+    EXPECT_FALSE(counter.breaksPhrase(34));
+    EXPECT_FALSE(counter.breaksPhrase(64));
+    EXPECT_FALSE(counter.breaksPhrase(11)); // not a ONE
     const auto normal = [](int hotcue) { return RgbColor(0x000100 * hotcue); };
     EXPECT_EQ(3, applyOneMarkerColours(cues, *pBeats, counter, normal));
     EXPECT_EQ(RgbColor(0x000100), first->getColor());
     EXPECT_EQ(RgbColor(0x000200), onCount->getColor());
+    EXPECT_EQ(kMarkerColor, offPhrase->getColor());
     EXPECT_EQ(kMarkerColor, off->getColor());
     EXPECT_EQ(RgbColor(0x000400), afterOff->getColor());
     EXPECT_EQ(kMarkerColor, key->getColor()); // 🔑/⏱ always red
@@ -521,10 +528,10 @@ TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
     // idempotent: nothing left to change
     EXPECT_EQ(0, applyOneMarkerColours(cues, *pBeats, counter, normal));
     // a custom colour on an on-count ONE is kept; moving the off ONE onto the
-    // count turns it normal, moving an on-count one off turns it red
+    // phrase count turns it normal, moving an on-count one off turns it red
     onCount->setColor(RgbColor(0x123456));
-    off->setStartPosition(audio::FramePos(beatPos(18)));      // 8 after 10
-    afterOff->setStartPosition(audio::FramePos(beatPos(23))); // 5 after 18
+    off->setStartPosition(audio::FramePos(beatPos(58)));      // 16 after 42
+    afterOff->setStartPosition(audio::FramePos(beatPos(62))); // 4 after 58: bars ok, phrase not
     resolved = resolve(nullptr, cues, QString(), pBeats);
     const BarCounter moved = BarCounter::fromResolved(*pBeats, resolved);
     EXPECT_EQ(2, applyOneMarkerColours(cues, *pBeats, moved, normal));

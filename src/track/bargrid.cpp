@@ -708,6 +708,14 @@ bool BarCounter::restartsCount(long long beatIndex) const {
     return (beatIndex - *(it - 1)) % kBeatsPerBar != 0;
 }
 
+bool BarCounter::breaksPhrase(long long beatIndex) const {
+    const auto it = std::lower_bound(m_ones.begin(), m_ones.end(), beatIndex);
+    if (it == m_ones.end() || *it != beatIndex || it == m_ones.begin()) {
+        return false;
+    }
+    return (beatIndex - *(it - 1)) % kBeatsPerPhrase != 0;
+}
+
 int applyOneMarkerColours(const QList<CuePointer>& cues,
         const Beats& beats,
         const BarCounter& counter,
@@ -724,7 +732,7 @@ int applyOneMarkerColours(const QList<CuePointer>& cues,
         }
         const mixxx::RgbColor color = pCue->getColor();
         mixxx::RgbColor wanted = color;
-        if (counter.restartsCount(beatIndexOf(beats, position))) {
+        if (counter.breaksPhrase(beatIndexOf(beats, position))) {
             wanted = kMarkerColor;
         } else if (color == kMarkerColor) {
             wanted = normalColor(pCue->getHotCue());
