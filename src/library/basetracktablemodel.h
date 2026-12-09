@@ -224,6 +224,14 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     /// COLUMN_LIBRARYTABLE_COVERART_HASH: quint16 (pass-through)
     /// COLUMN_LIBRARYTABLE_LAST_PLAYED_AT: QDateTime
     /// COLUMN_PLAYLISTTABLE_DATETIMEADDED: QDateTime
+    /// andy-custom CP197: a subclass may answer a role for a cell first (e.g.
+    /// practice entries in the History); an invalid QVariant = normal path.
+    virtual QVariant andyDataOverride(const QModelIndex& index, int role) const {
+        Q_UNUSED(index);
+        Q_UNUSED(role);
+        return QVariant();
+    }
+
     virtual QVariant rawValue(
             const QModelIndex& index) const = 0;
 

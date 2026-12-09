@@ -64,6 +64,9 @@ const QString LIBRARYTABLE_LYRICS_MATCH = QStringLiteral("lyrics_match");
 const QString LIBRARYTABLE_LYRICS_LINE = QStringLiteral("lyrics_line");
 // andy-custom CP152: "Unsynced" view only - the tag edits waiting for the box.
 const QString LIBRARYTABLE_UNSYNCED_EDIT = QStringLiteral("unsynced_edit");
+// andy-custom CP197 (M4): computed live from the History, never stored (NULL in
+// the library view; BaseTrackTableModel::data() asks PlaysThisYear).
+const QString LIBRARYTABLE_PLAYS_THIS_YEAR = QStringLiteral("andy_plays_this_year");
 
 const QString TRACKLOCATIONSTABLE_ID = QStringLiteral("id");
 const QString TRACKLOCATIONSTABLE_LOCATION = QStringLiteral("location");

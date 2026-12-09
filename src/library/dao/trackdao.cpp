@@ -1,4 +1,5 @@
 #include "library/dao/trackdao.h"
+#include "library/practiceplays.h"
 
 #include <QChar>
 #include <QDir>
@@ -2369,6 +2370,11 @@ bool TrackDAO::updatePlayCounterFromPlayedHistory(
     // https://www.sqlite.org/lang_update.html#upfrom
     // UPDATE-FROM is supported beginning in SQLite version 3.33.0 (2020-08-14)
     // https://github.com/mixxxdj/mixxx/issues/10482
+    //
+    // andy-custom CP197 (M4): History entries made in practice mode (own table
+    // andy_practice_plays) never count.
+    mixxx::practiceplays::ensureTable(m_database);
+    const QString kNotPractice = mixxx::practiceplays::notPracticeCondition();
 #ifdef __SQLITE3__
     if (sqlite3_libversion_number() >= 3033000) {
 #endif // __SQLITE3__
@@ -2388,11 +2394,12 @@ bool TrackDAO::updatePlayCounterFromPlayedHistory(
                         "JOIN Playlists ON "
                         "PlaylistTracks.playlist_id=Playlists.id "
                         "WHERE Playlists.hidden=:playlistHidden "
+                        "AND %2 "
                         "GROUP BY PlaylistTracks.track_id"
                         ") q "
                         "WHERE library.id=q.id "
                         "AND library.id IN (%1)")
-                        .arg(trackIdList));
+                        .arg(trackIdList, kNotPractice));
         updatePlayed.bindValue(
                 QStringLiteral(":playlistHidden"),
                 QVariant(PlaylistDAO::PLHT_SET_LOG));
@@ -2412,9 +2419,10 @@ bool TrackDAO::updatePlayCounterFromPlayedHistory(
                         "FROM PlaylistTracks "
                         "JOIN Playlists ON "
                         "PlaylistTracks.playlist_id=Playlists.id "
-                        "WHERE Playlists.hidden=:playlistHidden) "
+                        "WHERE Playlists.hidden=:playlistHidden "
+                        "AND %2) "
                         "AND id IN (%1)")
-                        .arg(trackIdList));
+                        .arg(trackIdList, kNotPractice));
         updateNotPlayed.bindValue(
                 QStringLiteral(":playlistHidden"),
                 QVariant(PlaylistDAO::PLHT_SET_LOG));
@@ -2437,7 +2445,9 @@ bool TrackDAO::updatePlayCounterFromPlayedHistory(
                         "JOIN Playlists ON "
                         "PlaylistTracks.playlist_id=Playlists.id "
                         "WHERE Playlists.hidden=:playlistHidden "
-                        "AND PlaylistTracks.track_id=:trackId"));
+                        "AND PlaylistTracks.track_id=:trackId "
+                        "AND %1")
+                        .arg(kNotPractice));
         playCounterQuery.bindValue(
                 QStringLiteral(":playlistHidden"),
                 QVariant(PlaylistDAO::PLHT_SET_LOG));

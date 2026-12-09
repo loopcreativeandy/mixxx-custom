@@ -7,6 +7,7 @@
 #include <QtGlobal>
 
 #include "library/coverartcache.h"
+#include "library/practiceplays.h"
 #include "library/dao/trackschema.h"
 #include "library/starrating.h"
 #include "library/tabledelegates/bpmdelegate.h"
@@ -334,7 +335,8 @@ bool BaseTrackTableModel::isColumnHiddenByDefault(
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SAMPLERATE) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED) ||
             column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TRACKNUMBER) ||
-            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_YEAR);
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_YEAR) ||
+            column == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYS_THIS_YEAR);
 }
 
 QAbstractItemDelegate* BaseTrackTableModel::delegateForColumn(
@@ -414,6 +416,10 @@ QVariant BaseTrackTableModel::data(
         return QVariant();
     }
 
+    if (QVariant overridden = andyDataOverride(index, role); overridden.isValid()) {
+        return overridden;
+    }
+
     if (role == Qt::BackgroundRole) {
         const auto rgbColorValue = rawSiblingValue(
                 index,
@@ -489,6 +495,30 @@ QVariant BaseTrackTableModel::data(
             role != Qt::TextAlignmentRole &&
             role != Qt::DecorationRole) {
         return QVariant();
+    }
+
+    // andy-custom CP197 (M4): "Plays this year" is computed from the History
+    // only when a cell of the column is painted, i.e. while it is shown.
+    if (mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_PLAYS_THIS_YEAR &&
+            m_pTrackCollectionManager) {
+        if (role == Qt::DisplayRole || role == Qt::EditRole ||
+                role == Qt::ToolTipRole || role == kDataExportRole) {
+            const int plays = mixxx::practiceplays::PlaysThisYear::playsFor(
+                    m_pTrackCollectionManager->internalCollection()->database(),
+                    rawSiblingValue(index, ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION)
+                            .toString());
+            if (role == Qt::ToolTipRole) {
+                return tr("Days this year with a real play (stem + original together, "
+                          "practice plays left out)");
+            }
+            if (plays == 0 && role == Qt::DisplayRole) {
+                return QVariant();
+            }
+            return plays;
+        }
+        if (role == Qt::TextAlignmentRole) {
+            return QVariant(Qt::AlignRight | Qt::AlignVCenter);
+        }
     }
 
     return roleValue(index, rawValue(index), role);

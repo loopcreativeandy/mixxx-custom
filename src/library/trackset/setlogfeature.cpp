@@ -7,6 +7,7 @@
 #include "library/library.h"
 #include "library/library_prefs.h"
 #include "library/playlisttablemodel.h"
+#include "library/practiceplays.h"
 #include "library/queryutil.h"
 #include "library/relatedtracks.h"
 #include "library/trackcollection.h"
@@ -58,6 +59,15 @@ SetlogFeature::SetlogFeature(
         }
     }
     m_playlistDao.deletePlaylists(plsToDelete);
+
+    // andy-custom CP197 (M4): History entries removed -> "Plays this year"
+    // re-reads the History on its next lookup.
+    connect(&m_playlistDao,
+            &PlaylistDAO::tracksRemovedFromPlayedHistory,
+            this,
+            [](const QSet<TrackId>&) {
+                mixxx::practiceplays::PlaysThisYear::invalidate();
+            });
 
     // Create empty placeholder playlist for YEAR items
     m_yearNodeId = m_playlistDao.createUniquePlaylist(&placeholderName,
@@ -385,6 +395,7 @@ void SetlogFeature::slotGetNewPlaylist() {
                  << set_log_name;
     } else {
         m_recentTracks.clear();
+        m_recentPracticeTracks.clear();
         m_playlistDao.setCurrentHistoryPlaylistId(m_currentPlaylistId);
     }
 
@@ -615,12 +626,18 @@ void SetlogFeature::slotPlayingTrackChanged(TrackPointer currentPlayingTrack) {
     }
 
     // Andy: in practice mode the track only gets the session played flag (and
-    // so do its related copies). No play count, no last played date, no
-    // history entry - those stay a record of real performances. The recent
-    // tracks window is left alone too, so a practiced track still counts when
-    // it is played for real right after practice mode is switched off.
-    if (m_pConfig->getValue(mixxx::library::prefs::kHistoryPracticeModeConfigKey,
-                mixxx::library::prefs::kHistoryPracticeModeDefault)) {
+    // so do its related copies). No play count, no last played date - those
+    // stay a record of real performances. CP197 (M4): the track IS written to
+    // the History (so Andy sees what he just played after a restart), and the
+    // entry is remembered in andy_practice_plays: shown greyed with a "P", left
+    // out when Mixxx rebuilds play counts from the History and left out of
+    // "Plays this year". Practice plays have their own recent-tracks window, so
+    // a practiced track still counts when it is played for real right after
+    // practice mode is switched off.
+    const bool practice = m_pConfig->getValue(
+            mixxx::library::prefs::kHistoryPracticeModeConfigKey,
+            mixxx::library::prefs::kHistoryPracticeModeDefault);
+    if (practice) {
         currentPlayingTrack->updatePlayedStatusKeepPlayCount(true);
         mixxx::relatedtracks::propagatePlayedState(
                 m_pLibrary->trackCollectionManager(),
@@ -628,32 +645,32 @@ void SetlogFeature::slotPlayingTrackChanged(TrackPointer currentPlayingTrack) {
                 *currentPlayingTrack,
                 true,
                 mixxx::relatedtracks::PlayCountMode::FlagOnly);
-        return;
     }
 
     TrackId currentPlayingTrackId(currentPlayingTrack->getId());
     bool track_played_recently = false;
     if (currentPlayingTrackId.isValid()) {
+        auto& recentTracks = practice ? m_recentPracticeTracks : m_recentTracks;
         // Remove the track from the recent tracks list if it's present and put
         // at the front of the list.
         const auto it = std::find(
-                m_recentTracks.cbegin(),
-                m_recentTracks.cend(),
+                recentTracks.cbegin(),
+                recentTracks.cend(),
                 currentPlayingTrackId);
-        if (it == m_recentTracks.cend()) {
+        if (it == recentTracks.cend()) {
             track_played_recently = false;
         } else {
             track_played_recently = true;
-            constErase(&m_recentTracks, it);
+            constErase(&recentTracks, it);
         }
-        m_recentTracks.push_front(currentPlayingTrackId);
+        recentTracks.push_front(currentPlayingTrackId);
 
         // Keep a window of 6 tracks (inspired by 2 decks, 4 samplers)
         const unsigned int recentTrackWindow = m_pConfig->getValue(
                 kHistoryTrackDuplicateDistanceConfigKey,
                 kHistoryTrackDuplicateDistanceDefault);
-        while (m_recentTracks.size() > recentTrackWindow) {
-            m_recentTracks.pop_back();
+        while (recentTracks.size() > recentTrackWindow) {
+            recentTracks.pop_back();
         }
     }
 
@@ -663,19 +680,21 @@ void SetlogFeature::slotPlayingTrackChanged(TrackPointer currentPlayingTrack) {
         return;
     }
 
-    // If the track is not present in the recent tracks list, mark it
-    // played and update its playcount.
-    currentPlayingTrack->updatePlayCounter();
+    if (!practice) {
+        // If the track is not present in the recent tracks list, mark it
+        // played and update its playcount.
+        currentPlayingTrack->updatePlayCounter();
 
-    // Andy (IDEA-09): the other copies of this same song - its stem/original
-    // counterpart and any remix or re-rip carrying the same artist and title -
-    // count as played too, so Auto DJ won't serve them up again tonight.
-    mixxx::relatedtracks::propagatePlayedState(
-            m_pLibrary->trackCollectionManager(),
-            m_pConfig,
-            *currentPlayingTrack,
-            true,
-            mixxx::relatedtracks::PlayCountMode::FollowSetting);
+        // Andy (IDEA-09): the other copies of this same song - its stem/original
+        // counterpart and any remix or re-rip carrying the same artist and title -
+        // count as played too, so Auto DJ won't serve them up again tonight.
+        mixxx::relatedtracks::propagatePlayedState(
+                m_pLibrary->trackCollectionManager(),
+                m_pConfig,
+                *currentPlayingTrack,
+                true,
+                mixxx::relatedtracks::PlayCountMode::FollowSetting);
+    }
 
     // We can only add tracks that are Mixxx library tracks, not external
     // sources.
@@ -683,7 +702,9 @@ void SetlogFeature::slotPlayingTrackChanged(TrackPointer currentPlayingTrack) {
         return;
     }
 
-    if (m_pPlaylistTableModel->getPlaylist() == m_currentPlaylistId) {
+    const bool showsCurrentSession =
+            m_pPlaylistTableModel->getPlaylist() == m_currentPlaylistId;
+    if (showsCurrentSession) {
         // View needs a refresh
 
         bool hasActiveView = false;
@@ -709,6 +730,18 @@ void SetlogFeature::slotPlayingTrackChanged(TrackPointer currentPlayingTrack) {
         // TODO(XXX): Care whether the append succeeded.
         m_playlistDao.appendTrackToPlaylist(
                 currentPlayingTrackId, m_currentPlaylistId);
+    }
+
+    if (practice) {
+        mixxx::practiceplays::markNewestEntryAsPractice(
+                m_pLibrary->trackCollectionManager()->internalCollection()->database(),
+                m_currentPlaylistId,
+                currentPlayingTrackId);
+        if (showsCurrentSession) {
+            m_pPlaylistTableModel->refreshPracticeMarks();
+        }
+    } else {
+        mixxx::practiceplays::PlaysThisYear::invalidate();
     }
 }
 

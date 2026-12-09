@@ -51,6 +51,8 @@ class SetlogFeature : public BasePlaylistFeature {
     QString getRootViewHtml() const override;
 
     std::list<TrackId> m_recentTracks;
+    // andy-custom CP197: practice plays keep their own duplicate window.
+    std::list<TrackId> m_recentPracticeTracks;
     QAction* m_pJoinWithPreviousAction;
     QAction* m_pMarkTracksPlayedAction;
     QAction* m_pStartNewPlaylist;

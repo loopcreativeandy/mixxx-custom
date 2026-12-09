@@ -1,7 +1,10 @@
 #include "library/playlisttablemodel.h"
 
+#include <QColor>
+
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackschema.h"
+#include "library/practiceplays.h"
 #include "library/queryutil.h"
 #include "library/stemoriginal.h"
 #include "library/trackcollection.h"
@@ -201,6 +204,56 @@ void PlaylistTableModel::selectPlaylist(int playlistId) {
     setSearch(m_searchTexts.value(m_iPlaylistId));
     setDefaultSort(fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION), Qt::AscendingOrder);
     setSort(defaultSortColumn(), defaultSortOrder());
+    refreshPracticeMarks();
+}
+
+void PlaylistTableModel::refreshPracticeMarks() {
+    QSet<int> positions;
+    if (m_iPlaylistId != kInvalidPlaylistId &&
+            m_pTrackCollectionManager->internalCollection()
+                            ->getPlaylistDAO()
+                            .getHiddenType(m_iPlaylistId) == PlaylistDAO::PLHT_SET_LOG) {
+        positions = mixxx::practiceplays::practicePositions(m_database, m_iPlaylistId);
+    }
+    if (positions == m_practicePositions) {
+        return;
+    }
+    m_practicePositions = std::move(positions);
+    if (rowCount() > 0) {
+        emit dataChanged(index(0, 0), index(rowCount() - 1, columnCount() - 1));
+    }
+}
+
+QVariant PlaylistTableModel::andyDataOverride(const QModelIndex& index, int role) const {
+    if (m_practicePositions.isEmpty() ||
+            (role != Qt::ForegroundRole && role != Qt::DisplayRole &&
+                    role != Qt::ToolTipRole)) {
+        return QVariant();
+    }
+    const int positionColumn = fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION);
+    const int position = index.sibling(index.row(), positionColumn)
+                                 .data(Qt::EditRole)
+                                 .toInt();
+    if (!m_practicePositions.contains(position)) {
+        return QVariant();
+    }
+    switch (role) {
+    case Qt::ForegroundRole:
+        return QVariant::fromValue(QColor(128, 128, 128));
+    case Qt::DisplayRole:
+        if (index.column() == positionColumn) {
+            return QStringLiteral("P %1").arg(position);
+        }
+        break;
+    case Qt::ToolTipRole:
+        if (index.column() == positionColumn) {
+            return tr("Practice play - no play count");
+        }
+        break;
+    default:
+        break;
+    }
+    return QVariant();
 }
 
 int PlaylistTableModel::addTracksWithTrackIds(const QModelIndex& insertionIndex,
@@ -497,5 +550,6 @@ QString PlaylistTableModel::modelKey(bool noSearch) const {
 void PlaylistTableModel::playlistsChanged(const QSet<int>& playlistIds) {
     if (playlistIds.contains(m_iPlaylistId)) {
         select(); // Repopulate the data model.
+        refreshPracticeMarks();
     }
 }

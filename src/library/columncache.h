@@ -79,6 +79,8 @@ class ColumnCache : public QObject {
         COLUMN_LIBRARYTABLE_LYRICS_LINE,
         // Unsynced view only (andy-custom CP152): the pending tag edits of a song.
         COLUMN_LIBRARYTABLE_UNSYNCED_EDIT,
+        // Every library track list (andy-custom CP197): plays this year, from the History.
+        COLUMN_LIBRARYTABLE_PLAYS_THIS_YEAR,
 
         // NUM_COLUMNS should always be the last item.
         NUM_COLUMNS

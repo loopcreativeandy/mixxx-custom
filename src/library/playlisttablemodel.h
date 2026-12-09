@@ -46,6 +46,12 @@ class PlaylistTableModel final : public TrackSetTableModel {
 
     QString modelKey(bool noSearch) const override;
 
+    /// andy-custom CP197 (M4): History entries made in practice mode are shown
+    /// greyed, with a "P" in front of the position.
+    QVariant andyDataOverride(const QModelIndex& index, int role) const override;
+    /// Re-read which entries of the shown History session are practice plays.
+    void refreshPracticeMarks();
+
   private slots:
     void playlistsChanged(const QSet<int>& playlistIds);
 
@@ -58,4 +64,6 @@ class PlaylistTableModel final : public TrackSetTableModel {
     int m_iPlaylistId;
     bool m_keepHiddenTracks;
     QHash<int, QString> m_searchTexts;
+    // Positions of practice entries (History sessions only, else empty).
+    QSet<int> m_practicePositions;
 };

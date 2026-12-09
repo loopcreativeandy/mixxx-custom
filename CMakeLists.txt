@@ -1457,6 +1457,7 @@ add_library(
   src/library/trackedits/tagedit.cpp
   src/library/trackedits/dlgtagtracks.cpp
   src/library/bpmapproval/bpmapproval.cpp
+  src/library/practiceplays.cpp
   src/library/bargrid/bargridstore.cpp
   src/library/similarity/similarityindex.cpp
   src/library/sidecar/sidecarpathmatcher.cpp
@@ -2887,6 +2888,7 @@ if(BUILD_TESTING)
     src/test/crowdratingsession_test.cpp
     src/test/trackeditlog_test.cpp
     src/test/tagedit_test.cpp
+    src/test/practiceplays_test.cpp
     src/test/bpmapproval_test.cpp
     src/test/bargrid_test.cpp
     src/test/andytoast_test.cpp

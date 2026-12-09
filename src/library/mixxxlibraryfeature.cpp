@@ -73,7 +73,9 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
             LIBRARYTABLE_COVERART_COLOR,
             LIBRARYTABLE_COVERART_DIGEST,
             LIBRARYTABLE_COVERART_HASH,
-            LIBRARYTABLE_WAVESUMMARYHEX};
+            LIBRARYTABLE_WAVESUMMARYHEX,
+            // andy-custom CP197 (M4): NULL in the view, see BaseTrackTableModel::data().
+            LIBRARYTABLE_PLAYS_THIS_YEAR};
     QStringList searchColumns = {
             LIBRARYTABLE_ARTIST,
             LIBRARYTABLE_ALBUM,
@@ -90,6 +92,11 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
 
     QStringList qualifiedTableColumns;
     for (const auto& col : columns) {
+        if (col == LIBRARYTABLE_PLAYS_THIS_YEAR) {
+            // andy-custom CP197: no stored value, see BaseTrackTableModel::data().
+            qualifiedTableColumns.append(QStringLiteral("NULL AS ") + col);
+            continue;
+        }
         qualifiedTableColumns.append(mixxx::trackschema::tableForColumn(col) +
                 QLatin1Char('.') + col);
     }
