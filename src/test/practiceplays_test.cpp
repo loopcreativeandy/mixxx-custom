@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <QDateTime>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QTimeZone>
 
@@ -204,4 +205,61 @@ TEST_F(PracticePlaysRebuildTest, RebuildSkipsPracticeEntries) {
             QSet<TrackId>{TrackId(QVariant(1)), TrackId(QVariant(2))}));
     EXPECT_EQ(1, timesPlayed(1)); // one real + one practice
     EXPECT_EQ(0, timesPlayed(2)); // practice only
+}
+
+TEST_F(PracticePlaysTest, SqlFunctionSortsByPlaysThisYear) {
+    // Built without direct SQLite access there is no function - nothing to test.
+    if (!installSqlFunction(dbConnection())) {
+        GTEST_SKIP() << "no SQLite function support in this build";
+    }
+    const int year = currentPlayYear();
+    addTrack(1, QStringLiteral("/m/One.mp3"));             // 1 day
+    addTrack(2, QStringLiteral("/m/Two.mp3"));             // 3 days (2 + stem 1)
+    addTrack(3, QStringLiteral("/m/stems/Two.stem.mp4"));  // shares Two's count
+    addTrack(4, QStringLiteral("/m/Never.mp3"));           // 0
+    addTrack(5, QStringLiteral("/m/Practised.mp3"));       // practice only -> 0
+    addPlaylist(10, PlaylistDAO::PLHT_SET_LOG);
+    addEntry(10, 1, 1, utcFromLocal(year, 1, 10, 21));
+    addEntry(10, 2, 2, utcFromLocal(year, 1, 10, 22));
+    addEntry(10, 2, 3, utcFromLocal(year, 1, 11, 2)); // before 06:00 = still Jan 10
+    addEntry(10, 2, 4, utcFromLocal(year, 1, 12, 21));
+    addEntry(10, 3, 5, utcFromLocal(year, 1, 13, 21));
+    addEntry(10, 5, 6, utcFromLocal(year, 1, 14, 21));
+    addEntry(10, 5, 7, utcFromLocal(year, 1, 15, 21));
+    ASSERT_TRUE(markNewestEntryAsPractice(dbConnection(), 10, TrackId(QVariant(5))));
+    // Mark the other Practised entry too.
+    exec(QStringLiteral("INSERT INTO andy_practice_plays "
+                        "SELECT id, track_id, pl_datetime_added FROM PlaylistTracks "
+                        "WHERE track_id = 5 AND position = 6"));
+
+    // Cache empty -> the function's first call reads the History itself
+    // (nested SELECT on the same connection while the outer one runs).
+    PlaysThisYear::invalidate();
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(QStringLiteral(
+            "SELECT library.id, andy_plays_this_year(track_locations.location) AS p "
+            "FROM library JOIN track_locations ON library.location = track_locations.id "
+            "ORDER BY cast(p as integer) DESC, library.id")))
+            << query.lastError().text().toStdString();
+    QList<int> ids;
+    QList<int> plays;
+    while (query.next()) {
+        ids.append(query.value(0).toInt());
+        plays.append(query.value(1).toInt());
+    }
+    EXPECT_EQ((QList<int>{2, 3, 1, 4, 5}), ids);
+    EXPECT_EQ((QList<int>{3, 3, 1, 0, 0}), plays);
+
+    // A new real play shows up after invalidate(), as after a play in Mixxx.
+    addEntry(10, 1, 8, utcFromLocal(year, 1, 20, 21));
+    addEntry(10, 1, 9, utcFromLocal(year, 1, 21, 21));
+    addEntry(10, 1, 10, utcFromLocal(year, 1, 22, 21));
+    PlaysThisYear::invalidate();
+    ASSERT_TRUE(query.exec(QStringLiteral(
+            "SELECT library.id FROM library "
+            "JOIN track_locations ON library.location = track_locations.id "
+            "ORDER BY andy_plays_this_year(track_locations.location) DESC, library.id "
+            "LIMIT 1")));
+    ASSERT_TRUE(query.next());
+    EXPECT_EQ(1, query.value(0).toInt());
 }

@@ -67,6 +67,12 @@ struct HistoryPlay {
 /// Pure: number of distinct days per song key within `year`.
 QHash<QString, int> countPlaysPerSong(const QList<HistoryPlay>& plays, int year);
 
+/// Install the SQLite function andy_plays_this_year(location) -> integer on
+/// `database`'s connection (same numbers as PlaysThisYear::playsFor), so the
+/// library view can SORT by the column. Returns false when this build has no
+/// direct SQLite access (LOCALECOMPARE off) - the column then stays unsortable.
+bool installSqlFunction(const QSqlDatabase& database);
+
 /// Cached "plays this year" lookup for the library column. The first call (or
 /// the first after invalidate() / a new year) runs one History query.
 class PlaysThisYear {
@@ -75,6 +81,7 @@ class PlaysThisYear {
     /// History changed - the next lookup re-reads it.
     static void invalidate();
     /// Load the History rows (non-practice) that can fall into `year`.
+    /// Read-only (safe inside the SQL function below).
     static QList<HistoryPlay> loadHistoryPlays(const QSqlDatabase& database, int year);
 
   private:

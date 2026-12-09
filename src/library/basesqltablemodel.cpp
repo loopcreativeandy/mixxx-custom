@@ -115,6 +115,10 @@ void BaseSqlTableModel::initSortColumnMapping() {
     m_columnIndexBySortColumnId[static_cast<int>(
             TrackModel::SortColumnId::LastPlayedAt)] =
             fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_LAST_PLAYED_AT);
+    // andy-custom: sortable "Plays this year" (see practiceplays::installSqlFunction).
+    m_columnIndexBySortColumnId[static_cast<int>(
+            TrackModel::SortColumnId::PlaysThisYear)] =
+            fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYS_THIS_YEAR);
     m_columnIndexBySortColumnId[static_cast<int>(
             TrackModel::SortColumnId::Rating)] =
             fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_RATING);

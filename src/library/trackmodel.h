@@ -102,6 +102,8 @@ class TrackModel {
         LyricsLine = 36,
         // andy-custom CP152: only mapped by UnsyncedTableModel.
         UnsyncedEdit = 37,
+        // andy-custom: "Plays this year" (andy_plays_this_year() SQL function).
+        PlaysThisYear = 38,
 
         // IdMax terminates the list of columns, it must be always after the last item
         IdMax,

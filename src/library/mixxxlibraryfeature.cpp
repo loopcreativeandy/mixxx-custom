@@ -12,6 +12,7 @@
 #include "library/missing_hidden/dlghidden.h"
 #include "library/missing_hidden/dlgmissing.h"
 #include "library/parser.h"
+#include "library/practiceplays.h"
 #include "library/queryutil.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
@@ -74,7 +75,9 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
             LIBRARYTABLE_COVERART_DIGEST,
             LIBRARYTABLE_COVERART_HASH,
             LIBRARYTABLE_WAVESUMMARYHEX,
-            // andy-custom CP197 (M4): NULL in the view, see BaseTrackTableModel::data().
+            // andy-custom CP197 (M4): computed by the andy_plays_this_year() SQL
+            // function (sortable); the cell itself is painted live by
+            // BaseTrackTableModel::data().
             LIBRARYTABLE_PLAYS_THIS_YEAR};
     QStringList searchColumns = {
             LIBRARYTABLE_ARTIST,
@@ -90,11 +93,18 @@ MixxxLibraryFeature::MixxxLibraryFeature(Library* pLibrary,
             LIBRARYTABLE_TRACKNUMBER,
             LIBRARYTABLE_CRATE};
 
+    // andy-custom: the SQL function makes "Plays this year" sortable. The view
+    // is TEMPORARY (this connection only), so official Mixxx never sees it.
+    const bool playsThisYearFunction =
+            mixxx::practiceplays::installSqlFunction(m_pTrackCollection->database());
     QStringList qualifiedTableColumns;
     for (const auto& col : columns) {
         if (col == LIBRARYTABLE_PLAYS_THIS_YEAR) {
-            // andy-custom CP197: no stored value, see BaseTrackTableModel::data().
-            qualifiedTableColumns.append(QStringLiteral("NULL AS ") + col);
+            // No stored value: the function counts the History (cached), or
+            // NULL when this build has no SQLite function support.
+            qualifiedTableColumns.append(playsThisYearFunction
+                            ? QStringLiteral("andy_plays_this_year(track_locations.location) AS ") + col
+                            : QStringLiteral("NULL AS ") + col);
             continue;
         }
         qualifiedTableColumns.append(mixxx::trackschema::tableForColumn(col) +

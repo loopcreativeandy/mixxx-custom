@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QSqlDriver>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTimeZone>
@@ -9,6 +10,10 @@
 #include "library/dao/playlistdao.h"
 #include "library/stemoriginal.h"
 #include "util/logger.h"
+
+#ifdef __SQLITE3__
+#include <sqlite3.h>
+#endif // __SQLITE3__
 
 namespace mixxx {
 namespace practiceplays {
@@ -19,6 +24,42 @@ const Logger kLogger("PracticePlays");
 
 /// The play day starts at 06:00 local time.
 constexpr qint64 kDayStartOffsetSecs = 6 * 3600;
+
+bool practiceTableExists(const QSqlDatabase& database) {
+    QSqlQuery query(database);
+    return query.exec(QStringLiteral(
+                   "SELECT 1 FROM sqlite_master "
+                   "WHERE type = 'table' AND name = 'andy_practice_plays'")) &&
+            query.next();
+}
+
+#ifdef __SQLITE3__
+// andy_plays_this_year(location). The user data is the Qt connection name
+// (a QString owned by SQLite, freed with the connection). Runs in the thread
+// that executes the query, i.e. the connection's own thread. The first call
+// after an invalidate() reads the History with a nested SELECT on the same
+// connection - SQLite allows that inside a function, it only reads.
+void sqlitePlaysThisYear(sqlite3_context* pContext, int argc, sqlite3_value** argv) {
+    const auto* pConnectionName = static_cast<const QString*>(sqlite3_user_data(pContext));
+    if (argc != 1 || !pConnectionName || sqlite3_value_type(argv[0]) == SQLITE_NULL) {
+        sqlite3_result_int(pContext, 0);
+        return;
+    }
+    const auto* pText = reinterpret_cast<const char*>(sqlite3_value_text(argv[0]));
+    const int bytes = sqlite3_value_bytes(argv[0]);
+    const QSqlDatabase database = QSqlDatabase::database(*pConnectionName, false);
+    if (!pText || !database.isValid()) {
+        sqlite3_result_int(pContext, 0);
+        return;
+    }
+    sqlite3_result_int(pContext,
+            PlaysThisYear::playsFor(database, QString::fromUtf8(pText, bytes)));
+}
+
+void deleteConnectionName(void* pData) {
+    delete static_cast<QString*>(pData);
+}
+#endif // __SQLITE3__
 
 } // namespace
 
@@ -147,9 +188,11 @@ QHash<QString, int> countPlaysPerSong(const QList<HistoryPlay>& plays, int year)
 
 QList<HistoryPlay> PlaysThisYear::loadHistoryPlays(const QSqlDatabase& database, int year) {
     QList<HistoryPlay> plays;
-    if (!ensureTable(database)) {
-        return plays;
-    }
+    // Read-only on purpose (no CREATE TABLE): this also runs inside the
+    // andy_plays_this_year() SQL function. No table yet = no practice plays.
+    const QString notPractice = practiceTableExists(database)
+            ? notPracticeCondition()
+            : QStringLiteral("1");
     // UTC window a little wider than the local year; playDay() decides.
     const QString from = QStringLiteral("%1-12-30").arg(year - 1);
     const QString to = QStringLiteral("%1-01-02").arg(year + 1);
@@ -165,7 +208,7 @@ QList<HistoryPlay> PlaysThisYear::loadHistoryPlays(const QSqlDatabase& database,
             "AND PlaylistTracks.pl_datetime_added >= :from "
             "AND PlaylistTracks.pl_datetime_added < :to "
             "AND %1")
-                    .arg(notPracticeCondition()));
+                    .arg(notPractice));
     query.bindValue(QStringLiteral(":setLog"), PlaylistDAO::PLHT_SET_LOG);
     query.bindValue(QStringLiteral(":from"), from);
     query.bindValue(QStringLiteral(":to"), to);
@@ -191,6 +234,40 @@ int PlaysThisYear::playsFor(const QSqlDatabase& database, const QString& locatio
         refresh(database);
     }
     return s_playsBySong.value(songKey(location), 0);
+}
+
+bool installSqlFunction(const QSqlDatabase& database) {
+#ifdef __SQLITE3__
+    if (!database.isOpen() || !database.driver()) {
+        return false;
+    }
+    const QVariant handleVariant = database.driver()->handle();
+    if (!handleVariant.isValid() || qstrcmp(handleVariant.typeName(), "sqlite3*") != 0) {
+        return false;
+    }
+    sqlite3* pHandle = *static_cast<sqlite3* const*>(handleVariant.constData());
+    if (!pHandle) {
+        return false;
+    }
+    // Not SQLITE_DETERMINISTIC: the value changes with every real play.
+    const int result = sqlite3_create_function_v2(pHandle,
+            "andy_plays_this_year",
+            1,
+            SQLITE_UTF8,
+            new QString(database.connectionName()),
+            sqlitePlaysThisYear,
+            nullptr,
+            nullptr,
+            deleteConnectionName);
+    if (result != SQLITE_OK) {
+        kLogger.warning() << "could not install andy_plays_this_year():" << result;
+        return false;
+    }
+    return true;
+#else
+    Q_UNUSED(database);
+    return false;
+#endif // __SQLITE3__
 }
 
 void PlaysThisYear::invalidate() {
