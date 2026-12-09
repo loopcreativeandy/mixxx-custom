@@ -25,6 +25,7 @@
 #include "widget/winitialglwidget.h"
 #endif
 
+#include "controllers/controllermanager.h"
 #include "controllers/keyboard/keyboardeventfilter.h"
 #include "coreservices.h"
 #include "defs_urls.h"
@@ -442,6 +443,14 @@ void MixxxMainWindow::initialize() {
         }
         return tracks;
     });
+    // CP196 (M3): Ctrl+B installed a new controller pair -> reload the mappings using it.
+    m_pBoxSync->setControllerReloader(
+            [pControllerManager = m_pCoreServices->getControllerManager()](
+                    const QStringList& paths) {
+                if (pControllerManager) {
+                    pControllerManager->reloadMappingsUsing(paths);
+                }
+            });
     // CP153: a push empties the outbox -> Unsynced view; a Ctrl+T save -> Box menu count.
     connect(m_pBoxSync.get(),
             &BoxSync::outboxChanged,

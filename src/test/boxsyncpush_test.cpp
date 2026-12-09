@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -17,6 +18,10 @@
 #include <functional>
 
 #include "library/boxsync/boxsync.h"
+#include "controllers/defs_controllers.h"
+#include "library/boxsync/incoming.h"
+#include "library/dao/playlistdao.h"
+#include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
 #include "sources/metadatasourcetaglib.h"
 #include "test/librarytest.h"
@@ -133,7 +138,10 @@ class FakeBox : public QObject {
     }
 
     static void answer(QTcpSocket* pSocket, int status, const QJsonObject& json) {
-        const QByteArray body = QJsonDocument(json).toJson(QJsonDocument::Compact);
+        // CP196: {"__raw": base64} answers raw bytes (controller files)
+        const QByteArray body = json.contains(QStringLiteral("__raw"))
+                ? QByteArray::fromBase64(json.value(QStringLiteral("__raw")).toString().toLatin1())
+                : QJsonDocument(json).toJson(QJsonDocument::Compact);
         pSocket->write("HTTP/1.1 " + QByteArray::number(status) +
                 " X\r\nContent-Type: application/json\r\nContent-Length: " +
                 QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
@@ -1017,6 +1025,258 @@ TEST_F(BoxSyncPushFlowTest, LaptopScanRemembersFirstThenSendsFileTagChanges) {
         QTest::qWait(100);
     }
     EXPECT_EQ(1, pushed.size());
+}
+
+// ---------- CP196 (M3) Clawy's playlists + controller pair (Andy 2026-12-09) ----------
+
+TEST(BoxSyncIncomingTest, NamesVersionsAndFileNames) {
+    EXPECT_EQ(QStringLiteral("Incoming/🦞 Warmup"), boxsync::incomingPlaylistName(QStringLiteral("Warmup")));
+    EXPECT_EQ(QStringLiteral("Incoming/🦞 Warmup"),
+            boxsync::incomingPlaylistName(QStringLiteral("🦞 Warmup")));
+    EXPECT_EQ(QStringLiteral("Incoming/🦞 Late-Peak"),
+            boxsync::incomingPlaylistName(QStringLiteral("Late/Peak")));
+    const auto parsed = boxsync::parseIncomingPlaylists(QJsonObject{{"playlists",
+            QJsonArray{QJsonObject{{"id", 3}, {"name", "A"}, {"tracks", QJsonArray{"x.mp3"}}},
+                    QJsonObject{{"id", 4}, {"name", ""}},
+                    QJsonObject{{"name", "no id"}}}}});
+    ASSERT_EQ(1, parsed.size());
+    EXPECT_EQ(3, parsed[0].id);
+    EXPECT_EQ(QStringList{QStringLiteral("x.mp3")}, parsed[0].relpaths);
+    EXPECT_EQ(46, boxsync::controllerVersionOf("x\n console.log(\"using version v46 \");"));
+    EXPECT_EQ(-1, boxsync::controllerVersionOf("no version"));
+    EXPECT_TRUE(boxsync::isSafeControllerFileName(QStringLiteral("akaiAPC1_CURRENT.midi.xml")));
+    EXPECT_TRUE(boxsync::isSafeControllerFileName(QStringLiteral("myController.js")));
+    EXPECT_FALSE(boxsync::isSafeControllerFileName(QStringLiteral("../myController.js")));
+    EXPECT_FALSE(boxsync::isSafeControllerFileName(QStringLiteral("evil.dll")));
+    EXPECT_FALSE(boxsync::isSafeControllerFileName(QStringLiteral(".hidden.js")));
+}
+
+TEST(BoxSyncIncomingTest, InstallBacksUpThenWritesThePair) {
+    QTemporaryDir tmp;
+    QDir dir(tmp.path());
+    QFile old(dir.filePath(QStringLiteral("myController.js")));
+    ASSERT_TRUE(old.open(QIODevice::WriteOnly));
+    old.write("using version v45");
+    old.close();
+    QString error;
+    const QStringList written = boxsync::installControllerFiles(tmp.path(),
+            {{QStringLiteral("myController.js"), QByteArrayLiteral("using version v46")},
+                    {QStringLiteral("pad.midi.xml"), QByteArrayLiteral("<xml/>")}},
+            45,
+            QDateTime(QDate(2026, 12, 9), QTime(11, 0)),
+            &error);
+    ASSERT_EQ(2, written.size()) << error.toStdString();
+    EXPECT_TRUE(written[0].endsWith(QStringLiteral("pad.midi.xml"))); // XML first
+    QFile now(dir.filePath(QStringLiteral("myController.js")));
+    ASSERT_TRUE(now.open(QIODevice::ReadOnly));
+    EXPECT_EQ(QByteArrayLiteral("using version v46"), now.readAll());
+    QFile backup(dir.filePath(
+            QStringLiteral("andy_backup/myController.js.v45-20261209-110000.bak")));
+    ASSERT_TRUE(backup.open(QIODevice::ReadOnly));
+    EXPECT_EQ(QByteArrayLiteral("using version v45"), backup.readAll());
+    // a name the box must never pick
+    EXPECT_TRUE(boxsync::installControllerFiles(tmp.path(),
+            {{QStringLiteral("../x.js"), QByteArrayLiteral("x")}},
+            46,
+            QDateTime::currentDateTime(),
+            &error)
+                        .isEmpty());
+}
+
+TEST_F(BoxSyncPushFlowTest, ClawyPlaylistsLandInIncomingAndAResendReplacesThem) {
+    QJsonArray tracks{QStringLiteral("2026/a.mp3"),
+            QStringLiteral("2026/b.mp3"),
+            QStringLiteral("2026/not-here.mp3")};
+    qint64 nextId = 7;
+    QList<QJsonArray> acks;
+    auto handler = [&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/playlists")) {
+            return {200, QJsonObject{{"playlists",
+                                 QJsonArray{QJsonObject{{"id", nextId},
+                                         {"name", "🦞 Warmup"},
+                                         {"tracks", tracks}}}}}};
+        }
+        if (r.path == QStringLiteral("/api/playlists/delivered")) {
+            acks << QJsonDocument::fromJson(r.body).object().value(QStringLiteral("ids")).toArray();
+            return {200, QJsonObject{{"delivered", 1}}};
+        }
+        return defaultAnswer(r);
+    };
+    FakeBox box(handler);
+    writeConfig(box);
+    PlaylistDAO& dao = internalCollection()->getPlaylistDAO();
+    // one of HIS playlists with the same leaf name: never touched (ours lives in Incoming/)
+    const int his = dao.createPlaylist(QStringLiteral("Warmup"));
+    dao.appendTracksToPlaylist({m_trackB->getId()}, his);
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    const int ours = dao.getPlaylistIdFromName(QStringLiteral("Incoming/🦞 Warmup"));
+    ASSERT_GE(ours, 0);
+    EXPECT_EQ((QList<TrackId>{m_trackA->getId(), m_trackB->getId()}),
+            dao.getTrackIdsInPlaylistOrder(ours));
+    ASSERT_EQ(1, acks.size());
+    EXPECT_EQ(QJsonArray{7}, acks[0]);
+    // resent with other contents → the same playlist, contents swapped
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    nextId = 8;
+    tracks = QJsonArray{QStringLiteral("2026/b.mp3")};
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_EQ(ours, dao.getPlaylistIdFromName(QStringLiteral("Incoming/🦞 Warmup")));
+    EXPECT_EQ(QList<TrackId>{m_trackB->getId()}, dao.getTrackIdsInPlaylistOrder(ours));
+    EXPECT_EQ(QList<TrackId>{m_trackB->getId()}, dao.getTrackIdsInPlaylistOrder(his));
+    ASSERT_EQ(2, acks.size());
+    // locked by Andy → left alone, still reported delivered
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    dao.setPlaylistLocked(ours, true);
+    nextId = 9;
+    tracks = QJsonArray{QStringLiteral("2026/a.mp3")};
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_EQ(QList<TrackId>{m_trackB->getId()}, dao.getTrackIdsInPlaylistOrder(ours));
+    ASSERT_EQ(3, acks.size());
+    EXPECT_EQ(QJsonArray{9}, acks[2]);
+}
+
+namespace {
+
+QPair<int, QJsonObject> controllerBox(const Request& r, int version, const QByteArray& js) {
+    const QByteArray xml = QByteArrayLiteral("<MixxxControllerPreset/>");
+    if (r.path == QStringLiteral("/api/controller")) {
+        auto file = [](const QString& name, const QByteArray& data) {
+            return QJsonObject{{"name", name},
+                    {"size", data.size()},
+                    {"sha256",
+                            QString::fromLatin1(QCryptographicHash::hash(
+                                    data, QCryptographicHash::Sha256)
+                                                        .toHex())}};
+        };
+        return {200, QJsonObject{{"version", version},
+                             {"files", QJsonArray{file(QStringLiteral("pad.midi.xml"), xml),
+                                               file(QStringLiteral("myController.js"), js)}}}};
+    }
+    if (r.path == QStringLiteral("/api/controller/myController.js")) {
+        return {200, QJsonObject{{"__raw", QString::fromLatin1(js.toBase64())}}};
+    }
+    if (r.path == QStringLiteral("/api/controller/pad.midi.xml")) {
+        return {200, QJsonObject{{"__raw", QString::fromLatin1(xml.toBase64())}}};
+    }
+    return defaultAnswer(r);
+}
+
+} // namespace
+
+TEST_F(BoxSyncPushFlowTest, NewerControllerIsOfferedTickedAndInstalled) {
+    const QByteArray js = QByteArrayLiteral("console.log(\"using version v47 \");");
+    FakeBox box([&js](const Request& r) { return controllerBox(r, 47, js); });
+    writeConfig(box);
+    const QDir mappings(userMappingsPath(config()));
+    ASSERT_TRUE(QDir().mkpath(mappings.absolutePath()));
+    QFile local(mappings.filePath(QStringLiteral("myController.js")));
+    ASSERT_TRUE(local.open(QIODevice::WriteOnly));
+    local.write("using version v46");
+    local.close();
+    QStringList reloaded;
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.setControllerReloader([&reloaded](const QStringList& paths) { reloaded = paths; });
+    sync.start();
+    QPushButton* pLoad = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&pLoad] {
+                pLoad = visibleButton(QStringLiteral("Load"));
+                return pLoad != nullptr;
+            },
+            10000)); // nothing else changed on the box: asked for the controller alone
+    QCheckBox* pCheck = nullptr;
+    for (QWidget* pTop : QApplication::topLevelWidgets()) {
+        for (QCheckBox* pBox : pTop->findChildren<QCheckBox*>()) {
+            if (pBox->isVisible() && pBox->text().contains(QStringLiteral("controller v47"))) {
+                pCheck = pBox;
+            }
+        }
+    }
+    ASSERT_NE(nullptr, pCheck);
+    EXPECT_TRUE(pCheck->isChecked());
+    EXPECT_TRUE(pCheck->text().contains(QStringLiteral("v46")));
+    pLoad->click();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    QFile now(mappings.filePath(QStringLiteral("myController.js")));
+    ASSERT_TRUE(now.open(QIODevice::ReadOnly));
+    EXPECT_EQ(js, now.readAll());
+    EXPECT_TRUE(QFile::exists(mappings.filePath(QStringLiteral("pad.midi.xml"))));
+    EXPECT_EQ(1,
+            QDir(mappings.filePath(QStringLiteral("andy_backup")))
+                    .entryList({QStringLiteral("myController.js.v46-*.bak")})
+                    .size());
+    EXPECT_EQ(2, reloaded.size());
+}
+
+TEST_F(BoxSyncPushFlowTest, ControllerUntickedOrSameVersionIsLeftAlone) {
+    const QByteArray js = QByteArrayLiteral("using version v47");
+    FakeBox box([&js](const Request& r) { return controllerBox(r, 47, js); });
+    writeConfig(box);
+    const QDir mappings(userMappingsPath(config()));
+    ASSERT_TRUE(QDir().mkpath(mappings.absolutePath()));
+    QFile local(mappings.filePath(QStringLiteral("myController.js")));
+    ASSERT_TRUE(local.open(QIODevice::WriteOnly));
+    local.write("using version v46");
+    local.close();
+    int reloads = 0;
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.setControllerReloader([&reloads](const QStringList&) { ++reloads; });
+        sync.start();
+        QPushButton* pLoad = nullptr;
+        ASSERT_TRUE(QTest::qWaitFor(
+                [&pLoad] {
+                    pLoad = visibleButton(QStringLiteral("Load"));
+                    return pLoad != nullptr;
+                },
+                10000));
+        for (QWidget* pTop : QApplication::topLevelWidgets()) {
+            for (QCheckBox* pBox : pTop->findChildren<QCheckBox*>()) {
+                if (pBox->isVisible() && pBox->text().contains(QStringLiteral("controller"))) {
+                    pBox->setChecked(false);
+                }
+            }
+        }
+        pLoad->click();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_EQ(0, reloads);
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/controller/myController.js")));
+    // same version on both sides: no question at all
+    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        pWidget->close();
+    }
+    ASSERT_TRUE(local.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    local.write("using version v47");
+    local.close();
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+        EXPECT_EQ(nullptr, visibleButton(QStringLiteral("Load")));
+    }
 }
 
 } // namespace

@@ -129,6 +129,10 @@ ControllerManager::ControllerManager(UserSettingsPointer pConfig)
             &ControllerManager::requestRescanDevices,
             this,
             &ControllerManager::slotRescanDevices);
+    connect(this,
+            &ControllerManager::requestReloadMappings,
+            this,
+            &ControllerManager::slotReloadMappings);
     connect(this, &ControllerManager::requestShutdown, this, &ControllerManager::slotShutdown);
 
     // Signal that we should run slotInitialize once our event loop has started
@@ -470,6 +474,40 @@ void ControllerManager::closeController(Controller* pController) {
 
 // This needs to be called in a Qt::BlockingQueuedConnection so that the
 // signaling thread can't alter the LegacyControllerMapping during applying
+void ControllerManager::slotReloadMappings(const QStringList& paths) {
+    // andy-custom CP196 (M3): Ctrl+B replaced the controller XML + script on disk.
+    QSet<QString> changed;
+    for (const QString& path : paths) {
+        changed.insert(QFileInfo(path).absoluteFilePath());
+    }
+    const QList<Controller*> controllers = getControllers();
+    for (Controller* pController : controllers) {
+        const std::shared_ptr<LegacyControllerMapping> pOld = pController->getMapping();
+        if (!pOld || !pController->isOpen()) {
+            continue;
+        }
+        bool uses = changed.contains(QFileInfo(pOld->filePath()).absoluteFilePath());
+        for (const auto& script : pOld->getScriptFiles()) {
+            uses = uses || changed.contains(script.file.absoluteFilePath());
+        }
+        if (!uses) {
+            continue;
+        }
+        std::shared_ptr<LegacyControllerMapping> pMapping =
+                LegacyControllerMappingFileHandler::loadMapping(
+                        QFileInfo(pOld->filePath()), resourceMappingsPath(m_pConfig));
+        if (!pMapping) {
+            qWarning() << "CP196: could not load the new mapping" << pOld->filePath()
+                       << "- keeping the running one";
+            continue;
+        }
+        pMapping->loadSettings(m_pConfig, pController->getName());
+        qInfo() << "CP196: reloading the mapping of" << pController->getName() << "from"
+                << pOld->filePath();
+        slotApplyMapping(pController, std::move(pMapping), true);
+    }
+}
+
 void ControllerManager::slotApplyMapping(Controller* pController,
         std::shared_ptr<LegacyControllerMapping> pMapping,
         bool bEnabled) {

@@ -1,0 +1,253 @@
+#include "library/boxsync/incoming.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSqlError>
+#include <QSqlQuery>
+
+#include "library/boxsync/boxsync.h"
+#include "library/dao/playlistdao.h"
+#include "library/trackcollection.h"
+#include "library/trackcollectionmanager.h"
+#include "track/track.h"
+#include "track/trackref.h"
+#include "util/logger.h"
+
+namespace {
+
+const mixxx::Logger kLogger("BoxSyncIncoming");
+
+const QString kFolder = QStringLiteral("Incoming");
+const QString kLobster = QStringLiteral("🦞");
+
+bool ensureTable(const QSqlDatabase& db, QString* pError) {
+    QSqlQuery query(db);
+    // INTEGER PRIMARY KEY = the rowid, no sqlite_autoindex_* without the andy_ prefix.
+    if (!query.exec(QStringLiteral(
+                "CREATE TABLE IF NOT EXISTS andy_incoming_playlists ("
+                "playlist_id INTEGER PRIMARY KEY, "
+                "box_name TEXT NOT NULL, "
+                "updated_at TEXT NOT NULL)"))) {
+        *pError = query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+/// Our playlist for that box name, or -1.
+int ownPlaylistId(const QSqlDatabase& db, const QString& boxName) {
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+            "SELECT playlist_id FROM andy_incoming_playlists WHERE box_name = :name "
+            "ORDER BY updated_at DESC"));
+    query.bindValue(QStringLiteral(":name"), boxName);
+    if (!query.exec() || !query.next()) {
+        return -1;
+    }
+    return query.value(0).toInt();
+}
+
+void rememberOwnPlaylist(const QSqlDatabase& db, const QString& boxName, int playlistId) {
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral("DELETE FROM andy_incoming_playlists WHERE box_name = :name "
+                                 "OR playlist_id = :id"));
+    query.bindValue(QStringLiteral(":name"), boxName);
+    query.bindValue(QStringLiteral(":id"), playlistId);
+    query.exec();
+    query.prepare(QStringLiteral(
+            "INSERT INTO andy_incoming_playlists (playlist_id, box_name, updated_at) "
+            "VALUES (:id, :name, :time)"));
+    query.bindValue(QStringLiteral(":id"), playlistId);
+    query.bindValue(QStringLiteral(":name"), boxName);
+    query.bindValue(QStringLiteral(":time"),
+            QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    if (!query.exec()) {
+        kLogger.warning() << "could not remember incoming playlist" << boxName << ":"
+                          << query.lastError().text();
+    }
+}
+
+QString cleanBoxName(QString name) {
+    name = name.trimmed();
+    if (name.startsWith(kLobster)) {
+        name = name.mid(kLobster.size()).trimmed();
+    }
+    name.replace(QChar('/'), QChar('-'));
+    name.replace(QChar('\\'), QChar('-'));
+    return name.simplified().left(120);
+}
+
+} // namespace
+
+QList<boxsync::IncomingPlaylist> boxsync::parseIncomingPlaylists(const QJsonObject& answer) {
+    QList<IncomingPlaylist> out;
+    for (const auto& value : answer.value(QStringLiteral("playlists")).toArray()) {
+        const QJsonObject obj = value.toObject();
+        IncomingPlaylist playlist;
+        playlist.id = obj.value(QStringLiteral("id")).toInteger();
+        playlist.name = cleanBoxName(obj.value(QStringLiteral("name")).toString());
+        for (const auto& relpath : obj.value(QStringLiteral("tracks")).toArray()) {
+            playlist.relpaths << relpath.toString();
+        }
+        if (playlist.id > 0 && !playlist.name.isEmpty()) {
+            out << playlist;
+        }
+    }
+    return out;
+}
+
+QString boxsync::incomingPlaylistName(const QString& boxName) {
+    return kFolder + QChar('/') + kLobster + QChar(' ') + cleanBoxName(boxName);
+}
+
+boxsync::IncomingImport boxsync::importIncomingPlaylists(
+        TrackCollectionManager* pTrackCollectionManager,
+        const QString& libraryRoot,
+        const QList<IncomingPlaylist>& playlists) {
+    IncomingImport result;
+    if (playlists.isEmpty()) {
+        return result;
+    }
+    TrackCollection* pCollection = pTrackCollectionManager->internalCollection();
+    const QSqlDatabase db = pCollection->database();
+    if (!ensureTable(db, &result.problem)) {
+        kLogger.warning() << "andy_incoming_playlists:" << result.problem;
+        return result;
+    }
+    PlaylistDAO& dao = pCollection->getPlaylistDAO();
+    for (const IncomingPlaylist& incoming : playlists) {
+        QList<TrackId> trackIds;
+        for (const QString& relpath : incoming.relpaths) {
+            const QString path = localPathInside(libraryRoot, relpath);
+            if (path.isEmpty() || !QFileInfo::exists(path)) {
+                ++result.missingTracks;
+                continue;
+            }
+            const TrackPointer pTrack =
+                    pTrackCollectionManager->getOrAddTrack(TrackRef::fromFilePath(path));
+            if (!pTrack || !pTrack->getId().isValid()) {
+                ++result.missingTracks;
+                continue;
+            }
+            trackIds << pTrack->getId();
+        }
+        const int ownId = ownPlaylistId(db, incoming.name);
+        if (ownId >= 0 && dao.playlistExists(ownId) &&
+                dao.getHiddenType(ownId) == PlaylistDAO::PLHT_NOT_HIDDEN) {
+            const QString shownName = dao.getPlaylistName(ownId);
+            if (dao.isPlaylistLocked(ownId)) {
+                result.locked << shownName;
+                result.delivered << incoming.id;
+                continue;
+            }
+            // Same playlist, contents swapped (it may have been renamed or moved since).
+            QList<int> positions;
+            const int count = dao.tracksInPlaylist(ownId);
+            for (int position = 1; position <= count; ++position) {
+                positions << position;
+            }
+            if (!positions.isEmpty()) {
+                dao.removeTracksFromPlaylist(ownId, positions);
+            }
+            if (!trackIds.isEmpty() && !dao.appendTracksToPlaylist(trackIds, ownId)) {
+                kLogger.warning() << "could not fill incoming playlist" << shownName;
+                continue; // not delivered: tried again next sync
+            }
+            rememberOwnPlaylist(db, incoming.name, ownId);
+            result.replaced << shownName;
+            result.delivered << incoming.id;
+            continue;
+        }
+        QString name = incomingPlaylistName(incoming.name);
+        // Taken by one of his own playlists → "… (2)"; his is never touched.
+        const int newId = dao.createUniquePlaylist(&name);
+        if (newId < 0) {
+            kLogger.warning() << "could not create incoming playlist" << name;
+            continue;
+        }
+        if (!trackIds.isEmpty() && !dao.appendTracksToPlaylist(trackIds, newId)) {
+            kLogger.warning() << "could not fill incoming playlist" << name;
+        }
+        rememberOwnPlaylist(db, incoming.name, newId);
+        result.created << name;
+        result.delivered << incoming.id;
+    }
+    kLogger.info() << "incoming playlists: created" << result.created << "replaced"
+                   << result.replaced << "locked" << result.locked << "missing tracks"
+                   << result.missingTracks;
+    return result;
+}
+
+int boxsync::controllerVersionOf(const QByteArray& script) {
+    static const QRegularExpression kVersion(QStringLiteral("using version v(\\d+)"));
+    int best = -1;
+    auto it = kVersion.globalMatch(QString::fromUtf8(script));
+    while (it.hasNext()) {
+        best = std::max(best, it.next().captured(1).toInt());
+    }
+    return best;
+}
+
+bool boxsync::isSafeControllerFileName(const QString& name) {
+    static const QRegularExpression kName(
+            QStringLiteral("^[A-Za-z0-9_.-]+\\.(midi\\.xml|js)$"));
+    return !name.startsWith(QChar('.')) && kName.match(name).hasMatch();
+}
+
+QStringList boxsync::installControllerFiles(const QString& mappingsDir,
+        const QHash<QString, QByteArray>& files,
+        int oldVersion,
+        const QDateTime& time,
+        QString* pError) {
+    QDir dir(mappingsDir);
+    const QDir backupDir(dir.filePath(QStringLiteral("andy_backup")));
+    if (!QDir().mkpath(dir.absolutePath()) || !QDir().mkpath(backupDir.absolutePath())) {
+        *pError = QObject::tr("cannot create %1").arg(backupDir.absolutePath());
+        return {};
+    }
+    QStringList names = files.keys();
+    for (const QString& name : std::as_const(names)) {
+        if (!isSafeControllerFileName(name)) {
+            *pError = QObject::tr("refused file name %1").arg(name);
+            return {};
+        }
+    }
+    // XML first, script last: the script watcher reloads it the moment it changes.
+    std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) {
+        const bool aJs = a.endsWith(QStringLiteral(".js"));
+        const bool bJs = b.endsWith(QStringLiteral(".js"));
+        return aJs != bJs ? bJs : a < b;
+    });
+    const QString stamp = QStringLiteral("v%1-%2").arg(
+            oldVersion >= 0 ? QString::number(oldVersion) : QStringLiteral("unknown"),
+            time.toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    for (const QString& name : std::as_const(names)) {
+        const QString target = dir.filePath(name);
+        if (!QFile::exists(target)) {
+            continue;
+        }
+        const QString backup = backupDir.filePath(name + QChar('.') + stamp + ".bak");
+        QFile::remove(backup);
+        if (!QFile::copy(target, backup)) {
+            *pError = QObject::tr("could not back up %1").arg(name);
+            return {};
+        }
+    }
+    QStringList written;
+    for (const QString& name : std::as_const(names)) {
+        const QString target = dir.filePath(name);
+        QSaveFile file(target);
+        const QByteArray& data = files.value(name);
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() ||
+                !file.commit()) {
+            *pError = QObject::tr("could not write %1").arg(target);
+            return {};
+        }
+        written << QFileInfo(target).absoluteFilePath();
+    }
+    return written;
+}

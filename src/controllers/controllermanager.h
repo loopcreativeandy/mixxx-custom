@@ -53,12 +53,21 @@ class ControllerManager : public QObject {
     /// Controller pointers, and it does exactly that.
     void rescanDevices() { emit requestRescanDevices(); };
 
+    /// andy-custom CP196 (M3): files of a mapping were replaced on disk (Ctrl+B installed
+    /// a new controller version). Every open controller whose mapping XML or one of its
+    /// scripts is among `paths` loads its mapping again from disk and is re-applied.
+    /// Controller objects survive (unlike rescanDevices()), so nobody has to drop pointers.
+    void reloadMappingsUsing(const QStringList& paths) {
+        emit requestReloadMappings(paths);
+    };
+
     static QList<QString> getMappingPaths(UserSettingsPointer pConfig);
 
   signals:
     void devicesChanged();
     void requestSetUpDevices();
     void requestRescanDevices();
+    void requestReloadMappings(const QStringList& paths);
     void requestShutdown();
     void requestInitialize();
     void mappingApplied(bool applied);
@@ -78,6 +87,8 @@ class ControllerManager : public QObject {
     void slotSetUpDevices();
     /// Re-enumerate all controller APIs, then run slotSetUpDevices().
     void slotRescanDevices();
+    /// CP196: see reloadMappingsUsing().
+    void slotReloadMappings(const QStringList& paths);
     void slotShutdown();
     /// Calls poll() on all devices that have isPolling() true.
     void slotPollDevices();

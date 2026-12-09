@@ -39,6 +39,7 @@
 #include <cmath>
 #include <limits>
 
+#include "controllers/defs_controllers.h"
 #include "library/bpmapproval/bpmapproval.h"
 #include "library/stemoriginal.h"
 #include "library/stempairfollower.h"
@@ -839,6 +840,16 @@ void BoxSync::start() {
     m_startBackupResult.clear();
     m_startBackupSha.clear();
     m_backupFailed = false;
+    m_incoming = boxsync::IncomingImport{};
+    m_incomingProblem.clear();
+    m_controllerOffer = false;
+    m_installController = false;
+    m_controllerBoxVersion = -1;
+    m_controllerLocalVersion = -1;
+    m_controllerFiles.clear();
+    m_controllerData.clear();
+    m_controllerIndex = 0;
+    m_controllerResult.clear();
     m_pushQueue.clear();
     m_outboxById.clear();
     m_pushIndex = 0;
@@ -1703,6 +1714,56 @@ void BoxSync::fetchChanges(qint64 since) {
         }
         kLogger.info() << m_songs.size() << "changed songs since rev" << m_lastRev
                        << "→ box rev" << m_serverRev;
+        fetchControllerInfo(); // CP196: a newer controller joins the pull question
+    });
+}
+
+// ---------- CP196 (M3) controller pair + Clawy's playlists ----------
+
+void BoxSync::fetchControllerInfo() {
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/controller")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            // older box server (404) or a hiccup: no controller offer this time
+            kLogger.info() << "controller info not available:" << status << pReply->errorString();
+            planPull();
+            return;
+        }
+        const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
+        m_controllerBoxVersion = obj.value(QStringLiteral("version")).toInt(-1);
+        QString scriptName;
+        for (const auto& value : obj.value(QStringLiteral("files")).toArray()) {
+            const QJsonObject f = value.toObject();
+            const QString name = f.value(QStringLiteral("name")).toString();
+            const QByteArray sha = f.value(QStringLiteral("sha256")).toString().toLatin1().toLower();
+            const qint64 size = static_cast<qint64>(f.value(QStringLiteral("size")).toDouble(-1));
+            if (!boxsync::isSafeControllerFileName(name) || sha.size() != 64 || size < 0 ||
+                    size > (4LL << 20)) {
+                continue; // nothing the box says picks a path
+            }
+            if (name.endsWith(QStringLiteral(".js"))) {
+                scriptName = name;
+            }
+            m_controllerFiles.append(SideFile{name, QString(), sha, size});
+        }
+        if (m_controllerBoxVersion <= 0 || scriptName.isEmpty()) {
+            m_controllerFiles.clear();
+            planPull();
+            return;
+        }
+        QFile local(QDir(userMappingsPath(m_pConfig)).filePath(scriptName));
+        m_controllerLocalVersion = local.open(QIODevice::ReadOnly)
+                ? boxsync::controllerVersionOf(local.readAll())
+                : -1;
+        // Andy (Q3b): only when the box has a NEWER version.
+        m_controllerOffer = m_controllerLocalVersion < m_controllerBoxVersion;
+        kLogger.info() << "controller: box v" << m_controllerBoxVersion << "this computer v"
+                       << m_controllerLocalVersion << (m_controllerOffer ? "→ offered" : "");
         planPull();
     });
 }
@@ -1753,7 +1814,7 @@ void BoxSync::planPull() {
     if (m_echoSongs > 0) {
         kLogger.info() << m_echoSongs << "own edit(s) came back from the box, not offered";
     }
-    if (m_pullTagSongs == 0 && m_downloads.isEmpty()) {
+    if (m_pullTagSongs == 0 && m_downloads.isEmpty() && !m_controllerOffer) {
         startUploadCheck(); // nothing new on the box (or only our own edits): no question
         return;
     }
@@ -1766,9 +1827,19 @@ void BoxSync::planPull() {
         message = tr("This computer → box: %n tag edit(s) sent.", "", m_push.confirmed.size()) +
                 QChar('\n');
     }
-    message += tr("Box → this computer: the box has changes made elsewhere. What should be "
-                  "loaded now?");
+    message += (m_pullTagSongs == 0 && m_downloads.isEmpty())
+            ? tr("Box → this computer: a new controller version is on the box.")
+            : tr("Box → this computer: the box has changes made elsewhere. What should be "
+                 "loaded now?");
     ensureDialog();
+    // CP196 (Andy Q3b/c): ticked by default, so he notices his files get replaced.
+    m_pControllerCheck->setText(m_controllerLocalVersion >= 0
+                    ? tr("Install controller v%1 + reload (replaces your v%2, a backup is kept)")
+                              .arg(m_controllerBoxVersion)
+                              .arg(m_controllerLocalVersion)
+                    : tr("Install controller v%1 + reload (a backup of your files is kept)")
+                              .arg(m_controllerBoxVersion));
+    m_pControllerCheck->setChecked(true);
     m_pPullTagsCheck->setText(
             tr("Tags changed on the box: %n song(s) on this computer", "", m_pullTagSongs) +
             tr(" (+ tag list, similarity and lyrics data if they changed)"));
@@ -1871,6 +1942,8 @@ void BoxSync::applyBatch() {
 
 void BoxSync::acceptDownloads() {
     if (m_state == State::AwaitingPullChoice) {
+        m_installController =
+                m_controllerOffer && m_pControllerCheck && m_pControllerCheck->isChecked();
         m_pullTags = m_pPullTagsCheck && m_pPullTagsCheck->isChecked();
         const bool files = m_pPullFilesCheck && m_pPullFilesCheck->isChecked();
         if (!files && !m_downloads.isEmpty()) {
@@ -1909,6 +1982,7 @@ void BoxSync::acceptDownloads() {
 void BoxSync::onSecondaryButton() {
     if (m_state == State::AwaitingPullChoice) {
         // "Not now": nothing from the box this time - tags and songs asked again next sync.
+        m_installController = false; // CP196: the controller is offered again too
         m_pullTags = false;
         m_pullDeclined = true;
         m_declinedDownloads = static_cast<int>(m_downloads.size());
@@ -2209,7 +2283,7 @@ void BoxSync::startSideFiles() {
             if (status != 404) {
                 ++m_failedSideFiles;
             }
-            backupDatabase();
+            startIncoming();
             return;
         }
         const QJsonArray files = QJsonDocument::fromJson(pReply->readAll())
@@ -2244,7 +2318,7 @@ void BoxSync::startSideFiles() {
 
 void BoxSync::downloadSideFileNext() {
     if (m_sideFileIndex >= m_sideFiles.size()) {
-        backupDatabase();
+        startIncoming(); // CP196
         return;
     }
     const SideFile sf = m_sideFiles.at(m_sideFileIndex);
@@ -2293,6 +2367,119 @@ void BoxSync::downloadSideFileNext() {
             }
         }
         downloadSideFileNext();
+    });
+}
+
+void BoxSync::startIncoming() {
+    setState(State::SideFiles, tr("Checking for playlists from Clawy…"));
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/playlists")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            if (status != 404) { // 404 = older box server: nothing to say
+                m_incomingProblem = pReply->errorString();
+            }
+            installControllerNext();
+            return;
+        }
+        const QList<boxsync::IncomingPlaylist> playlists = boxsync::parseIncomingPlaylists(
+                QJsonDocument::fromJson(pReply->readAll()).object());
+        m_incoming = boxsync::importIncomingPlaylists(
+                m_pTrackCollectionManager, m_libraryRoot, playlists);
+        if (!m_incoming.problem.isEmpty()) {
+            m_incomingProblem = m_incoming.problem;
+        }
+        if (m_incoming.delivered.isEmpty()) {
+            installControllerNext();
+            return;
+        }
+        QJsonArray ids;
+        for (const qint64 id : std::as_const(m_incoming.delivered)) {
+            ids.append(id);
+        }
+        QNetworkRequest ack(QUrl(m_baseUrl + QStringLiteral("/api/playlists/delivered")));
+        ack.setRawHeader("Authorization", "Bearer " + m_token);
+        ack.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        ack.setTransferTimeout(kStallTimeoutMs);
+        QNetworkReply* pAck = m_pNetwork->post(
+                ack, QJsonDocument(QJsonObject{{"ids", ids}}).toJson(QJsonDocument::Compact));
+        connect(pAck, &QNetworkReply::finished, this, [this, pAck] {
+            pAck->deleteLater();
+            if (pAck->error() != QNetworkReply::NoError) {
+                // they come again next sync and replace the same playlists: harmless
+                kLogger.warning() << "playlists/delivered failed:" << pAck->errorString();
+            }
+            installControllerNext();
+        });
+    });
+}
+
+void BoxSync::installControllerNext() {
+    if (!m_installController) {
+        if (m_controllerOffer && m_controllerResult.isEmpty()) {
+            m_controllerResult = tr("controller v%1 not installed, offered again next sync")
+                                         .arg(m_controllerBoxVersion);
+        }
+        backupDatabase();
+        return;
+    }
+    if (m_controllerIndex >= m_controllerFiles.size()) {
+        m_installController = false; // (once)
+        QString error;
+        const QString dir = userMappingsPath(m_pConfig);
+        const QStringList written = boxsync::installControllerFiles(dir,
+                m_controllerData,
+                m_controllerLocalVersion,
+                QDateTime::currentDateTime(),
+                &error);
+        if (written.isEmpty()) {
+            m_controllerResult = tr("controller v%1 NOT installed: %2, offered again next sync")
+                                         .arg(m_controllerBoxVersion)
+                                         .arg(error);
+        } else {
+            if (m_controllerReloader) {
+                m_controllerReloader(written);
+            }
+            m_controllerResult = tr("controller v%1 installed and reloaded (your old files: "
+                                    "controllers/andy_backup)")
+                                         .arg(m_controllerBoxVersion);
+            kLogger.info() << "controller v" << m_controllerBoxVersion << "installed:" << written;
+        }
+        m_controllerData.clear();
+        backupDatabase();
+        return;
+    }
+    const SideFile cf = m_controllerFiles.at(m_controllerIndex);
+    setState(State::SideFiles, tr("Downloading controller v%1…").arg(m_controllerBoxVersion));
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/controller/") + cf.name));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, cf] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray data = pReply->readAll();
+        const QByteArray gotSha =
+                QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex();
+        if (pReply->error() != QNetworkReply::NoError || status != 200 || gotSha != cf.sha256) {
+            kLogger.warning() << "controller download failed:" << cf.name << status
+                              << pReply->errorString();
+            // all or nothing: never install half a pair
+            m_installController = false;
+            m_controllerData.clear();
+            m_controllerResult = tr("controller v%1 NOT installed (download failed), offered "
+                                    "again next sync")
+                                         .arg(m_controllerBoxVersion);
+            backupDatabase();
+            return;
+        }
+        m_controllerData.insert(cf.name, data);
+        ++m_controllerIndex;
+        installControllerNext();
     });
 }
 
@@ -2410,7 +2597,8 @@ void BoxSync::finish() {
         if (m_pullTags) {
             startSideFiles();
         } else {
-            backupDatabase(); // CP153: "nothing from the box" also skips the side files
+            startIncoming(); // CP153: "nothing from the box" skips the side files (CP196:
+                             // Clawy's playlists still come - he asked for them straight in)
         }
         return;
     }
@@ -2574,6 +2762,28 @@ void BoxSync::finish() {
     if (m_failedSideFiles > 0) {
         fromBox << tr("%n side file(s) failed, retried next sync", "", m_failedSideFiles);
     }
+    // CP196 (M3): Clawy's playlists + the controller.
+    if (!m_incoming.created.isEmpty()) {
+        fromBox << tr("new playlist(s) from Clawy: %1").arg(m_incoming.created.join(QStringLiteral(", ")));
+    }
+    if (!m_incoming.replaced.isEmpty()) {
+        fromBox << tr("playlist(s) from Clawy updated: %1")
+                           .arg(m_incoming.replaced.join(QStringLiteral(", ")));
+    }
+    if (!m_incoming.locked.isEmpty()) {
+        fromBox << tr("locked, so NOT updated: %1").arg(m_incoming.locked.join(QStringLiteral(", ")));
+    }
+    if (m_incoming.missingTracks > 0) {
+        fromBox << tr("%n playlist song(s) not on this computer (left out)",
+                "",
+                m_incoming.missingTracks);
+    }
+    if (!m_incomingProblem.isEmpty()) {
+        fromBox << tr("playlists from Clawy not loaded: %1").arg(m_incomingProblem);
+    }
+    if (!m_controllerResult.isEmpty()) {
+        fromBox << m_controllerResult;
+    }
     if (!m_startBackupResult.isEmpty()) {
         toBox << m_startBackupResult;
     }
@@ -2602,7 +2812,9 @@ void BoxSync::finish() {
             m_uploaded == 0 && m_uploadDuplicates == 0 && m_uploadExisting == 0 &&
             m_failedUploads == 0 && m_declinedUploads == 0 && m_sideFilesUpdated.isEmpty() &&
             m_sideFilesParked.isEmpty() && m_failedSideFiles == 0 && !m_backupFailed &&
-            m_bpmKeyProblem.isEmpty() && m_laptopProblem.isEmpty();
+            m_bpmKeyProblem.isEmpty() && m_laptopProblem.isEmpty() &&
+            m_incoming.delivered.isEmpty() && m_incomingProblem.isEmpty() &&
+            m_controllerResult.isEmpty();
     const bool quiet = m_quiet;
     m_quiet = false;
     if (nothingChanged && quiet) {
@@ -2655,6 +2867,7 @@ void BoxSync::ensureDialog() {
     m_pDownloadButton->setDefault(true);
     m_pPullTagsCheck = new QCheckBox(pDialog);
     m_pPullFilesCheck = new QCheckBox(pDialog);
+    m_pControllerCheck = new QCheckBox(pDialog);
     m_pSummaryDetailLabel = new QLabel(pDialog);
     m_pSummaryDetailLabel->setWordWrap(true);
     m_pSummaryDetailLabel->setTextInteractionFlags(kSelectable);
@@ -2670,6 +2883,7 @@ void BoxSync::ensureDialog() {
     pLayout->addWidget(m_pStatusLabel);
     pLayout->addWidget(m_pPullTagsCheck);
     pLayout->addWidget(m_pPullFilesCheck);
+    pLayout->addWidget(m_pControllerCheck);
     pLayout->addWidget(m_pProgress);
     pLayout->addWidget(m_pDetailLabel);
     pLayout->addWidget(m_pSummaryDetailLabel);
@@ -2769,8 +2983,12 @@ void BoxSync::updateUi() {
         m_pDownloadButton->setText(m_state == State::AwaitingUploadConsent
                         ? tr("Upload")
                         : (m_state == State::AwaitingPullChoice ? tr("Load") : tr("Download")));
-        m_pPullTagsCheck->setVisible(m_state == State::AwaitingPullChoice);
-        m_pPullFilesCheck->setVisible(m_state == State::AwaitingPullChoice);
+        // CP196: a controller-only question shows just the controller tick box.
+        const bool pullRows = m_state == State::AwaitingPullChoice &&
+                (m_pullTagSongs > 0 || !m_downloads.isEmpty());
+        m_pPullTagsCheck->setVisible(pullRows);
+        m_pPullFilesCheck->setVisible(pullRows);
+        m_pControllerCheck->setVisible(m_state == State::AwaitingPullChoice && m_controllerOffer);
         if (m_state != State::Done && m_state != State::Failed) {
             m_pSummaryDetailLabel->setVisible(false);
         }

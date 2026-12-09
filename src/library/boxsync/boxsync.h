@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <functional>
 
+#include "library/boxsync/incoming.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 
@@ -260,6 +261,10 @@ class BoxSync : public QObject {
     void setLoadedTracksProvider(std::function<TrackPointerList()> provider) {
         m_loadedTracksProvider = std::move(provider);
     }
+    /// CP196 (M3): reloads the controller mappings that use the given (just replaced) files.
+    void setControllerReloader(std::function<void(const QStringList&)> reloader) {
+        m_controllerReloader = std::move(reloader);
+    }
 
   public slots:
     /// Starts a sync (or just shows the dialog if one is running).
@@ -362,6 +367,9 @@ class BoxSync : public QObject {
     /// anything from the box touches the DB (a failure stops the sync there);
     /// at the end only uploaded when the sync changed the DB since then.
     void backupDatabase(bool atStart = false);
+    void fetchControllerInfo();   // CP196: before the pull question
+    void startIncoming();         // CP196: Clawy's playlist queue, then the controller
+    void installControllerNext(); // CP196: download the pair, back up, install, reload
     QString sideFileLocalPath(const QString& name, const QString& target) const;
     /// Swaps in side files parked as *.boxsync-new by an earlier sync (locked then).
     void applyPendingSideFiles();
@@ -467,6 +475,18 @@ class BoxSync : public QObject {
     QString m_startBackupResult; // N1: summary line for the backup at the start
     QByteArray m_startBackupSha; // N1: the DB as it was at the start (end backup only if changed)
     bool m_backupFailed = false;
+    // CP196 (M3) playlists from Clawy + controller pair
+    boxsync::IncomingImport m_incoming;
+    QString m_incomingProblem;
+    std::function<void(const QStringList&)> m_controllerReloader;
+    bool m_controllerOffer = false;   // the box has a newer controller version
+    bool m_installController = false; // ticked + "Load"
+    int m_controllerBoxVersion = -1;
+    int m_controllerLocalVersion = -1;
+    QList<SideFile> m_controllerFiles; // name, sha256, size (localPath unused)
+    QHash<QString, QByteArray> m_controllerData;
+    int m_controllerIndex = 0;
+    QString m_controllerResult; // summary line
 
     // ui
     QPointer<QDialog> m_pDialog;
@@ -478,6 +498,7 @@ class BoxSync : public QObject {
     QPointer<QPushButton> m_pDownloadButton;
     QPointer<QCheckBox> m_pPullTagsCheck;
     QPointer<QCheckBox> m_pPullFilesCheck;
+    QPointer<QCheckBox> m_pControllerCheck; // CP196: "Install controller vNN + reload"
     QPointer<QLabel> m_pSummaryDetailLabel; // CP153: box warnings / unconfirmed edits after a sync
     QPointer<QMenuBar> m_pMenuBar;
     QPointer<QMenu> m_pMenu;
