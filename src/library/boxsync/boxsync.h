@@ -17,6 +17,7 @@
 #include "track/track_decl.h"
 
 class QCheckBox;
+class QPlainTextEdit;
 class QDialog;
 class QFile;
 class QLabel;
@@ -425,6 +426,9 @@ class BoxSync : public QObject {
     // CP153 pull choice
     bool m_pullTags = true;
     int m_pullTagSongs = 0;   // changed songs with a local file
+    // CP201 (Andy 2026-12-09): names behind the pull question's counts ("Show songs").
+    QStringList m_pullTagNames;
+    QStringList m_pullFileNames;
     bool m_pullDeclined = false;
 
     // run state
@@ -500,6 +504,8 @@ class BoxSync : public QObject {
     QPointer<QCheckBox> m_pPullFilesCheck;
     QPointer<QCheckBox> m_pControllerCheck; // CP196: "Install controller vNN + reload"
     QPointer<QLabel> m_pSummaryDetailLabel; // CP153: box warnings / unconfirmed edits after a sync
+    QPointer<QPushButton> m_pSongsButton;   // CP201: "Show songs" on the pull question
+    QPointer<QPlainTextEdit> m_pSongsList;  // CP201: which songs (hidden until clicked)
     QPointer<QMenuBar> m_pMenuBar;
     QPointer<QMenu> m_pMenu;
 };

@@ -23,6 +23,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRandomGenerator>
@@ -1773,9 +1774,21 @@ void BoxSync::planPull() {
     // the box - tags (KB) and new songs (GB) separately, so tags can come back on bad Wi-Fi.
     m_downloads.clear();
     m_pullTagSongs = 0;
+    m_pullTagNames.clear();
+    m_pullFileNames.clear();
+    // CP201: "Artist - Title" for the "Show songs" list (file name if the box has no tags).
+    auto boxSongName = [](const QJsonObject& song, const QString& path) {
+        const QString artist = song.value(QStringLiteral("artist")).toString().trimmed();
+        const QString title = song.value(QStringLiteral("title")).toString().trimmed();
+        if (artist.isEmpty() && title.isEmpty()) {
+            return QFileInfo(path).fileName();
+        }
+        return artist.isEmpty() ? title : artist + QStringLiteral(" - ") + title;
+    };
     for (const QJsonObject& song : std::as_const(m_songs)) {
         const qint64 songRev = song.value(QStringLiteral("rev")).toInteger();
         bool hasLocal = false;
+        QString firstLocalPath;
         for (const auto& fileValue : song.value(QStringLiteral("files")).toArray()) {
             const QJsonObject file = fileValue.toObject();
             if (file.value(QStringLiteral("missing")).toInt() != 0) {
@@ -1790,12 +1803,23 @@ void BoxSync::planPull() {
             }
             if (QFileInfo::exists(localPath)) {
                 hasLocal = true;
+                if (firstLocalPath.isEmpty()) {
+                    firstLocalPath = localPath;
+                }
             } else {
+                const qint64 size = file.value(QStringLiteral("size")).toInteger();
                 m_downloads.append(Download{file.value(QStringLiteral("id")).toInt(),
                         localPath,
-                        file.value(QStringLiteral("size")).toInteger(),
+                        size,
                         song,
                         songRev});
+                m_pullFileNames << QStringLiteral("%1   (%2, %3 MB)")
+                                           .arg(boxSongName(song, localPath),
+                                                   QFileInfo(localPath).suffix(),
+                                                   QString::number(std::max<qint64>(size, 0) /
+                                                                   1048576.0,
+                                                           'f',
+                                                           1));
             }
         }
         if (!hasLocal) {
@@ -1810,6 +1834,7 @@ void BoxSync::planPull() {
             continue;
         }
         ++m_pullTagSongs;
+        m_pullTagNames << boxSongName(song, firstLocalPath);
     }
     if (m_echoSongs > 0) {
         kLogger.info() << m_echoSongs << "own edit(s) came back from the box, not offered";
@@ -1847,8 +1872,36 @@ void BoxSync::planPull() {
     m_pPullTagsCheck->setEnabled(m_pullTagSongs > 0);
     m_pPullFilesCheck->setText(tr("New songs on the box: %n file(s), %1 GB", "", m_downloads.size())
                                        .arg(totalBytes / 1073741824.0, 0, 'f', 2));
-    m_pPullFilesCheck->setChecked(false); // big: only when he ticks it (good Wi-Fi)
+    // CP201 (Andy 2026-12-09): ticked by default - untick it to skip the files
+    // (was unticked since CP153).
+    m_pPullFilesCheck->setChecked(true);
     m_pPullFilesCheck->setEnabled(!m_downloads.isEmpty());
+    {
+        // CP201: the names behind the two counts, shown with "Show songs".
+        QStringList lines;
+        if (!m_pullTagNames.isEmpty()) {
+            QStringList names = m_pullTagNames;
+            names.sort(Qt::CaseInsensitive);
+            lines << tr("Tags changed on the box (%n song(s)):", "", names.size());
+            for (const QString& name : std::as_const(names)) {
+                lines << QStringLiteral("  ") + name;
+            }
+        }
+        if (!m_pullFileNames.isEmpty()) {
+            QStringList names = m_pullFileNames;
+            names.sort(Qt::CaseInsensitive);
+            if (!lines.isEmpty()) {
+                lines << QString();
+            }
+            lines << tr("New songs on the box (%n file(s)):", "", names.size());
+            for (const QString& name : std::as_const(names)) {
+                lines << QStringLiteral("  ") + name;
+            }
+        }
+        m_pSongsList->setPlainText(lines.join(QChar('\n')));
+        m_pSongsList->setVisible(false);
+        m_pSongsButton->setText(tr("Show songs"));
+    }
     kLogger.info() << "pull question:" << m_pullTagSongs << "songs with tags,"
                    << m_downloads.size() << "downloads," << totalBytes << "bytes";
     setState(State::AwaitingPullChoice, message);
@@ -2871,6 +2924,19 @@ void BoxSync::ensureDialog() {
     m_pSummaryDetailLabel = new QLabel(pDialog);
     m_pSummaryDetailLabel->setWordWrap(true);
     m_pSummaryDetailLabel->setTextInteractionFlags(kSelectable);
+    // CP201 (Andy 2026-12-09): which songs are behind the pull question's counts.
+    m_pSongsButton = new QPushButton(tr("Show songs"), pDialog);
+    m_pSongsList = new QPlainTextEdit(pDialog);
+    m_pSongsList->setReadOnly(true);
+    m_pSongsList->setLineWrapMode(QPlainTextEdit::NoWrap);
+    m_pSongsList->setMinimumHeight(220);
+    m_pSongsList->setVisible(false);
+    connect(m_pSongsButton, &QPushButton::clicked, this, [this]() {
+        const bool show = !m_pSongsList->isVisible();
+        m_pSongsList->setVisible(show);
+        m_pSongsButton->setText(show ? tr("Hide songs") : tr("Show songs"));
+        m_pDialog->adjustSize();
+    });
     connect(m_pBackgroundButton, &QPushButton::clicked, this, &BoxSync::onSecondaryButton);
     connect(m_pDownloadButton, &QPushButton::clicked, this, &BoxSync::acceptDownloads);
     connect(m_pRetryButton, &QPushButton::clicked, this, &BoxSync::start);
@@ -2883,6 +2949,11 @@ void BoxSync::ensureDialog() {
     pLayout->addWidget(m_pStatusLabel);
     pLayout->addWidget(m_pPullTagsCheck);
     pLayout->addWidget(m_pPullFilesCheck);
+    auto* pSongsRow = new QHBoxLayout;
+    pSongsRow->addWidget(m_pSongsButton);
+    pSongsRow->addStretch();
+    pLayout->addLayout(pSongsRow);
+    pLayout->addWidget(m_pSongsList);
     pLayout->addWidget(m_pControllerCheck);
     pLayout->addWidget(m_pProgress);
     pLayout->addWidget(m_pDetailLabel);
@@ -2988,6 +3059,10 @@ void BoxSync::updateUi() {
                 (m_pullTagSongs > 0 || !m_downloads.isEmpty());
         m_pPullTagsCheck->setVisible(pullRows);
         m_pPullFilesCheck->setVisible(pullRows);
+        m_pSongsButton->setVisible(pullRows);
+        if (!pullRows) {
+            m_pSongsList->setVisible(false);
+        }
         m_pControllerCheck->setVisible(m_state == State::AwaitingPullChoice && m_controllerOffer);
         if (m_state != State::Done && m_state != State::Failed) {
             m_pSummaryDetailLabel->setVisible(false);

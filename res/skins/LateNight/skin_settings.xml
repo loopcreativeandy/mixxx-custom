@@ -54,7 +54,8 @@ Description:
           </WidgetGroup>
 
 <!-- andy-custom CP147: cue color profile = [Controls],cue_color_live
-     (Tagging = his own new-cue colors, Live = Mixxx stock orange/white) -->
+     (Tagging = his own new-cue colors, Live = Mixxx stock orange/white).
+     CP201: row label "Hot cues" (was "Colors"), Andy 2026-12-09. -->
           <WidgetGroup>
             <Layout>horizontal</Layout>
             <Size>0me,23min</Size>
@@ -62,7 +63,7 @@ Description:
               <Label>
                 <ObjectName>SkinSettingsLabelButton</ObjectName>
                 <Size>74f,23f</Size>
-                <Text>Colors</Text>
+                <Text>Hot cues</Text>
                 <Alignment>left</Alignment>
               </Label>
               <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
