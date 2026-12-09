@@ -77,6 +77,24 @@ TEST_F(MarkerTypeWindowTest, OtherKeysAndModifiersCloseSilently) {
     EXPECT_FALSE(window.isOpen());
 }
 
+// IDEA-39: the first letter on a cue typed by its pad replaces that type;
+// later letters add / remove (N4).
+TEST_F(MarkerTypeWindowTest, Idea39FirstLetterReplacesThePadType) {
+    MarkerTypeWindow window(config(), nullptr);
+    const TrackPointer pTrack = trackWithCue(mixxx::CueType::HotCue);
+    const CuePointer pCue = pTrack->findHotcueByIndex(2);
+    pCue->setLabel(bg::markedLabel(bg::MarkerKind::Chorus, QString()));
+    pCue->setColor(bg::kStartChorusColor);
+    window.open(pTrack, 2, QStringLiteral("[Channel1]"));
+    EXPECT_TRUE(window.handleKey(Qt::Key_1, Qt::NoModifier));
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Phrase}),
+            bg::markerKindsOf(pCue->getLabel()));
+    EXPECT_EQ(bg::kPhraseColor, pCue->getColor());
+    EXPECT_TRUE(window.handleKey(Qt::Key_V, Qt::NoModifier));
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Phrase, bg::MarkerKind::VocalStart}),
+            bg::markerKindsOf(pCue->getLabel()));
+}
+
 TEST_F(MarkerTypeWindowTest, EnterMakesALoopSafe) {
     MarkerTypeWindow window(config(), nullptr);
     const TrackPointer pTrack = trackWithCue(mixxx::CueType::Loop);

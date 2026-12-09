@@ -955,8 +955,11 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
 
     int hotcueIndex = pControl->getHotcueIndex();
 
-    // andy-custom: one shared rule for new cue colours (cue popup, ❶ markers too).
-    const mixxx::RgbColor color = andycuecolor::newCueColor(
+    // andy-custom IDEA-39 (Andy 2026-12-09): one rule for colour AND label of a
+    // new cue - Tagging pads 1-8 get their pad's type (Ⓢ ❶ Ⓒ) / a green safe
+    // loop, Live cues start unchecked (◌, faded). Replaces N3's "always checked"
+    // for Live only; Tagging cues are checked (typed or plain).
+    const andycuecolor::NewCueStyle style = andycuecolor::newCueStyle(
             getConfig(), cueType == mixxx::CueType::Loop, hotcueIndex);
 
     const CuePointer pNewCue = m_pLoadedTrack->createAndAddCue(
@@ -964,10 +967,10 @@ void CueControl::hotcueSet(HotcueControl* pControl, double value, HotcueSetMode 
             hotcueIndex,
             cueStartPosition,
             cueEndPosition,
-            color);
-    // andy-custom N3 (Andy 2026-12-08 12:30, reverses A4): a hotcue HE sets is
-    // checked (full colour) right away; only Ctrl+B's auto markers start
-    // unchecked. ✓ in the hotcue menu still un-checks one by hand.
+            style.color);
+    if (pNewCue && !style.label.isEmpty()) {
+        pNewCue->setLabel(style.label);
+    }
 
     // Note: createAndAddCue() emits cuesUpdated() connected to loadCuesFromTrack()
     // updating pControl with the created Cue.

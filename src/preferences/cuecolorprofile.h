@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QString>
+
 #include "preferences/usersettings.h"
 #include "util/color/rgbcolor.h"
 
@@ -28,5 +30,20 @@ void switchProfile(const UserSettingsPointer& pConfig,
 /// palette default). One place for CueControl, the cue popup and the ❶ marker
 /// colouring (andy-custom 2026-12-06). pConfig null → stock default cue colour.
 mixxx::RgbColor newCueColor(const UserSettingsPointer& pConfig, bool loop, int hotcueIndex);
+
+/// IDEA-39 (Andy 2026-12-09): everything a NEW hotcue / saved loop set by
+/// the user starts with — colour AND label (type symbol / unchecked mark).
+struct NewCueStyle {
+    mixxx::RgbColor color;
+    QString label; ///< empty = no label
+};
+
+/// The one rule for a new hotcue (CueControl::hotcueSet):
+/// - Live: the Live profile colours (stock orange cue / white loop); a cue is
+///   UNCHECKED (◌, faded), a white loop is the not-approved loop.
+/// - Tagging, pads 1–8: the cue gets its pad's type (Ⓢ / ❶ / Ⓒ, type colour,
+///   checked); a loop is an approved green safe loop.
+/// - Tagging, pads 9–16: plain Tagging profile colours (newCueColor).
+NewCueStyle newCueStyle(const UserSettingsPointer& pConfig, bool loop, int hotcueIndex);
 
 } // namespace andycuecolor

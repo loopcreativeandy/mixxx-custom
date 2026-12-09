@@ -107,13 +107,36 @@ void MarkerTypeWindow::open(const TrackPointer& pTrack, int hotcueIndex, const Q
     m_pTrack = pTrack;
     m_hotcueIndex = hotcueIndex;
     m_deckName = deckName(group);
+    namespace bg = mixxx::bargrid;
     const bool loop = pCue->getType() == mixxx::CueType::Loop;
-    const QString prompt = loop
-            ? tr("%1 · loop %2 - safe loop? Enter")
-            : tr("%1 · hotcue %2 - type? 1 ↓ C S D V K T W");
-    m_pToast->show(prompt.arg(m_deckName).arg(hotcueIndex + 1),
-            QColor(0xFF, 0x80, 0x00),
-            kWindowMs);
+    // IDEA-39: a brand-new cue that already has a type got it from its pad.
+    const bg::MarkerKind autoKind = loop ? bg::MarkerKind::None : bg::markerKindOf(pCue->getLabel());
+    m_replaceAutoType = autoKind != bg::MarkerKind::None;
+    QString prompt;
+    QColor color(0xFF, 0x80, 0x00);
+    if (loop && pCue->getColor() == bg::kSafeLoopColor) {
+        prompt = tr("%1 · loop %2 - safe loop").arg(m_deckName).arg(hotcueIndex + 1);
+        color = mixxx::RgbColor::toQColor(bg::kSafeLoopColor);
+    } else if (loop) {
+        prompt = tr("%1 · loop %2 - safe loop? Enter").arg(m_deckName).arg(hotcueIndex + 1);
+    } else if (m_replaceAutoType) {
+        prompt = tr("%1 · hotcue %2: %3 - other type? 1 ↓ C S D V K T W")
+                         .arg(m_deckName)
+                         .arg(hotcueIndex + 1)
+                         .arg(bg::markerOf(autoKind) + QChar(' ') + bg::markerName(autoKind));
+        if (const auto kindColor = bg::markerColor(autoKind)) {
+            color = mixxx::RgbColor::toQColor(*kindColor);
+        }
+    } else if (bg::isUnchecked(*pCue)) {
+        prompt = tr("%1 · hotcue %2 (unchecked) - type? 1 ↓ C S D V K T W · Enter = checked")
+                         .arg(m_deckName)
+                         .arg(hotcueIndex + 1);
+    } else {
+        prompt = tr("%1 · hotcue %2 - type? 1 ↓ C S D V K T W")
+                         .arg(m_deckName)
+                         .arg(hotcueIndex + 1);
+    }
+    m_pToast->show(prompt, color, kWindowMs);
     m_timer.start();
 }
 
@@ -121,6 +144,7 @@ void MarkerTypeWindow::close() {
     m_timer.stop();
     m_pTrack.reset();
     m_hotcueIndex = -1;
+    m_replaceAutoType = false;
     m_pToast->hide();
 }
 
@@ -136,7 +160,11 @@ bool MarkerTypeWindow::handleKey(int qtKey, Qt::KeyboardModifiers modifiers) {
     const CuePointer pCue = m_pTrack->findHotcueByIndex(m_hotcueIndex);
     const mixxx::RgbColor unflagged = andycuecolor::newCueColor(m_pConfig, false, m_hotcueIndex);
     namespace bg = mixxx::bargrid;
-    const bg::TypeKeyResult result = bg::applyTypeKey(pCue.get(), qtKey, unflagged);
+    const bg::TypeKeyResult result =
+            bg::applyTypeKey(pCue.get(), qtKey, unflagged, m_replaceAutoType);
+    if (result != bg::TypeKeyResult::NotHandled) {
+        m_replaceAutoType = false;
+    }
     const QString cueName = tr("%1 · hotcue %2").arg(m_deckName).arg(m_hotcueIndex + 1);
     switch (result) {
     case bg::TypeKeyResult::NotHandled:

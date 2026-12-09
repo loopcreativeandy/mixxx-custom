@@ -46,7 +46,7 @@ enum class MarkerKind {
     KeyChange,
     TempoChange,
     // andy-custom A4 (Andy 2026-12-07): song-structure marker types.
-    Start,      // song start / past the intro (yellow, S)
+    Start,      // song start / past the intro (blue like ❶ since IDEA-39, S)
     Chorus,     // chorus (yellow, C)
     Phrase,     // phrase / verse (blue, P)
     Drop,       // drop (pink, D)
@@ -75,13 +75,25 @@ inline const QString kAlertMarker = QString::fromUtf8("\xE2\x9A\xA0");      // U
 inline constexpr mixxx::RgbColor kMarkerColor = mixxx::RgbColor(0xC50A08);
 // andy-custom A4 colours (Andy 2026-12-07 17:28-17:46).
 inline constexpr mixxx::RgbColor kOneColor = mixxx::RgbColor(0x42D4F4);       // cyan
-inline constexpr mixxx::RgbColor kStartChorusColor = mixxx::RgbColor(0xF8D200); // yellow
+inline constexpr mixxx::RgbColor kStartChorusColor = mixxx::RgbColor(0xF8D200); // yellow (chorus)
 inline constexpr mixxx::RgbColor kPhraseColor = mixxx::RgbColor(0x0044FF);    // blue
+/// IDEA-39 (Andy 2026-12-09): the Start marker is blue like the ❶ ONE —
+/// both are phrase starts; only the chorus stays yellow.
+inline constexpr mixxx::RgbColor kStartColor = kPhraseColor;
+/// Until IDEA-39 a Start marker was yellow (one-off recolour counts these).
+inline constexpr mixxx::RgbColor kOldStartColor = kStartChorusColor;
 inline constexpr mixxx::RgbColor kDropColor = mixxx::RgbColor(0xFCA6D7);      // pink
 inline constexpr mixxx::RgbColor kVocalStartColor = mixxx::RgbColor(0xAF00CC); // purple
 inline constexpr mixxx::RgbColor kSafeLoopColor = mixxx::RgbColor(0x32BE44);  // green loop
 inline constexpr mixxx::RgbColor kOtherLoopColor = mixxx::RgbColor(0xF2F2FF); // white loop
 inline constexpr mixxx::RgbColor kNoTypeColor = mixxx::RgbColor(0xFF8000);    // orange cue
+
+/// IDEA-39 Tagging mode (Andy 2026-12-09): the type a NEW plain
+/// hotcue gets from its pad. 0-based index: pad 1 = Start, pads 2–3 = ONE
+/// (intro), 4–6 = Chorus, 7–8 = ONE (outro); pads 9–16 = None (auto markers).
+MarkerKind taggingPadKind(int hotcueIndex);
+/// IDEA-39: loops on pads 1–8 are approved (green safe) loops in Tagging mode.
+bool taggingPadSafeLoop(int hotcueIndex);
 
 /// The colour a hotcue of `kind` gets (None → invalid/nullopt).
 std::optional<mixxx::RgbColor> markerColor(MarkerKind kind);
@@ -247,7 +259,12 @@ enum class TypeKeyResult {
 };
 /// Applies a type-window key to `pCue` (no modifiers: the caller filters).
 /// Letters only type plain hotcues; Enter/Return marks loops safe / cues checked.
-TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor);
+/// IDEA-39: `replaceTypes` = the cue's types came from its pad (Tagging mode) —
+/// a letter REPLACES them (pad 5 Ⓒ + 1 → ONE only) instead of adding (N4).
+TypeKeyResult applyTypeKey(Cue* pCue,
+        int qtKey,
+        mixxx::RgbColor unflaggedColor,
+        bool replaceTypes = false);
 
 /// A4 "loop with a ONE inside": where the loop's pad starts. Inside
 /// [loop start, loop end): the earliest phrase-level marker (ONE / chorus /

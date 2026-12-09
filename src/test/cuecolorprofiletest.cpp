@@ -2,6 +2,7 @@
 
 #include "preferences/cuecolorprofile.h"
 #include "test/mixxxtest.h"
+#include "track/bargrid.h"
 
 // ANDY'S WISH (voice note, 2026-11-24): two cue color modes,
 // switched like Zouk/Fusion. Tagging = his colors now (hotcue yellow, loop
@@ -80,3 +81,46 @@ TEST_F(CueColorProfileTest, ModeIsRemembered) {
 }
 
 } // namespace
+
+// IDEA-39 (Andy 2026-12-09): Tagging types new cues by pad, Live
+// sets plain unchecked cues.
+TEST_F(CueColorProfileTest, Idea39TaggingTypesByPad) {
+    namespace bg = mixxx::bargrid;
+    setTaggingColors();
+    // pad 1 = Start (blue), pads 2-3 = ONE, 4-6 = Chorus, 7-8 = ONE
+    auto style = andycuecolor::newCueStyle(config(), false, 0);
+    EXPECT_EQ(bg::MarkerKind::Start, bg::markerKindOf(style.label));
+    EXPECT_EQ(bg::kPhraseColor, style.color);
+    style = andycuecolor::newCueStyle(config(), false, 4);
+    EXPECT_EQ(bg::MarkerKind::Chorus, bg::markerKindOf(style.label));
+    EXPECT_EQ(bg::kStartChorusColor, style.color);
+    style = andycuecolor::newCueStyle(config(), false, 7);
+    EXPECT_EQ(bg::MarkerKind::Phrase, bg::markerKindOf(style.label));
+    EXPECT_FALSE(style.label.startsWith(bg::kUncheckedMark)); // typed = checked
+    // loops on 1-8 = approved green, whatever the loop colour setting
+    config()->setValue(kLoop, kWhite);
+    EXPECT_EQ(bg::kSafeLoopColor, andycuecolor::newCueStyle(config(), true, 5).color);
+    EXPECT_TRUE(andycuecolor::newCueStyle(config(), true, 5).label.isEmpty());
+    // pads 9-16: plain Tagging colours, no type
+    setTaggingColors();
+    style = andycuecolor::newCueStyle(config(), false, 8);
+    EXPECT_TRUE(style.label.isEmpty());
+    EXPECT_EQ(andycuecolor::newCueColor(config(), false, 8), style.color);
+    EXPECT_EQ(andycuecolor::newCueColor(config(), true, 12),
+            andycuecolor::newCueStyle(config(), true, 12).color);
+}
+
+TEST_F(CueColorProfileTest, Idea39LiveIsPlainAndUnchecked) {
+    namespace bg = mixxx::bargrid;
+    setTaggingColors();
+    andycuecolor::switchProfile(config(), false, true, kPaletteSize);
+    for (int pad : {0, 4, 7, 9}) {
+        const auto cue = andycuecolor::newCueStyle(config(), false, pad);
+        EXPECT_EQ(bg::MarkerKind::None, bg::markerKindOf(cue.label)) << pad;
+        EXPECT_TRUE(cue.label.startsWith(bg::kUncheckedMark)) << pad;
+        EXPECT_EQ(andycuecolor::newCueColor(config(), false, pad), cue.color) << pad;
+        const auto loop = andycuecolor::newCueStyle(config(), true, pad);
+        EXPECT_TRUE(loop.label.isEmpty()) << pad;
+        EXPECT_NE(bg::kSafeLoopColor, loop.color) << pad; // stock white
+    }
+}

@@ -49,4 +49,7 @@ class MarkerTypeWindow : public QObject {
     TrackPointer m_pTrack;
     int m_hotcueIndex = -1;
     QString m_deckName;
+    /// IDEA-39: the new cue got its type from its pad (Tagging mode) - the
+    /// first letter replaces it; reset after that letter (then N4 toggling).
+    bool m_replaceAutoType = false;
 };

@@ -600,13 +600,14 @@ TEST(BarGridTest, PhraseMarkersAreOnesAndCountThePhrases) {
     EXPECT_EQ(kMarkerColor, start->getColor());
     EXPECT_EQ(kMarkerColor, offBar->getColor());
     EXPECT_EQ(kDropColor, drop->getColor());
-    // the start marker onto the phrase count (16 after the chorus) → yellow again
+    // the start marker onto the phrase count (16 after the chorus) → blue again
+    // (IDEA-39: Start is blue like the ❶ ONE)
     start->setStartPosition(audio::FramePos(beatPos(34)));
     resolved = resolve(nullptr, cues, QString(), pBeats);
     const BarCounter moved = BarCounter::fromResolved(*pBeats, resolved);
     EXPECT_FALSE(moved.breaksPhrase(34));
     EXPECT_EQ(1, applyOneMarkerColours(cues, *pBeats, moved, normal));
-    EXPECT_EQ(kStartChorusColor, start->getColor());
+    EXPECT_EQ(kStartColor, start->getColor());
     // a loop's ONE can be any ONE-level marker
     const CuePointer loop = cue(7, beatPos(16), QString(), CueType::Loop);
     loop->setStartAndEndPosition(audio::FramePos(beatPos(16)), audio::FramePos(beatPos(24)));
@@ -629,7 +630,7 @@ TEST(BarGridTest, A4MarkerTypes) {
             {MarkerKind::One, Qt::Key_Down, kOneColor}, // M1: arrow down = downbeat
             {MarkerKind::KeyChange, Qt::Key_K, kMarkerColor},
             {MarkerKind::TempoChange, Qt::Key_T, kMarkerColor},
-            {MarkerKind::Start, Qt::Key_S, RgbColor(0xF8D200)},
+            {MarkerKind::Start, Qt::Key_S, RgbColor(0x0044FF)}, // IDEA-39: blue like ONE
             {MarkerKind::Chorus, Qt::Key_C, RgbColor(0xF8D200)},
             {MarkerKind::Phrase, Qt::Key_1, RgbColor(0x0044FF)}, // M1: 1 = ONE
             {MarkerKind::Drop, Qt::Key_D, RgbColor(0xFCA6D7)},
@@ -721,6 +722,42 @@ TEST(BarGridTest, N4SeveralTypesOnOneCue) {
     EXPECT_EQ(QList<MarkerKind>({MarkerKind::TempoChange, MarkerKind::One}),
             markerKindsOf(pAuto->getLabel()));
     EXPECT_EQ(QStringLiteral("1>2"), plainLabel(pAuto->getLabel()));
+}
+
+// IDEA-39 (Andy 2026-12-09): Tagging mode types a new cue by its pad.
+TEST(BarGridTest, Idea39TaggingPadKinds) {
+    EXPECT_EQ(MarkerKind::Start, taggingPadKind(0));
+    EXPECT_EQ(MarkerKind::Phrase, taggingPadKind(1));
+    EXPECT_EQ(MarkerKind::Phrase, taggingPadKind(2));
+    EXPECT_EQ(MarkerKind::Chorus, taggingPadKind(3));
+    EXPECT_EQ(MarkerKind::Chorus, taggingPadKind(4));
+    EXPECT_EQ(MarkerKind::Chorus, taggingPadKind(5));
+    EXPECT_EQ(MarkerKind::Phrase, taggingPadKind(6));
+    EXPECT_EQ(MarkerKind::Phrase, taggingPadKind(7));
+    for (int i = 8; i < 16; ++i) {
+        EXPECT_EQ(MarkerKind::None, taggingPadKind(i)) << i;
+        EXPECT_FALSE(taggingPadSafeLoop(i)) << i;
+    }
+    for (int i = 0; i < 8; ++i) {
+        EXPECT_TRUE(taggingPadSafeLoop(i)) << i;
+    }
+    EXPECT_EQ(MarkerKind::None, taggingPadKind(-1));
+    // Start is blue like the ONE now, the chorus stays yellow
+    EXPECT_EQ(kPhraseColor, markerColor(MarkerKind::Start));
+    EXPECT_EQ(kStartChorusColor, markerColor(MarkerKind::Chorus));
+}
+
+// IDEA-39: a letter on a pad-typed cue replaces the pad's type.
+TEST(BarGridTest, Idea39TypeKeyReplacesThePadType) {
+    const CuePointer pCue = cue(4, beatPos(8), markedLabel(MarkerKind::Chorus, QString()));
+    EXPECT_EQ(TypeKeyResult::Typed,
+            applyTypeKey(pCue.get(), Qt::Key_1, kNoTypeColor, /*replaceTypes*/ true));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::Phrase}), markerKindsOf(pCue->getLabel()));
+    EXPECT_EQ(kPhraseColor, pCue->getColor());
+    // the same letter as the pad's type keeps it (no toggle-off)
+    EXPECT_EQ(TypeKeyResult::Typed,
+            applyTypeKey(pCue.get(), Qt::Key_1, kNoTypeColor, /*replaceTypes*/ true));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::Phrase}), markerKindsOf(pCue->getLabel()));
 }
 
 TEST(BarGridTest, A4TypeKeys) {

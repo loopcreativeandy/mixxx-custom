@@ -159,6 +159,28 @@ QString markerOf(MarkerKind kind) {
     return QString();
 }
 
+MarkerKind taggingPadKind(int hotcueIndex) {
+    switch (hotcueIndex) {
+    case 0:
+        return MarkerKind::Start;
+    case 1:
+    case 2:
+    case 6:
+    case 7:
+        return MarkerKind::Phrase;
+    case 3:
+    case 4:
+    case 5:
+        return MarkerKind::Chorus;
+    default:
+        return MarkerKind::None;
+    }
+}
+
+bool taggingPadSafeLoop(int hotcueIndex) {
+    return hotcueIndex >= 0 && hotcueIndex < 8;
+}
+
 std::optional<mixxx::RgbColor> markerColor(MarkerKind kind) {
     switch (kind) {
     case MarkerKind::One:
@@ -168,6 +190,7 @@ std::optional<mixxx::RgbColor> markerColor(MarkerKind kind) {
     case MarkerKind::Alert:
         return kMarkerColor;
     case MarkerKind::Start:
+        return kStartColor;
     case MarkerKind::Chorus:
         return kStartChorusColor;
     case MarkerKind::Phrase:
@@ -579,7 +602,10 @@ bool applyCueConversion(Cue* pCue, CueConversion conversion) {
     return false;
 }
 
-TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor) {
+TypeKeyResult applyTypeKey(Cue* pCue,
+        int qtKey,
+        mixxx::RgbColor unflaggedColor,
+        bool replaceTypes) {
     if (!pCue) {
         return TypeKeyResult::NotHandled;
     }
@@ -601,6 +627,11 @@ TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor)
     const MarkerKind kind = markerKindForKey(qtKey);
     if (kind == MarkerKind::None) {
         return TypeKeyResult::NotHandled;
+    }
+    if (replaceTypes) {
+        // IDEA-39: the pad's automatic type is only a guess - the typed one wins.
+        setMarker(pCue, kind, unflaggedColor);
+        return TypeKeyResult::Typed;
     }
     // N4 (Andy 2026-12-08 12:40): each letter adds its type; a set one is removed.
     const bool had = hasMarkerKind(pCue->getLabel(), kind);

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "preferences/colorpalettesettings.h"
+#include "track/bargrid.h"
 #include "util/color/predefinedcolorpalettes.h"
 
 namespace {
@@ -77,6 +78,32 @@ mixxx::RgbColor newCueColor(const UserSettingsPointer& pConfig, bool loop, int h
         return palette.defaultColor();
     }
     return palette.at(index);
+}
+
+NewCueStyle newCueStyle(const UserSettingsPointer& pConfig, bool loop, int hotcueIndex) {
+    namespace bg = mixxx::bargrid;
+    NewCueStyle style{newCueColor(pConfig, loop, hotcueIndex), QString()};
+    if (!pConfig) {
+        return style;
+    }
+    if (isLive(pConfig)) {
+        if (!loop) {
+            style.label = bg::uncheckedLabel(QString());
+        }
+        return style;
+    }
+    if (loop) {
+        if (bg::taggingPadSafeLoop(hotcueIndex)) {
+            style.color = bg::kSafeLoopColor;
+        }
+        return style;
+    }
+    const bg::MarkerKind kind = bg::taggingPadKind(hotcueIndex);
+    if (const auto color = bg::markerColor(kind)) {
+        style.color = *color;
+        style.label = bg::markedLabel(kind, QString());
+    }
+    return style;
 }
 
 } // namespace andycuecolor
