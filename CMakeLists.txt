@@ -1484,6 +1484,7 @@ add_library(
   src/mixer/basetrackplayer.cpp
   src/mixer/deck.cpp
   src/mixer/loopundo.cpp
+  src/mixer/controllermodetoast.cpp
   src/widget/andytoast.cpp
   src/mixer/markertypewindow.cpp
   src/mixer/microphone.cpp
@@ -2892,6 +2893,7 @@ if(BUILD_TESTING)
     src/test/bpmapproval_test.cpp
     src/test/bargrid_test.cpp
     src/test/andytoast_test.cpp
+    src/test/controllermodetoast_test.cpp
     src/test/markertypewindow_test.cpp
     src/test/quickfiltergains_test.cpp
     src/test/wsearchlineedit_test.cpp

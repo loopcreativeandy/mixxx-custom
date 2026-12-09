@@ -43,6 +43,7 @@
 #include "library/boxsync/boxsync.h"
 #include "library/settracklistwatcher.h"
 #include "mixer/loopundo.h"
+#include "mixer/controllermodetoast.h"
 #include "mixer/markertypewindow.h"
 #include "library/library.h"
 #include "library/library_decl.h"
@@ -360,6 +361,9 @@ void MixxxMainWindow::initialize() {
             m_pCoreServices->getSettings(), this);
     // andy-custom: decks exist by now (PlayerManager), so it sees all of them.
     m_pLoopUndo = std::make_unique<LoopUndo>(this);
+    // andy-custom IDEA-40: toast when the controller's +/- mode changes. Before the
+    // skin loads, so [Skin],controller_mode_highlight exists in every skin.
+    m_pControllerModeToast = std::make_unique<ControllerModeToast>(this);
     // andy-custom A4: hotcue + letter type window.
     m_pMarkerTypeWindow = std::make_unique<MarkerTypeWindow>(
             m_pCoreServices->getSettings(), this);
@@ -669,6 +673,7 @@ MixxxMainWindow::~MixxxMainWindow() {
     m_pCrowdRatingSession.reset();
     m_pLoopUndo.reset();
     m_pMarkerTypeWindow.reset();
+    m_pControllerModeToast.reset();
     m_pSetTracklistWatcher.reset();
     m_pBoxSync.reset();
 
