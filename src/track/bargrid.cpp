@@ -39,15 +39,20 @@ namespace {
 // N4 colour priority (Andy 2026-12-08 12:39). CP190 (Andy 19:51): the grid
 // hierarchy chorus/start > phrase > ONE - the strongest type shows its colour
 // (a chorus is yellow although it is a phrase and a ONE too).
+// Energy markers (Andy 2026-12-09): voice beats the phrase colour; the energy
+// markers sit between chorus and voice; ⊘ (not a type) comes last.
 constexpr MarkerKind kPriority[] = {MarkerKind::Alert,
         MarkerKind::KeyChange,
         MarkerKind::TempoChange,
         MarkerKind::Drop,
         MarkerKind::Chorus,
+        MarkerKind::EnergyUp,
+        MarkerKind::EnergyDown,
+        MarkerKind::VocalStart,
         MarkerKind::Start,
         MarkerKind::Phrase,
         MarkerKind::One,
-        MarkerKind::VocalStart};
+        MarkerKind::NoPhrase};
 
 int priorityOf(MarkerKind kind) {
     for (int i = 0; i < static_cast<int>(std::size(kPriority)); ++i) {
@@ -105,21 +110,109 @@ bool hasMarkerKind(const QString& label, MarkerKind kind) {
 }
 
 bool isPhraseKind(MarkerKind kind) {
-    return kind == MarkerKind::Phrase || kind == MarkerKind::Chorus || kind == MarkerKind::Start;
+    switch (kind) {
+    case MarkerKind::Phrase:
+    case MarkerKind::Chorus:
+    case MarkerKind::Start:
+    case MarkerKind::Drop:
+    case MarkerKind::VocalStart:
+    case MarkerKind::EnergyUp:
+    case MarkerKind::EnergyDown:
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool isOneKind(MarkerKind kind) {
     return kind == MarkerKind::One || isPhraseKind(kind);
 }
 
+namespace {
+bool marksPhrase(const QList<MarkerKind>& kinds) {
+    return !kinds.contains(MarkerKind::NoPhrase) &&
+            std::any_of(kinds.begin(), kinds.end(), isPhraseKind);
+}
+
+bool marksOne(const QList<MarkerKind>& kinds) {
+    return marksPhrase(kinds) || kinds.contains(MarkerKind::One);
+}
+
+/// The type rules after a change (one place for toggle and set):
+/// - ⊘ only makes sense next to a type other than ❶ (❶ IS the phrase marker);
+/// - a type that is a phrase ONE already implies ❶ and ↓, so their symbols go
+///   (CP190 "just mark it as a chorus"; energy markers: also Ⓓ Ⓥ ↗ ↘).
+void normaliseKinds(QList<MarkerKind>* pKinds) {
+    QList<MarkerKind>& kinds = *pKinds;
+    const bool otherPhraseType = std::any_of(kinds.begin(), kinds.end(), [](MarkerKind kind) {
+        return kind != MarkerKind::Phrase && isPhraseKind(kind);
+    });
+    if (!otherPhraseType) {
+        kinds.removeAll(MarkerKind::NoPhrase);
+    }
+    if (otherPhraseType && !kinds.contains(MarkerKind::NoPhrase)) {
+        kinds.removeAll(MarkerKind::Phrase);
+    }
+    if (marksPhrase(kinds)) {
+        kinds.removeAll(MarkerKind::One);
+    }
+}
+} // namespace
+
 bool marksOne(const QString& label) {
-    const QList<MarkerKind> kinds = markerKindsOf(label);
-    return std::any_of(kinds.begin(), kinds.end(), isOneKind);
+    return marksOne(markerKindsOf(label));
 }
 
 bool marksPhrase(const QString& label) {
+    return marksPhrase(markerKindsOf(label));
+}
+
+std::optional<mixxx::RgbColor> recolouredMarker(const QString& label, mixxx::RgbColor color) {
     const QList<MarkerKind> kinds = markerKindsOf(label);
-    return std::any_of(kinds.begin(), kinds.end(), isPhraseKind);
+    if (kinds.isEmpty()) {
+        return std::nullopt;
+    }
+    // The colour the rules before the energy markers gave this cue: old
+    // priority drop > chorus > start > ❶ > ↓ > voice, old colours.
+    constexpr MarkerKind kOldPriority[] = {MarkerKind::Alert,
+            MarkerKind::KeyChange,
+            MarkerKind::TempoChange,
+            MarkerKind::Drop,
+            MarkerKind::Chorus,
+            MarkerKind::Start,
+            MarkerKind::Phrase,
+            MarkerKind::One,
+            MarkerKind::VocalStart};
+    MarkerKind oldPrimary = MarkerKind::None;
+    for (MarkerKind kind : kOldPriority) {
+        if (kinds.contains(kind)) {
+            oldPrimary = kind;
+            break;
+        }
+    }
+    QList<mixxx::RgbColor> oldColors;
+    switch (oldPrimary) {
+    case MarkerKind::Drop:
+        oldColors = {mixxx::RgbColor(0xFCA6D7)};
+        break;
+    case MarkerKind::Start:
+        // Yellow until IDEA-39, blue since.
+        oldColors = {kStartChorusColor, mixxx::RgbColor(0x0044FF)};
+        break;
+    case MarkerKind::Phrase:
+        oldColors = {mixxx::RgbColor(0x0044FF)};
+        break;
+    default:
+        if (const auto old = markerColor(oldPrimary)) {
+            oldColors = {*old};
+        }
+        break;
+    }
+    const auto wanted = markerColor(kinds.first());
+    if (!wanted || *wanted == color || !oldColors.contains(color)) {
+        return std::nullopt;
+    }
+    return wanted;
 }
 
 MarkerKind changeKindOf(const QString& label) {
@@ -153,6 +246,12 @@ QString markerOf(MarkerKind kind) {
         return kVocalStartMarker;
     case MarkerKind::Alert:
         return kAlertMarker;
+    case MarkerKind::EnergyUp:
+        return kEnergyUpMarker;
+    case MarkerKind::EnergyDown:
+        return kEnergyDownMarker;
+    case MarkerKind::NoPhrase:
+        return kNoPhraseMarker;
     case MarkerKind::None:
         break;
     }
@@ -199,6 +298,11 @@ std::optional<mixxx::RgbColor> markerColor(MarkerKind kind) {
         return kDropColor;
     case MarkerKind::VocalStart:
         return kVocalStartColor;
+    case MarkerKind::EnergyUp:
+        return kEnergyUpColor;
+    case MarkerKind::EnergyDown:
+        return kEnergyDownColor;
+    case MarkerKind::NoPhrase:
     case MarkerKind::None:
         break;
     }
@@ -227,6 +331,12 @@ QString markerName(MarkerKind kind) {
         return QObject::tr("Vocal start");
     case MarkerKind::Alert:
         return QObject::tr("Alert");
+    case MarkerKind::EnergyUp:
+        return QObject::tr("Energy up");
+    case MarkerKind::EnergyDown:
+        return QObject::tr("Energy down");
+    case MarkerKind::NoPhrase:
+        return QObject::tr("Not a phrase");
     case MarkerKind::None:
         break;
     }
@@ -256,10 +366,22 @@ MarkerKind markerKindForKey(int qtKey) {
         return MarkerKind::KeyChange;
     case Qt::Key_T:
         return MarkerKind::TempoChange;
+    // Energy markers (Andy 2026-12-09): up = arrow up, out/down = arrow right,
+    // N = not a phrase marker.
+    case Qt::Key_Up:
+        return MarkerKind::EnergyUp;
+    case Qt::Key_Right:
+        return MarkerKind::EnergyDown;
+    case Qt::Key_N:
+        return MarkerKind::NoPhrase;
     default:
         break;
     }
     return MarkerKind::None;
+}
+
+QString typeKeyHint() {
+    return QString::fromUtf8("1 \xE2\x86\x93 \xE2\x86\x91 \xE2\x86\x92 C S D V N K T W");
 }
 
 QString migratedMarkerLabel(const QString& label) {
@@ -334,19 +456,26 @@ bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
     const bool unchecked = label.startsWith(kUncheckedMark);
     QList<MarkerKind> kinds = markerKindsOf(label);
     const MarkerKind previous = kinds.isEmpty() ? MarkerKind::None : kinds.first();
+    if (kind == MarkerKind::NoPhrase && !kinds.contains(kind) &&
+            std::none_of(kinds.begin(), kinds.end(), [](MarkerKind other) {
+                return other != MarkerKind::Phrase && isPhraseKind(other);
+            })) {
+        // ⊘ needs a type it switches off (Ⓓ Ⓥ ↗ ↘ Ⓒ Ⓢ); ❶ IS the phrase marker.
+        return false;
+    }
     if (kinds.contains(kind)) {
         kinds.removeAll(kind);
     } else {
         kinds.append(kind);
-        // CP190 (Andy 2026-12-08 19:51): "just mark it as a chorus" - a stronger
-        // grid type implies the weaker ones, so their symbols go (Ⓒ/Ⓢ ⊃ Ⓟ ⊃ ❶).
-        if (kinds.contains(MarkerKind::Chorus) || kinds.contains(MarkerKind::Start)) {
+        // ❶ and ⊘ contradict each other: the newer one wins.
+        if (kind == MarkerKind::Phrase) {
+            kinds.removeAll(MarkerKind::NoPhrase);
+        }
+        if (kind == MarkerKind::NoPhrase) {
             kinds.removeAll(MarkerKind::Phrase);
         }
-        if (std::any_of(kinds.begin(), kinds.end(), isPhraseKind)) {
-            kinds.removeAll(MarkerKind::One);
-        }
     }
+    normaliseKinds(&kinds);
     const QString marked = markedLabel(kinds, plainLabel(label));
     // An unchecked auto marker (typed already) that still has a type stays
     // unchecked; typing a plain unchecked cue checks it (A4).
@@ -364,7 +493,7 @@ bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
 }
 
 bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
-    if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
+    if (!pCue || pCue->getType() != mixxx::CueType::HotCue || kind == MarkerKind::NoPhrase) {
         return false;
     }
     const MarkerKind previous = markerKindOf(pCue->getLabel());
@@ -628,8 +757,9 @@ TypeKeyResult applyTypeKey(Cue* pCue,
     if (kind == MarkerKind::None) {
         return TypeKeyResult::NotHandled;
     }
-    if (replaceTypes) {
+    if (replaceTypes && kind != MarkerKind::NoPhrase) {
         // IDEA-39: the pad's automatic type is only a guess - the typed one wins.
+        // ⊘ is no type: it switches the pad type's phrase role off instead.
         setMarker(pCue, kind, unflaggedColor);
         return TypeKeyResult::Typed;
     }
@@ -915,9 +1045,12 @@ int applyOneMarkerColours(const QList<CuePointer>& cues,
         if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
             continue;
         }
-        // The strongest type decides (CP190): ⚠/🔑/⏱ and drop are left alone.
-        const MarkerKind primary = markerKindOf(pCue->getLabel());
-        if (!isOneKind(primary)) {
+        // The strongest type decides (CP190): ⚠/🔑/⏱ are left alone. Energy
+        // markers (2026-12-09): drop / voice / up / down count as phrase ONEs
+        // too (unless ⊘), so they turn red off the phrase like a chorus.
+        const QString label = pCue->getLabel();
+        const MarkerKind primary = markerKindOf(label);
+        if (!isOneKind(primary) || !marksOne(label)) {
             continue;
         }
         const audio::FramePos position = pCue->getPosition();
@@ -925,8 +1058,8 @@ int applyOneMarkerColours(const QList<CuePointer>& cues,
             continue;
         }
         const long long index = beatIndexOf(beats, position);
-        const bool red = isPhraseKind(primary) ? counter.breaksPhrase(index)
-                                               : counter.restartsCount(index);
+        const bool red = marksPhrase(label) ? counter.breaksPhrase(index)
+                                            : counter.restartsCount(index);
         const mixxx::RgbColor color = pCue->getColor();
         mixxx::RgbColor wanted = color;
         if (red) {

@@ -92,7 +92,11 @@ bool MarkerTypeWindow::handleKeyPress(QKeyEvent* pEvent) {
 bool MarkerTypeWindow::eventFilter(QObject* pObj, QEvent* pEvent) {
     if (pEvent->type() == QEvent::KeyPress && isOpen()) {
         auto* pKeyEvent = static_cast<QKeyEvent*>(pEvent);
-        if (pKeyEvent->key() == Qt::Key_Down && handleKeyPress(pKeyEvent)) {
+        // Arrow keys would move the library / focused widget first: ↓ downbeat,
+        // ↑ energy up, → energy down are type keys while the window is open.
+        const int key = pKeyEvent->key();
+        if ((key == Qt::Key_Down || key == Qt::Key_Up || key == Qt::Key_Right) &&
+                handleKeyPress(pKeyEvent)) {
             return true;
         }
     }
@@ -120,21 +124,24 @@ void MarkerTypeWindow::open(const TrackPointer& pTrack, int hotcueIndex, const Q
     } else if (loop) {
         prompt = tr("%1 · loop %2 - safe loop? Enter").arg(m_deckName).arg(hotcueIndex + 1);
     } else if (m_replaceAutoType) {
-        prompt = tr("%1 · hotcue %2: %3 - other type? 1 ↓ C S D V K T W")
+        prompt = tr("%1 · hotcue %2: %3 - other type? %4")
                          .arg(m_deckName)
                          .arg(hotcueIndex + 1)
-                         .arg(bg::markerOf(autoKind) + QChar(' ') + bg::markerName(autoKind));
+                         .arg(bg::markerOf(autoKind) + QChar(' ') + bg::markerName(autoKind),
+                                 bg::typeKeyHint());
         if (const auto kindColor = bg::markerColor(autoKind)) {
             color = mixxx::RgbColor::toQColor(*kindColor);
         }
     } else if (bg::isUnchecked(*pCue)) {
-        prompt = tr("%1 · hotcue %2 (unchecked) - type? 1 ↓ C S D V K T W · Enter = checked")
+        prompt = tr("%1 · hotcue %2 (unchecked) - type? %3 · Enter = checked")
                          .arg(m_deckName)
-                         .arg(hotcueIndex + 1);
+                         .arg(hotcueIndex + 1)
+                         .arg(bg::typeKeyHint());
     } else {
-        prompt = tr("%1 · hotcue %2 - type? 1 ↓ C S D V K T W")
+        prompt = tr("%1 · hotcue %2 - type? %3")
                          .arg(m_deckName)
-                         .arg(hotcueIndex + 1);
+                         .arg(hotcueIndex + 1)
+                         .arg(bg::typeKeyHint());
     }
     m_pToast->show(prompt, color, kWindowMs);
     m_timer.start();
@@ -182,7 +189,7 @@ bool MarkerTypeWindow::handleKey(int qtKey, Qt::KeyboardModifiers modifiers) {
         const auto color = bg::markerColor(bg::markerKindOf(pCue->getLabel()));
         m_pToast->show(cueName + QStringLiteral(": ") +
                         (names.isEmpty() ? tr("no type") : names.join(QStringLiteral(" + "))) +
-                        tr(" - more? 1 ↓ C S D V K T W"),
+                        tr(" - more? %1").arg(bg::typeKeyHint()),
                 color ? mixxx::RgbColor::toQColor(*color) : QColor(Qt::white),
                 kWindowMs);
         m_timer.start();

@@ -52,9 +52,17 @@ enum class MarkerKind {
     Drop,       // drop (pink, D)
     VocalStart, // vocals start (purple, V)
     Alert,      // generic "something weird here" (red, W)
+    // Energy markers (Andy 2026-12-09): good mix points.
+    EnergyUp,   // energy goes up: bring THIS song in here (green, arrow up)
+    EnergyDown, // energy goes down: mix into the next song from here (blue, arrow right)
+    /// Not a type: "this cue is NOT a phrase marker" (N). Every song-structure
+    /// type (Start, Chorus, ONE, Drop, Voice, Up, Down) is a phrase ONE by
+    /// default; with this mark it stays where it is, never turns red and does
+    /// not restart the phrase count. A downbeat (↓) can still be added.
+    NoPhrase,
 };
 /// Number of MarkerKind values without None (menu buttons, loops over all kinds).
-constexpr int kMarkerKindCount = 9;
+constexpr int kMarkerKindCount = 12;
 
 // CP192 (Andy 2026-12-08 20:15): the downbeat (MarkerKind::One, "Downbeat")
 // shows an arrow down, the ONE (MarkerKind::Phrase, start of a phrase) the ❶.
@@ -71,19 +79,24 @@ inline const QString kPhraseMarker = QString::fromUtf8("\xE2\x9D\xB6");     // U
 inline const QString kDropMarker = QString::fromUtf8("\xE2\x92\xB9");       // U+24B9 Ⓓ
 inline const QString kVocalStartMarker = QString::fromUtf8("\xE2\x93\x8B"); // U+24CB Ⓥ
 inline const QString kAlertMarker = QString::fromUtf8("\xE2\x9A\xA0");      // U+26A0 ⚠
+inline const QString kEnergyUpMarker = QString::fromUtf8("\xE2\x86\x97");   // U+2197 ↗
+inline const QString kEnergyDownMarker = QString::fromUtf8("\xE2\x86\x98"); // U+2198 ↘
+inline const QString kNoPhraseMarker = QString::fromUtf8("\xE2\x8A\x98");   // U+2298 ⊘
 /// Red = warning: 🔑 / ⏱ / ⚠ markers and a ❶ that is off the count (A3).
 inline constexpr mixxx::RgbColor kMarkerColor = mixxx::RgbColor(0xC50A08);
 // andy-custom A4 colours (Andy 2026-12-07 17:28-17:46).
 inline constexpr mixxx::RgbColor kOneColor = mixxx::RgbColor(0x42D4F4);       // cyan
 inline constexpr mixxx::RgbColor kStartChorusColor = mixxx::RgbColor(0xF8D200); // yellow (chorus)
-inline constexpr mixxx::RgbColor kPhraseColor = mixxx::RgbColor(0x0044FF);    // blue
-/// IDEA-39 (Andy 2026-12-09): the Start marker is blue like the ❶ ONE —
-/// both are phrase starts; only the chorus stays yellow.
+// Energy markers (Andy 2026-12-09): the ONE / Start went from blue to Mixxx
+// pink, the drop took the vocal purple, blue now means energy down ("out").
+inline constexpr mixxx::RgbColor kPhraseColor = mixxx::RgbColor(0xFCA6D7);    // pink
+inline constexpr mixxx::RgbColor kEnergyDownColor = mixxx::RgbColor(0x0044FF); // blue
+inline constexpr mixxx::RgbColor kEnergyUpColor = mixxx::RgbColor(0x32BE44);  // green
+/// IDEA-39 (Andy 2026-12-09): the Start marker has the ❶ ONE colour — both
+/// are phrase starts; only the chorus stays yellow.
 inline constexpr mixxx::RgbColor kStartColor = kPhraseColor;
-/// Until IDEA-39 a Start marker was yellow (one-off recolour counts these).
-inline constexpr mixxx::RgbColor kOldStartColor = kStartChorusColor;
-inline constexpr mixxx::RgbColor kDropColor = mixxx::RgbColor(0xFCA6D7);      // pink
 inline constexpr mixxx::RgbColor kVocalStartColor = mixxx::RgbColor(0xAF00CC); // purple
+inline constexpr mixxx::RgbColor kDropColor = kVocalStartColor;
 inline constexpr mixxx::RgbColor kSafeLoopColor = mixxx::RgbColor(0x32BE44);  // green loop
 inline constexpr mixxx::RgbColor kOtherLoopColor = mixxx::RgbColor(0xF2F2FF); // white loop
 inline constexpr mixxx::RgbColor kNoTypeColor = mixxx::RgbColor(0xFF8000);    // orange cue
@@ -99,26 +112,37 @@ bool taggingPadSafeLoop(int hotcueIndex);
 std::optional<mixxx::RgbColor> markerColor(MarkerKind kind);
 /// Short name for menus / toasts ("ONE", "Chorus", ...). Empty for None.
 QString markerName(MarkerKind kind);
-/// A4 type window: the kind for a typed letter (1/P ↓ C S D V K T W - M1,
-/// case-insensitive; Qt::Key values). None = not a type key.
+/// A4 type window: the kind for a typed letter (1/P ↓ ↑ → C S D V N K T W -
+/// M1, case-insensitive; Qt::Key values). None = not a type key.
 MarkerKind markerKindForKey(int qtKey);
+/// The type keys as shown in the type window prompts.
+QString typeKeyHint();
 
 /// N4 (Andy 2026-12-08 12:39): a hotcue can carry SEVERAL types — its label
 /// starts with their symbols ("❶Ⓒ⏱ sync"). markerKindsOf() = all of them in
 /// priority order; markerKindOf() = the most important one (the cue's colour):
-/// red (⚠ 🔑 ⏱) > ONE > drop > chorus > start > phrase > vocal start.
+/// red (⚠ 🔑 ⏱) > drop > chorus > energy up/down > voice > start > ONE >
+/// downbeat (Andy 2026-12-09: voice beats the phrase colour).
 QList<MarkerKind> markerKindsOf(const QString& label);
 MarkerKind markerKindOf(const QString& label);
 /// Does the label carry `kind` (any position)? ONE semantics use this.
 bool hasMarkerKind(const QString& label, MarkerKind kind);
-/// CP190 (Andy 2026-12-08 19:51) grid hierarchy: chorus / start ⊂ phrase ⊂ ONE.
-/// A phrase-level kind (Ⓟ Ⓒ Ⓢ) marks the ONE of a phrase AND of a bar.
+/// CP190 (Andy 2026-12-08) grid hierarchy: phrase ⊂ downbeat.
+/// Energy markers (Andy 2026-12-09): EVERY song-structure kind (❶ Ⓒ Ⓢ Ⓓ Ⓥ ↗ ↘)
+/// is phrase-level by default - it marks the ONE of a phrase AND of a bar -
+/// unless the cue also carries ⊘ (NoPhrase, see marksPhrase()).
 bool isPhraseKind(MarkerKind kind);
-/// ONE-level kind: ❶ or a phrase-level kind.
+/// ONE-level kind: ↓ or a phrase-level kind.
 bool isOneKind(MarkerKind kind);
-/// The label carries a ONE-level / phrase-level type (any position).
-bool marksOne(const QString& label);
+/// The label marks a phrase ONE: a phrase-level kind and no ⊘.
 bool marksPhrase(const QString& label);
+/// The label marks a bar ONE: marksPhrase() or a ↓ downbeat (also with ⊘).
+bool marksOne(const QString& label);
+/// Energy markers one-off: the colour a typed cue gets under the new colours /
+/// priority, when its current colour is exactly what the OLD rules gave it
+/// (blue ❶/Ⓢ, yellow Ⓢ, pink Ⓓ, ❶Ⓥ blue...). nullopt = leave it (red, his own
+/// colour, untyped, already right).
+std::optional<mixxx::RgbColor> recolouredMarker(const QString& label, mixxx::RgbColor color);
 /// The tempo/key-change kind a cue carries (🔑 before ⏱), else markerKindOf().
 MarkerKind changeKindOf(const QString& label);
 QString markerOf(MarkerKind kind);

@@ -555,19 +555,24 @@ TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
 
 TEST(BarGridTest, PhraseMarkersAreOnesAndCountThePhrases) {
     // CP190 (Andy 2026-12-08 19:51): Ⓟ = the ONE of a phrase AND of a bar;
-    // Ⓒ chorus and Ⓢ start are phrase markers too; Ⓓ / Ⓥ mean nothing here.
+    // Ⓒ chorus and Ⓢ start are phrase markers too. Energy markers (Andy
+    // 2026-12-09): so are Ⓓ Ⓥ ↗ ↘ by default; ⊘ switches that off.
     EXPECT_TRUE(isOneKind(MarkerKind::Chorus));
     EXPECT_TRUE(isPhraseKind(MarkerKind::Start));
     EXPECT_FALSE(isPhraseKind(MarkerKind::One));
-    EXPECT_FALSE(isOneKind(MarkerKind::Drop));
-    EXPECT_FALSE(isOneKind(MarkerKind::VocalStart));
+    EXPECT_TRUE(isPhraseKind(MarkerKind::Drop));
+    EXPECT_TRUE(isPhraseKind(MarkerKind::VocalStart));
+    EXPECT_TRUE(isPhraseKind(MarkerKind::EnergyUp));
+    EXPECT_TRUE(isPhraseKind(MarkerKind::EnergyDown));
+    EXPECT_FALSE(isOneKind(MarkerKind::NoPhrase));
+    EXPECT_FALSE(isOneKind(MarkerKind::Alert));
     const BeatsPointer pBeats = grid();
     const CuePointer phrase = cue(1, beatPos(2), kPhraseMarker);
     const CuePointer one = cue(2, beatPos(10), kOneMarker);      // bar 3 of the phrase: fine
     const CuePointer chorus = cue(3, beatPos(18), kChorusMarker); // 16 after 2: fine
     const CuePointer start = cue(4, beatPos(26), kStartMarker);   // 8 after 18: phrase broken
     const CuePointer offBar = cue(5, beatPos(43), kPhraseMarker); // 17 after 26: bars broken
-    const CuePointer drop = cue(6, beatPos(49), kDropMarker);     // no grid meaning
+    const CuePointer drop = cue(6, beatPos(49), kDropMarker + kNoPhraseMarker); // ⊘: no grid meaning
     for (const CuePointer& c : {phrase, one, chorus, start, offBar}) {
         c->setColor(kMarkerColor);
     }
@@ -600,8 +605,7 @@ TEST(BarGridTest, PhraseMarkersAreOnesAndCountThePhrases) {
     EXPECT_EQ(kMarkerColor, start->getColor());
     EXPECT_EQ(kMarkerColor, offBar->getColor());
     EXPECT_EQ(kDropColor, drop->getColor());
-    // the start marker onto the phrase count (16 after the chorus) → blue again
-    // (IDEA-39: Start is blue like the ❶ ONE)
+    // the start marker onto the phrase count (16 after the chorus) → its colour again
     start->setStartPosition(audio::FramePos(beatPos(34)));
     resolved = resolve(nullptr, cues, QString(), pBeats);
     const BarCounter moved = BarCounter::fromResolved(*pBeats, resolved);
@@ -630,12 +634,15 @@ TEST(BarGridTest, A4MarkerTypes) {
             {MarkerKind::One, Qt::Key_Down, kOneColor}, // M1: arrow down = downbeat
             {MarkerKind::KeyChange, Qt::Key_K, kMarkerColor},
             {MarkerKind::TempoChange, Qt::Key_T, kMarkerColor},
-            {MarkerKind::Start, Qt::Key_S, RgbColor(0x0044FF)}, // IDEA-39: blue like ONE
+            // Energy markers (Andy 2026-12-09): ONE + start pink, drop = voice purple
+            {MarkerKind::Start, Qt::Key_S, RgbColor(0xFCA6D7)},
             {MarkerKind::Chorus, Qt::Key_C, RgbColor(0xF8D200)},
-            {MarkerKind::Phrase, Qt::Key_1, RgbColor(0x0044FF)}, // M1: 1 = ONE
-            {MarkerKind::Drop, Qt::Key_D, RgbColor(0xFCA6D7)},
+            {MarkerKind::Phrase, Qt::Key_1, RgbColor(0xFCA6D7)}, // M1: 1 = ONE
+            {MarkerKind::Drop, Qt::Key_D, RgbColor(0xAF00CC)},
             {MarkerKind::VocalStart, Qt::Key_V, RgbColor(0xAF00CC)},
             {MarkerKind::Alert, Qt::Key_W, RgbColor(0xC50A08)},
+            {MarkerKind::EnergyUp, Qt::Key_Up, RgbColor(0x32BE44)},
+            {MarkerKind::EnergyDown, Qt::Key_Right, RgbColor(0x0044FF)},
     };
     QSet<QString> symbols;
     for (const auto& k : kinds) {
@@ -654,6 +661,11 @@ TEST(BarGridTest, A4MarkerTypes) {
         EXPECT_EQ(QStringLiteral("sync"), pCue->getLabel());
         EXPECT_EQ(kNoTypeColor, pCue->getColor());
     }
+    // ⊘ is no type of its own: N, no colour, never set alone
+    symbols.insert(markerOf(MarkerKind::NoPhrase));
+    EXPECT_EQ(MarkerKind::NoPhrase, markerKindForKey(Qt::Key_N));
+    EXPECT_FALSE(markerColor(MarkerKind::NoPhrase).has_value());
+    EXPECT_FALSE(setMarker(cue(4, beatPos(8), QString()).get(), MarkerKind::NoPhrase, kNoTypeColor));
     EXPECT_EQ(kMarkerKindCount, symbols.size()); // all distinct
     // M1: P (ONE's key before M1) stays a silent alias for ONE
     EXPECT_EQ(MarkerKind::Phrase, markerKindForKey(Qt::Key_P));
@@ -675,15 +687,15 @@ TEST(BarGridTest, A4MarkerTypes) {
 TEST(BarGridTest, N4SeveralTypesOnOneCue) {
     // Andy 2026-12-08 12:39 + CP190 19:51: red > drop > chorus > start > phrase > ONE > vocal start
     const QString label = kVocalStartMarker + kOneMarker + kTempoChangeMarker + QStringLiteral(" x");
-    EXPECT_EQ(QList<MarkerKind>({MarkerKind::TempoChange, MarkerKind::One, MarkerKind::VocalStart}),
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::TempoChange, MarkerKind::VocalStart, MarkerKind::One}),
             markerKindsOf(label));
     EXPECT_EQ(MarkerKind::TempoChange, markerKindOf(label));
     EXPECT_TRUE(hasMarkerKind(label, MarkerKind::One));
     EXPECT_FALSE(hasMarkerKind(label, MarkerKind::Drop));
     EXPECT_EQ(QStringLiteral("x"), plainLabel(label));
     EXPECT_EQ(MarkerKind::KeyChange, changeKindOf(kOneMarker + kKeyChangeMarker));
-    EXPECT_EQ(MarkerKind::Phrase,
-            markerKindOf(kPhraseMarker + kVocalStartMarker)); // phrase > vocal
+    EXPECT_EQ(MarkerKind::VocalStart,
+            markerKindOf(kPhraseMarker + kVocalStartMarker)); // 2026-12-09: voice > phrase
     EXPECT_EQ(MarkerKind::Chorus, markerKindOf(kStartMarker + kChorusMarker));
     EXPECT_EQ(MarkerKind::Drop, markerKindOf(kChorusMarker + kDropMarker));
     EXPECT_EQ(kTempoChangeMarker + kOneMarker + QStringLiteral(" y"),
@@ -742,7 +754,7 @@ TEST(BarGridTest, Idea39TaggingPadKinds) {
         EXPECT_TRUE(taggingPadSafeLoop(i)) << i;
     }
     EXPECT_EQ(MarkerKind::None, taggingPadKind(-1));
-    // Start is blue like the ONE now, the chorus stays yellow
+    // Start has the ONE colour, the chorus stays yellow
     EXPECT_EQ(kPhraseColor, markerColor(MarkerKind::Start));
     EXPECT_EQ(kStartChorusColor, markerColor(MarkerKind::Chorus));
 }
@@ -795,7 +807,7 @@ TEST(BarGridTest, A4LoopEntryIsTheOneInside) {
             cue(2, beatPos(4), kOneMarker),                  // before the loop
             cue(3, beatPos(16), kOneMarker),                 // inside (second)
             cue(4, beatPos(12), kOneMarker + QStringLiteral(" x")), // inside (first)
-            cue(5, beatPos(10), kDropMarker), // inside, not a ONE (CP190: Ⓒ would be)
+            cue(5, beatPos(10), kDropMarker + kNoPhraseMarker), // inside, ⊘: not a ONE
             cue(6, beatPos(24), kOneMarker)};                // at the end = outside
     EXPECT_EQ(audio::FramePos(beatPos(12)), loopEntryPosition(*pLoop, cues));
     // a ONE exactly on the loop start counts
@@ -826,9 +838,12 @@ TEST(BarGridTest, M1LoopEntryPrefersPhraseLevelMarkers) {
     // a phrase-level marker outside the loop doesn't count
     EXPECT_EQ(audio::FramePos(beatPos(10)),
             loopEntryPosition(*pLoop, {pLoop, downbeat, cue(7, beatPos(40), kPhraseMarker)}));
-    // a drop is no grid marker → loop start
+    // a ⊘ drop is no grid marker → loop start
     EXPECT_EQ(audio::FramePos(beatPos(8)),
-            loopEntryPosition(*pLoop, {pLoop, cue(8, beatPos(12), kDropMarker)}));
+            loopEntryPosition(*pLoop, {pLoop, cue(8, beatPos(12), kDropMarker + kNoPhraseMarker)}));
+    // energy markers (2026-12-09): a plain drop is a phrase marker → it wins
+    EXPECT_EQ(audio::FramePos(beatPos(12)),
+            loopEntryPosition(*pLoop, {pLoop, downbeat, cue(8, beatPos(12), kDropMarker)}));
 }
 
 TEST(BarGridTest, A4UncheckedCues) {
@@ -1577,3 +1592,84 @@ TEST(BarGridTest, OnePositionsSplitBarsAndPhrasesUpToTheEnd) {
 }
 
 } // namespace
+
+// Energy markers (Andy 2026-12-09): ↗ up / ↘ down, every type a phrase marker
+// by default, ⊘ switches that off, ↓ can be added to a ⊘ marker.
+TEST(BarGridTest, EnergyMarkersAndNoPhrase) {
+    const CuePointer pCue = cue(3, beatPos(8), QString());
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::VocalStart, kNoTypeColor));
+    EXPECT_TRUE(marksPhrase(pCue->getLabel()));
+    EXPECT_TRUE(marksOne(pCue->getLabel()));
+    EXPECT_EQ(kVocalStartMarker, pCue->getLabel()); // no extra ❶ shown
+    // ❶ on a voice marker is implied: the symbol goes, purple stays
+    toggleMarker(pCue.get(), MarkerKind::Phrase, kNoTypeColor);
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::VocalStart}), markerKindsOf(pCue->getLabel()));
+    EXPECT_EQ(kVocalStartColor, pCue->getColor());
+    // ↓ on a phrase marker is implied too
+    toggleMarker(pCue.get(), MarkerKind::One, kNoTypeColor);
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::VocalStart}), markerKindsOf(pCue->getLabel()));
+    // ⊘: not a phrase, not a bar ONE
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::NoPhrase, kNoTypeColor));
+    EXPECT_EQ(kVocalStartMarker + kNoPhraseMarker, pCue->getLabel());
+    EXPECT_FALSE(marksPhrase(pCue->getLabel()));
+    EXPECT_FALSE(marksOne(pCue->getLabel()));
+    EXPECT_EQ(kVocalStartColor, pCue->getColor());
+    // + ↓ = voice + downbeat (a bar ONE, not a phrase)
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::One, kNoTypeColor));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::VocalStart, MarkerKind::One, MarkerKind::NoPhrase}),
+            markerKindsOf(pCue->getLabel()));
+    EXPECT_FALSE(marksPhrase(pCue->getLabel()));
+    EXPECT_TRUE(marksOne(pCue->getLabel()));
+    EXPECT_EQ(kVocalStartColor, pCue->getColor());
+    // ⊘ off again: a phrase marker, the ↓ is implied and goes
+    ASSERT_TRUE(toggleMarker(pCue.get(), MarkerKind::NoPhrase, kNoTypeColor));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::VocalStart}), markerKindsOf(pCue->getLabel()));
+    // ❶ (the phrase marker itself) can't be ⊘; nor can a plain cue / ↓
+    const CuePointer pOne = cue(4, beatPos(8), kPhraseMarker);
+    EXPECT_FALSE(toggleMarker(pOne.get(), MarkerKind::NoPhrase, kNoTypeColor));
+    EXPECT_EQ(kPhraseMarker, pOne->getLabel());
+    const CuePointer pPlain = cue(5, beatPos(8), QStringLiteral("x"));
+    EXPECT_FALSE(toggleMarker(pPlain.get(), MarkerKind::NoPhrase, kNoTypeColor));
+    // removing the last type also removes ⊘
+    const CuePointer pDrop = cue(6, beatPos(8), kDropMarker + kNoPhraseMarker);
+    toggleMarker(pDrop.get(), MarkerKind::Drop, kNoTypeColor);
+    EXPECT_TRUE(markerKindsOf(pDrop->getLabel()).isEmpty());
+    // ❶ on a ⊘ marker = "it IS a phrase marker": ⊘ goes, ❶ is then implied
+    const CuePointer pUp = cue(7, beatPos(8), kEnergyUpMarker + kNoPhraseMarker);
+    toggleMarker(pUp.get(), MarkerKind::Phrase, kNoTypeColor);
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::EnergyUp}), markerKindsOf(pUp->getLabel()));
+    // priority: chorus > up/down > voice > start > ONE
+    EXPECT_EQ(MarkerKind::Chorus, markerKindOf(kEnergyUpMarker + kChorusMarker));
+    EXPECT_EQ(MarkerKind::EnergyDown, markerKindOf(kVocalStartMarker + kEnergyDownMarker));
+    EXPECT_EQ(MarkerKind::VocalStart, markerKindOf(kStartMarker + kVocalStartMarker));
+    EXPECT_EQ(MarkerKind::Drop, markerKindOf(kEnergyUpMarker + kDropMarker));
+    // type keys: the first key on a pad-typed cue can be ⊘ without losing the type
+    const CuePointer pPad = cue(8, beatPos(8), kChorusMarker);
+    EXPECT_EQ(TypeKeyResult::Typed,
+            applyTypeKey(pPad.get(), Qt::Key_N, kNoTypeColor, /*replaceTypes*/ true));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::Chorus, MarkerKind::NoPhrase}),
+            markerKindsOf(pPad->getLabel()));
+    EXPECT_EQ(TypeKeyResult::Typed,
+            applyTypeKey(pPad.get(), Qt::Key_Up, kNoTypeColor, /*replaceTypes*/ true));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::EnergyUp}), markerKindsOf(pPad->getLabel()));
+    EXPECT_EQ(kEnergyUpColor, pPad->getColor());
+}
+
+// Energy markers one-off recolour: only colours the OLD rules gave.
+TEST(BarGridTest, EnergyMarkerRecolour) {
+    const RgbColor oldBlue(0x0044FF);
+    const RgbColor oldPink(0xFCA6D7);
+    EXPECT_EQ(kPhraseColor, recolouredMarker(kPhraseMarker, oldBlue));
+    EXPECT_EQ(kStartColor, recolouredMarker(kStartMarker, oldBlue));
+    EXPECT_EQ(kStartColor, recolouredMarker(kStartMarker, kStartChorusColor)); // pre-IDEA-39
+    EXPECT_EQ(kDropColor, recolouredMarker(kDropMarker, oldPink));
+    // ❶Ⓥ was blue (ONE won), now purple (voice wins)
+    EXPECT_EQ(kVocalStartColor, recolouredMarker(kPhraseMarker + kVocalStartMarker, oldBlue));
+    // red (off the count), his own colour, untyped, already right: untouched
+    EXPECT_FALSE(recolouredMarker(kPhraseMarker, kMarkerColor).has_value());
+    EXPECT_FALSE(recolouredMarker(kPhraseMarker, RgbColor(0x123456)).has_value());
+    EXPECT_FALSE(recolouredMarker(QStringLiteral("sync"), oldBlue).has_value());
+    EXPECT_FALSE(recolouredMarker(kChorusMarker, kStartChorusColor).has_value());
+    EXPECT_FALSE(recolouredMarker(kOneMarker, kOneColor).has_value());
+    EXPECT_FALSE(recolouredMarker(kVocalStartMarker, kVocalStartColor).has_value());
+}

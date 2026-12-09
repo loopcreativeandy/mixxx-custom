@@ -37,6 +37,11 @@ RowMap loadAll(const QSqlDatabase& db);
 /// NOT EXISTS). Only the label TEXT of `cues` rows changes, no schema. Returns
 /// the number of cues changed, 0 when already done, -1 on error (retried next start).
 int migrateMarkerSymbols(const QSqlDatabase& db);
+/// Energy markers one-off (Andy 2026-12-09): typed hotcues whose colour is
+/// exactly what the old colour rules gave them get the new colour
+/// (recolouredMarker: ONE/start pink, drop purple, voice over ONE). Only the
+/// `color` of `cues` rows changes. Same return values as migrateMarkerSymbols.
+int migrateEnergyMarkerColours(const QSqlDatabase& db);
 /// Upsert one row.
 bool storeRow(const QSqlDatabase& db, TrackId id, const Row& row, const QDateTime& time);
 bool deleteRow(const QSqlDatabase& db, TrackId id);

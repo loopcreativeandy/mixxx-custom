@@ -90,9 +90,16 @@ TEST_F(MarkerTypeWindowTest, Idea39FirstLetterReplacesThePadType) {
     EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Phrase}),
             bg::markerKindsOf(pCue->getLabel()));
     EXPECT_EQ(bg::kPhraseColor, pCue->getColor());
+    // energy markers (2026-12-09): a voice marker is a phrase marker - ❶ is implied
     EXPECT_TRUE(window.handleKey(Qt::Key_V, Qt::NoModifier));
-    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Phrase, bg::MarkerKind::VocalStart}),
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::VocalStart}),
             bg::markerKindsOf(pCue->getLabel()));
+    EXPECT_EQ(bg::kVocalStartColor, pCue->getColor());
+    // arrow keys are type keys while the window is open
+    EXPECT_TRUE(window.handleKey(Qt::Key_Right, Qt::NoModifier));
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::EnergyDown, bg::MarkerKind::VocalStart}),
+            bg::markerKindsOf(pCue->getLabel()));
+    EXPECT_EQ(bg::kEnergyDownColor, pCue->getColor());
 }
 
 TEST_F(MarkerTypeWindowTest, EnterMakesALoopSafe) {
