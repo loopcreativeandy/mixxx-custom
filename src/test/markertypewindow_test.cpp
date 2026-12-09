@@ -2,6 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
+#include <QKeyEvent>
+
 #include "test/mixxxtest.h"
 #include "track/bargrid.h"
 #include "track/track.h"
@@ -42,8 +45,8 @@ TEST_F(MarkerTypeWindowTest, LetterTypesTheNewCueAndIsSwallowedOnce) {
     EXPECT_TRUE(window.handleKey(Qt::Key_V, Qt::NoModifier));
     EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Chorus}),
             bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel()));
-    // CP190: ❶ on a chorus adds nothing - a chorus is a phrase is a ONE
-    EXPECT_TRUE(window.handleKey(Qt::Key_1, Qt::NoModifier));
+    // CP190: a downbeat (M1: arrow down) on a chorus adds nothing - a chorus is a ONE
+    EXPECT_TRUE(window.handleKey(Qt::Key_Down, Qt::NoModifier));
     EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::Chorus}),
             bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel()));
     EXPECT_EQ(bg::kStartChorusColor, pTrack->findHotcueByIndex(2)->getColor());
@@ -91,4 +94,31 @@ TEST_F(MarkerTypeWindowTest, TimesOut) {
     window.open(pTrack, 2, QStringLiteral("[Channel1]"));
     window.close(); // what the 3-s timer calls
     EXPECT_FALSE(window.handleKey(Qt::Key_C, Qt::NoModifier));
+}
+
+TEST_F(MarkerTypeWindowTest, M1ArrowDownIsTheDownbeatEvenWhereTablesEatArrows) {
+    // Andy 2026-12-09: 1 = ONE, arrow down = downbeat. Arrow down reaches the
+    // window through the application-wide filter (the track table would eat it).
+    MarkerTypeWindow window(config(), nullptr);
+    const TrackPointer pTrack = trackWithCue(mixxx::CueType::HotCue);
+    QObject anyReceiver;
+    QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    QCoreApplication::sendEvent(&anyReceiver, &down); // closed: not touched
+    EXPECT_EQ(bg::MarkerKind::None, bg::markerKindOf(pTrack->findHotcueByIndex(2)->getLabel()));
+    window.open(pTrack, 2, QStringLiteral("[Channel1]"));
+    QKeyEvent down2(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    QCoreApplication::sendEvent(&anyReceiver, &down2);
+    EXPECT_EQ(QList<bg::MarkerKind>({bg::MarkerKind::One}),
+            bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel()));
+    EXPECT_TRUE(window.isOpen()); // N4: more types may follow
+    // 1 adds ONE (it implies the downbeat, so only ONE stays)
+    EXPECT_TRUE(window.handleKey(Qt::Key_1, Qt::NoModifier));
+    EXPECT_TRUE(bg::markerKindsOf(pTrack->findHotcueByIndex(2)->getLabel())
+                    .contains(bg::MarkerKind::Phrase));
+    window.close();
+    // closed again: arrow down is an ordinary key, the label stays
+    const QString label = pTrack->findHotcueByIndex(2)->getLabel();
+    QKeyEvent down3(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+    QCoreApplication::sendEvent(&anyReceiver, &down3);
+    EXPECT_EQ(label, pTrack->findHotcueByIndex(2)->getLabel());
 }

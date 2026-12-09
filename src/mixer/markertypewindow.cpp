@@ -48,6 +48,12 @@ MarkerTypeWindow::MarkerTypeWindow(UserSettingsPointer pConfig, QWidget* pMainWi
     m_timer.setSingleShot(true);
     m_timer.setInterval(kWindowMs);
     connect(&m_timer, &QTimer::timeout, this, &MarkerTypeWindow::close);
+    // M1 (Andy 2026-12-09): arrow down = downbeat. The track table / sidebar eat
+    // arrow keys before the KeyboardEventFilter sees them, so while the window is
+    // open the application-wide filter takes arrow down first.
+    if (qApp) {
+        qApp->installEventFilter(this);
+    }
 }
 
 MarkerTypeWindow::~MarkerTypeWindow() {
@@ -83,6 +89,16 @@ bool MarkerTypeWindow::handleKeyPress(QKeyEvent* pEvent) {
     return pWindow->handleKey(pEvent->key(), pEvent->modifiers());
 }
 
+bool MarkerTypeWindow::eventFilter(QObject* pObj, QEvent* pEvent) {
+    if (pEvent->type() == QEvent::KeyPress && isOpen()) {
+        auto* pKeyEvent = static_cast<QKeyEvent*>(pEvent);
+        if (pKeyEvent->key() == Qt::Key_Down && handleKeyPress(pKeyEvent)) {
+            return true;
+        }
+    }
+    return QObject::eventFilter(pObj, pEvent);
+}
+
 void MarkerTypeWindow::open(const TrackPointer& pTrack, int hotcueIndex, const QString& group) {
     const CuePointer pCue = pTrack ? pTrack->findHotcueByIndex(hotcueIndex) : CuePointer();
     if (!pCue) {
@@ -94,7 +110,7 @@ void MarkerTypeWindow::open(const TrackPointer& pTrack, int hotcueIndex, const Q
     const bool loop = pCue->getType() == mixxx::CueType::Loop;
     const QString prompt = loop
             ? tr("%1 · loop %2 - safe loop? Enter")
-            : tr("%1 · hotcue %2 - type? 1 S C P D V W K T");
+            : tr("%1 · hotcue %2 - type? 1 ↓ C S D V K T W");
     m_pToast->show(prompt.arg(m_deckName).arg(hotcueIndex + 1),
             QColor(0xFF, 0x80, 0x00),
             kWindowMs);
@@ -138,7 +154,7 @@ bool MarkerTypeWindow::handleKey(int qtKey, Qt::KeyboardModifiers modifiers) {
         const auto color = bg::markerColor(bg::markerKindOf(pCue->getLabel()));
         m_pToast->show(cueName + QStringLiteral(": ") +
                         (names.isEmpty() ? tr("no type") : names.join(QStringLiteral(" + "))) +
-                        tr(" - more? 1 S C P D V W K T"),
+                        tr(" - more? 1 ↓ C S D V K T W"),
                 color ? mixxx::RgbColor::toQColor(*color) : QColor(Qt::white),
                 kWindowMs);
         m_timer.start();

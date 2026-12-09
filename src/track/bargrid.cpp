@@ -212,14 +212,17 @@ QString markerName(MarkerKind kind) {
 
 MarkerKind markerKindForKey(int qtKey) {
     switch (qtKey) {
+    // M1 (Andy 2026-12-09): 1 = ONE (phrase start), arrow down = downbeat;
+    // P stays a silent alias for ONE (its key before M1).
     case Qt::Key_1:
+    case Qt::Key_P:
+        return MarkerKind::Phrase;
+    case Qt::Key_Down:
         return MarkerKind::One;
     case Qt::Key_S:
         return MarkerKind::Start;
     case Qt::Key_C:
         return MarkerKind::Chorus;
-    case Qt::Key_P:
-        return MarkerKind::Phrase;
     case Qt::Key_D:
         return MarkerKind::Drop;
     case Qt::Key_V:
@@ -611,19 +614,33 @@ audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues
             !range.endPosition.isValid()) {
         return range.startPosition;
     }
-    std::optional<audio::FramePos> first;
+    // M1 (Andy 2026-12-09): a phrase-level marker (ONE / chorus / start) beats a
+    // plain downbeat; the earliest of the strongest level inside wins.
+    std::optional<audio::FramePos> firstPhrase;
+    std::optional<audio::FramePos> firstDownbeat;
     for (const CuePointer& pCue : cues) {
-        if (!pCue || pCue->getType() != mixxx::CueType::HotCue ||
-                !marksOne(pCue->getLabel())) { // CP190: Ⓟ Ⓒ Ⓢ are ONEs too
+        if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
+            continue;
+        }
+        const QString label = pCue->getLabel();
+        const bool phrase = marksPhrase(label);
+        if (!phrase && !marksOne(label)) {
             continue;
         }
         const audio::FramePos position = pCue->getPosition();
-        if (position.isValid() && position >= range.startPosition &&
-                position < range.endPosition && (!first || position < *first)) {
+        if (!position.isValid() || position < range.startPosition ||
+                position >= range.endPosition) {
+            continue;
+        }
+        auto& first = phrase ? firstPhrase : firstDownbeat;
+        if (!first || position < *first) {
             first = position;
         }
     }
-    return first.value_or(range.startPosition);
+    if (firstPhrase) {
+        return *firstPhrase;
+    }
+    return firstDownbeat.value_or(range.startPosition);
 }
 
 bool hasNoOnesTag(const QString& comment) {

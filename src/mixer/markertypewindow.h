@@ -14,7 +14,8 @@ class QWidget;
 
 /// andy-custom A4 (Andy 2026-12-07): "hotcue + letter". Setting a NEW hotcue
 /// (pad or keyboard, never jump/activate) opens a 3-s window; the next key
-/// 1 S C P D V W K T types the cue, Enter marks a loop safe / a cue checked.
+/// 1 (ONE, P alias) ↓ (downbeat) C S D V K T W types the cue (M1), Enter marks
+/// a loop safe / a cue checked.
 /// Those keys are swallowed (the deck mapping doesn't fire); any other key or
 /// the timeout closes the window silently. One instance, main thread.
 class MarkerTypeWindow : public QObject {
@@ -37,6 +38,9 @@ class MarkerTypeWindow : public QObject {
     bool handleKey(int qtKey, Qt::KeyboardModifiers modifiers);
     void open(const TrackPointer& pTrack, int hotcueIndex, const QString& group);
     void close();
+
+  protected:
+    bool eventFilter(QObject* pObj, QEvent* pEvent) override;
 
   private:
     UserSettingsPointer m_pConfig;

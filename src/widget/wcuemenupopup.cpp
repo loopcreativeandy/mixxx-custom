@@ -111,7 +111,7 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     } markerButtons[mixxx::bargrid::kMarkerKindCount] = {
             {MarkerKind::One,
                     QStringLiteral("CueOneMarkerButton"),
-                    QStringLiteral("1"),
+                    QString::fromUtf8("\xE2\x86\x93"), // M1: arrow down
                     tr("Downbeat marker: this hotcue is the 1 of a bar") + "\n\n" +
                             tr("As long as the hotcue exists it is a downbeat; moving it moves "
                                "it. It marks a bar only: the phrase count runs on through it. "
@@ -140,7 +140,7 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
                             tr("Also a ONE (start of a phrase) and so a downbeat - no need to set those too.")},
             {MarkerKind::Phrase,
                     QStringLiteral("CuePhraseMarkerButton"),
-                    QStringLiteral("P"),
+                    QStringLiteral("1"), // M1 (P still works)
                     tr("ONE marker: a phrase starts here") + "\n\n" +
                             tr("Also a downbeat. The phrase lines count from here; red when it "
                                "is off the bar count or not whole 4-bar phrases after the "
@@ -204,8 +204,18 @@ WCueMenuPopup::WCueMenuPopup(UserSettingsPointer pConfig, QWidget* parent)
     // andy-custom IDEA-29 / A4: all marker types in their own row
     QHBoxLayout* pMarkerLayout = new QHBoxLayout();
     pMarkerLayout->setSpacing(2);
-    for (const auto& pButton : m_pMarkerButtons) {
-        pMarkerLayout->addWidget(pButton.get());
+    // M1 (Andy 2026-12-09): the ones he uses most first. m_pMarkerButtons stays
+    // indexed by MarkerKind; only the shown order differs.
+    for (const MarkerKind kind : {MarkerKind::Phrase,
+                 MarkerKind::One,
+                 MarkerKind::Chorus,
+                 MarkerKind::Start,
+                 MarkerKind::Drop,
+                 MarkerKind::VocalStart,
+                 MarkerKind::KeyChange,
+                 MarkerKind::TempoChange,
+                 MarkerKind::Alert}) {
+        pMarkerLayout->addWidget(m_pMarkerButtons[static_cast<int>(kind) - 1].get());
     }
     pMarkerLayout->addSpacing(6);
     pMarkerLayout->addWidget(m_pCheckedCue.get());

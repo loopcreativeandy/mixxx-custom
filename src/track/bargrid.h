@@ -87,7 +87,7 @@ inline constexpr mixxx::RgbColor kNoTypeColor = mixxx::RgbColor(0xFF8000);    //
 std::optional<mixxx::RgbColor> markerColor(MarkerKind kind);
 /// Short name for menus / toasts ("ONE", "Chorus", ...). Empty for None.
 QString markerName(MarkerKind kind);
-/// A4 type window: the kind for a typed letter (1 S C P D V W K T,
+/// A4 type window: the kind for a typed letter (1/P ↓ C S D V K T W - M1,
 /// case-insensitive; Qt::Key values). None = not a type key.
 MarkerKind markerKindForKey(int qtKey);
 
@@ -249,8 +249,9 @@ enum class TypeKeyResult {
 /// Letters only type plain hotcues; Enter/Return marks loops safe / cues checked.
 TypeKeyResult applyTypeKey(Cue* pCue, int qtKey, mixxx::RgbColor unflaggedColor);
 
-/// A4 "loop with a ONE inside": where the loop's pad starts - the first ❶
-/// marker hotcue inside [loop start, loop end), else the loop start. Not a
+/// A4 "loop with a ONE inside": where the loop's pad starts. Inside
+/// [loop start, loop end): the earliest phrase-level marker (ONE / chorus /
+/// start), else the earliest downbeat marker (M1), else the loop start. Not a
 /// loop (or no valid range) → the cue's own position.
 audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues);
 

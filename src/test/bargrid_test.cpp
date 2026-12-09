@@ -626,12 +626,12 @@ TEST(BarGridTest, A4MarkerTypes) {
         int key;
         RgbColor color;
     } kinds[] = {
-            {MarkerKind::One, Qt::Key_1, kOneColor},
+            {MarkerKind::One, Qt::Key_Down, kOneColor}, // M1: arrow down = downbeat
             {MarkerKind::KeyChange, Qt::Key_K, kMarkerColor},
             {MarkerKind::TempoChange, Qt::Key_T, kMarkerColor},
             {MarkerKind::Start, Qt::Key_S, RgbColor(0xF8D200)},
             {MarkerKind::Chorus, Qt::Key_C, RgbColor(0xF8D200)},
-            {MarkerKind::Phrase, Qt::Key_P, RgbColor(0x0044FF)},
+            {MarkerKind::Phrase, Qt::Key_1, RgbColor(0x0044FF)}, // M1: 1 = ONE
             {MarkerKind::Drop, Qt::Key_D, RgbColor(0xFCA6D7)},
             {MarkerKind::VocalStart, Qt::Key_V, RgbColor(0xAF00CC)},
             {MarkerKind::Alert, Qt::Key_W, RgbColor(0xC50A08)},
@@ -654,6 +654,8 @@ TEST(BarGridTest, A4MarkerTypes) {
         EXPECT_EQ(kNoTypeColor, pCue->getColor());
     }
     EXPECT_EQ(kMarkerKindCount, symbols.size()); // all distinct
+    // M1: P (ONE's key before M1) stays a silent alias for ONE
+    EXPECT_EQ(MarkerKind::Phrase, markerKindForKey(Qt::Key_P));
     // his existing labels are not markers (no plain-letter symbols)
     for (const char* label : {"sync", "skip64", "smooth over", "Chorus", "Drop", "-8x4", "W"}) {
         EXPECT_EQ(MarkerKind::None, markerKindOf(QString::fromUtf8(label))) << label;
@@ -765,6 +767,31 @@ TEST(BarGridTest, A4LoopEntryIsTheOneInside) {
     // a plain cue isn't a loop: its own position
     const CuePointer pPlain = cue(7, beatPos(30));
     EXPECT_EQ(audio::FramePos(beatPos(30)), loopEntryPosition(*pPlain, cues));
+}
+
+TEST(BarGridTest, M1LoopEntryPrefersPhraseLevelMarkers) {
+    // Andy 2026-12-09: a ONE / chorus / start inside the loop beats a plain
+    // downbeat even when the downbeat comes first; among them the earliest wins.
+    CuePointer pLoop = cue(1, beatPos(8), QString(), CueType::Loop);
+    pLoop->setStartAndEndPosition(audio::FramePos(beatPos(8)), audio::FramePos(beatPos(40)));
+    const CuePointer downbeat = cue(2, beatPos(10), kOneMarker);
+    const CuePointer chorus = cue(3, beatPos(24), kChorusMarker);
+    const CuePointer one = cue(4, beatPos(16), kPhraseMarker);
+    const CuePointer start = cue(5, beatPos(32), kStartMarker);
+    EXPECT_EQ(audio::FramePos(beatPos(16)),
+            loopEntryPosition(*pLoop, {pLoop, downbeat, chorus, one, start}));
+    // no chorus-over-ONE ranking: the earliest phrase-level marker
+    EXPECT_EQ(audio::FramePos(beatPos(24)),
+            loopEntryPosition(*pLoop, {pLoop, downbeat, start, chorus}));
+    // only downbeats inside → the earliest downbeat
+    EXPECT_EQ(audio::FramePos(beatPos(10)),
+            loopEntryPosition(*pLoop, {pLoop, cue(6, beatPos(20), kOneMarker), downbeat}));
+    // a phrase-level marker outside the loop doesn't count
+    EXPECT_EQ(audio::FramePos(beatPos(10)),
+            loopEntryPosition(*pLoop, {pLoop, downbeat, cue(7, beatPos(40), kPhraseMarker)}));
+    // a drop is no grid marker → loop start
+    EXPECT_EQ(audio::FramePos(beatPos(8)),
+            loopEntryPosition(*pLoop, {pLoop, cue(8, beatPos(12), kDropMarker)}));
 }
 
 TEST(BarGridTest, A4UncheckedCues) {
