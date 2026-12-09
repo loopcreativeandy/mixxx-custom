@@ -2888,6 +2888,7 @@ if(BUILD_TESTING)
     src/test/tagedit_test.cpp
     src/test/bpmapproval_test.cpp
     src/test/bargrid_test.cpp
+    src/test/andytoast_test.cpp
     src/test/markertypewindow_test.cpp
     src/test/quickfiltergains_test.cpp
     src/test/wsearchlineedit_test.cpp
