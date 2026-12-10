@@ -26,4 +26,18 @@ QString buildBaseName(const QString& dateTimeBase,
         const QStringList& trackTitles,
         int maxLength = 200);
 
+/// CP203: a name typed by Andy ("Harbour Night XMas", "Zouk") made safe
+/// for a file name: accents stripped, letters and digits kept as typed, every
+/// run of anything else becomes one "_" -> "Harbour_Night_XMas".
+QString fileNamePart(const QString& text);
+
+/// CP203: recording made during a live session (Ctrl+L) ->
+///   <date>_<time>_<Style>_<Event>, e.g. 2001-02-03_21h15m30s_Zouk_Some_Party
+/// Empty style or event are left out; empty string if both are empty.
+/// The event part is cut to keep the name within maxLength.
+QString buildLiveBaseName(const QString& dateTimeBase,
+        const QString& style,
+        const QString& eventName,
+        int maxLength = 200);
+
 } // namespace recordingname

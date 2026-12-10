@@ -16,6 +16,7 @@
 #include "engine/sidechain/enginerecord.h"
 #include "engine/sidechain/enginesidechain.h"
 #include "errordialoghandler.h"
+#include "library/crowdrating/crowdratingsession.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "moc_recordingmanager.cpp"
@@ -172,6 +173,11 @@ void RecordingManager::startRecording() {
     m_dateTimeBase = date_time_str;
     m_playedTracks.clear();
     m_pendingRename = PendingRename();
+    m_recordingFileBases = QStringList{m_recording_base_file};
+    m_recordingFileExtension = fileExtension;
+    m_liveEvent.clear();
+    m_liveStyle.clear();
+    captureLiveSession();
     m_lastPlayedTick.start();
     m_recordingClock.start();
     m_playedTimer.start(kPlayedTickMillis);
@@ -194,6 +200,7 @@ void RecordingManager::splitContinueRecording()
 
     QString new_base_filename = m_recording_base_file + QStringLiteral("part") + QString::number(m_iNumberSplits);
     m_recordingLocation = new_base_filename + QChar('.') + fileExtension;
+    m_recordingFileBases.append(new_base_filename);
 
     m_pConfig->set(ConfigKey(RECORDING_PREF_KEY, "Path"), m_recordingLocation);
     m_pConfig->set(ConfigKey(RECORDING_PREF_KEY, "CuePath"), ConfigValue(new_base_filename + QStringLiteral(".cue")));
@@ -421,6 +428,18 @@ void RecordingManager::prepareAutoRename() {
     m_lastPlayedTick.invalidate();
     m_recordingClock.invalidate();
     m_pendingRename = PendingRename();
+    // CP203: a live session running at the end (or, if it already ended, at
+    // the start) of the recording names it after the event, any length.
+    captureLiveSession();
+    if (!m_dateTimeBase.isEmpty()) {
+        m_pendingRename.liveBase = recordingname::buildLiveBaseName(
+                m_dateTimeBase, m_liveStyle, m_liveEvent);
+        if (!m_pendingRename.liveBase.isEmpty()) {
+            m_pendingRename.location = m_recordingLocation;
+            m_pendingRename.fileBases = m_recordingFileBases;
+            m_pendingRename.fileExtension = m_recordingFileExtension;
+        }
+    }
     if (m_iNumberSplits > 1 || m_dateTimeBase.isEmpty()) {
         // Split recordings are long sets; their part files keep their names.
         // (Their tracks are spread over the parts, so no tracklist either.)
@@ -464,6 +483,15 @@ void RecordingManager::prepareAutoRename() {
 }
 
 void RecordingManager::performAutoRename() {
+    if (!m_pendingRename.liveBase.isEmpty()) {
+        const QString finalLocation = renameLiveRecording();
+        if (!m_pendingRename.tracklist.isEmpty() &&
+                mixxx::settracklist::write(finalLocation, m_pendingRename.tracklist)) {
+            qInfo() << "Recording: tracklist of" << m_pendingRename.tracklist.size()
+                    << "tracks stored with" << QFileInfo(finalLocation).fileName();
+        }
+        return;
+    }
     const QFileInfo oldInfo(m_pendingRename.location);
     if (!oldInfo.exists()) {
         qWarning() << "Recording: auto-rename skipped, file not found"
@@ -510,6 +538,70 @@ QString RecordingManager::renameRecording(const QFileInfo& oldInfo) {
         }
     }
     return newLocation;
+}
+
+void RecordingManager::captureLiveSession() {
+    const CrowdRatingSession* pSession = CrowdRatingSession::instance();
+    if (pSession && pSession->isActive()) {
+        m_liveEvent = pSession->eventName();
+        m_liveStyle = pSession->style();
+    }
+}
+
+QString RecordingManager::renameLiveRecording() {
+    const QStringList& bases = m_pendingRename.fileBases;
+    const QString ext = QChar('.') + m_pendingRename.fileExtension;
+    if (bases.isEmpty()) {
+        return m_pendingRename.location;
+    }
+    const QDir dir = QFileInfo(bases.first() + ext).absoluteDir();
+    // Part 1 = <base>, part n = <base>_part<n>, like Mixxx's own split names.
+    const auto target = [&dir](const QString& base, int index, const QString& suffix) {
+        if (index == 0) {
+            return dir.filePath(base + suffix);
+        }
+        return dir.filePath(
+                base + QStringLiteral("_part") + QString::number(index + 1) + suffix);
+    };
+    const auto taken = [&](const QString& base) {
+        for (int i = 0; i < bases.size(); ++i) {
+            if (QFileInfo::exists(target(base, i, ext))) {
+                return true;
+            }
+        }
+        return false;
+    };
+    QString newBase = m_pendingRename.liveBase;
+    for (int n = 2; taken(newBase); ++n) {
+        newBase = m_pendingRename.liveBase + QChar('_') + QString::number(n);
+    }
+    QString firstLocation = bases.first() + ext;
+    for (int i = 0; i < bases.size(); ++i) {
+        const QString oldLocation = bases.at(i) + ext;
+        if (!QFileInfo::exists(oldLocation)) {
+            qWarning() << "Recording: live rename skipped, file not found" << oldLocation;
+            continue;
+        }
+        const QString newLocation = target(newBase, i, ext);
+        if (!QFile::rename(oldLocation, newLocation)) {
+            // The recording itself is saved either way; only the name stays.
+            qWarning() << "Recording: live rename failed, keeping" << oldLocation;
+            continue;
+        }
+        qInfo() << "Recording: renamed" << QFileInfo(oldLocation).fileName() << "->"
+                << QFileInfo(newLocation).fileName();
+        if (i == 0) {
+            firstLocation = newLocation;
+        }
+        m_pConfig->set(ConfigKey(RECORDING_PREF_KEY, "Path"), newLocation);
+        const QString oldCue = bases.at(i) + QStringLiteral(".cue");
+        const QString newCue = target(newBase, i, QStringLiteral(".cue"));
+        if (QFileInfo::exists(oldCue) && !QFileInfo::exists(newCue) &&
+                QFile::rename(oldCue, newCue)) {
+            m_pConfig->set(ConfigKey(RECORDING_PREF_KEY, "CuePath"), ConfigValue(newCue));
+        }
+    }
+    return firstLocation;
 }
 
 bool RecordingManager::isRecordingActive() const {

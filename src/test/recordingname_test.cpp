@@ -65,3 +65,35 @@ TEST(RecordingNameTest, SkipsEmptyTitlesAndCutsAtWholeTitles) {
                     {QStringLiteral("One"), QStringLiteral("Two"), QStringLiteral("Three")},
                     20));
 }
+
+TEST(RecordingNameTest, FileNamePartKeepsCaseAndJoinsWords) {
+    EXPECT_EQ(QStringLiteral("Harbour_Night_XMas"),
+            fileNamePart(QStringLiteral("Harbour Night XMas")));
+    EXPECT_EQ(QStringLiteral("Cafe_Rosas_Party_12"),
+            fileNamePart(QStringLiteral("  Café / Rosa's Party #12! ")));
+    EXPECT_EQ(QStringLiteral("Zouk"), fileNamePart(QStringLiteral("Zouk")));
+    EXPECT_EQ(QString(), fileNamePart(QStringLiteral(" ?! ")));
+}
+
+TEST(RecordingNameTest, BuildsLiveSetName) {
+    EXPECT_EQ(QStringLiteral("2003-04-05_21h16m17s_Zouk_Harbour_Night_XMas"),
+            buildLiveBaseName(QStringLiteral("2003-04-05_21h16m17s"),
+                    QStringLiteral("Zouk"),
+                    QStringLiteral("Harbour Night XMas")));
+    EXPECT_EQ(QStringLiteral("D_Kizomba_Fusion_Lake_Party"),
+            buildLiveBaseName(QStringLiteral("D"),
+                    QStringLiteral("Kizomba Fusion"),
+                    QStringLiteral("Lake Party")));
+    // Missing parts are left out; nothing at all -> no live name.
+    EXPECT_EQ(QStringLiteral("D_Lake_Party"),
+            buildLiveBaseName(QStringLiteral("D"), QString(), QStringLiteral("Lake Party")));
+    EXPECT_EQ(QStringLiteral("D_Zouk"),
+            buildLiveBaseName(QStringLiteral("D"), QStringLiteral("Zouk"), QString()));
+    EXPECT_EQ(QString(), buildLiveBaseName(QStringLiteral("D"), QString(), QString()));
+    // Cut to maxLength, no trailing separator.
+    EXPECT_EQ(QStringLiteral("D_Zouk_Lake"),
+            buildLiveBaseName(QStringLiteral("D"),
+                    QStringLiteral("Zouk"),
+                    QStringLiteral("Lake Party"),
+                    12));
+}

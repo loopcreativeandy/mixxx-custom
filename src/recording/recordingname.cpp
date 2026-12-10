@@ -63,4 +63,57 @@ QString buildBaseName(const QString& dateTimeBase,
     return name;
 }
 
+QString fileNamePart(const QString& text) {
+    const QString decomposed = text.normalized(QString::NormalizationForm_KD);
+    QString result;
+    bool pendingSeparator = false;
+    for (const QChar ch : decomposed) {
+        if (ch.isMark()) {
+            continue;
+        }
+        if (ch == QChar('\'') || ch == QChar(0x2019)) {
+            // "Rosa's Party" -> "Rosas_Party"
+            continue;
+        }
+        if (!ch.isLetterOrNumber()) {
+            pendingSeparator = !result.isEmpty();
+            continue;
+        }
+        if (pendingSeparator) {
+            result.append(QChar('_'));
+            pendingSeparator = false;
+        }
+        result.append(ch);
+    }
+    return result;
+}
+
+QString buildLiveBaseName(const QString& dateTimeBase,
+        const QString& style,
+        const QString& eventName,
+        int maxLength) {
+    const QString stylePart = fileNamePart(style);
+    QString eventPart = fileNamePart(eventName);
+    if (stylePart.isEmpty() && eventPart.isEmpty()) {
+        return QString();
+    }
+    QString name = dateTimeBase;
+    if (!stylePart.isEmpty()) {
+        name += QChar('_') + stylePart;
+    }
+    if (!eventPart.isEmpty()) {
+        const int room = maxLength - static_cast<int>(name.size()) - 1;
+        if (room > 0) {
+            eventPart.truncate(room);
+            while (eventPart.endsWith(QChar('_'))) {
+                eventPart.chop(1);
+            }
+            if (!eventPart.isEmpty()) {
+                name += QChar('_') + eventPart;
+            }
+        }
+    }
+    return name;
+}
+
 } // namespace recordingname

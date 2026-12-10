@@ -82,6 +82,14 @@ class RecordingManager : public QObject {
         // CP130: the set's tracklist, stored with the recording once it is
         // closed (any track count; the rename only happens for 1-10 titles).
         QList<mixxx::settracklist::Entry> tracklist;
+        // CP203: recorded during a live session -> <date>_<time>_<Style>_<Event>
+        // for every file (split parts get _part2, _part3 ...), regardless of
+        // the track count. Empty = no live session.
+        QString liveBase;
+        // CP203: base paths (no extension) of all files of this recording;
+        // more than one only for split recordings.
+        QStringList fileBases;
+        QString fileExtension;
     };
     // Every deck counts on its own while it is audible on the main mix (not
     // only the single loudest deck: with two decks at the same level that
@@ -99,6 +107,15 @@ class RecordingManager : public QObject {
     void performAutoRename();
     /// Returns the recording's location after the rename (unchanged if none).
     QString renameRecording(const QFileInfo& oldInfo);
+    /// CP203: renames every file of a live-session recording (+ .cue files);
+    /// returns the first file's location after the rename.
+    QString renameLiveRecording();
+    /// CP203: remembers the running live session's style + event name (if any).
+    void captureLiveSession();
+    QString m_liveEvent;
+    QString m_liveStyle;
+    QStringList m_recordingFileBases;
+    QString m_recordingFileExtension;
     QList<PlayedTrack> m_playedTracks;
     QTimer m_playedTimer;
     QElapsedTimer m_lastPlayedTick;
