@@ -41,6 +41,9 @@ struct Entry {
     qint64 startMillis = 0;
     /// How long it was audible in total.
     qint64 playedMillis = 0;
+    /// IDEA-42: offset of the moment it became the main (loudest) song of
+    /// the set; -1 = never / older tracklists without it.
+    qint64 mainMillis = -1;
 
     bool operator==(const Entry& other) const = default;
 };

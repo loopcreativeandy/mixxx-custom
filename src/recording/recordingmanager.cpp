@@ -22,6 +22,7 @@
 #include "moc_recordingmanager.cpp"
 #include "recording/defs_recording.h"
 #include "recording/recordingname.h"
+#include "waveform/renderers/waveformrenderersignalbase.h"
 #include "track/track.h"
 
 #define MIN_DISK_FREE 1024 * 1024 * 1024ll // one gibibyte
@@ -172,6 +173,7 @@ void RecordingManager::startRecording() {
 
     m_dateTimeBase = date_time_str;
     m_playedTracks.clear();
+    m_mainTracker.clear();
     m_pendingRename = PendingRename();
     m_recordingFileBases = QStringList{m_recording_base_file};
     m_recordingFileExtension = fileExtension;
@@ -352,7 +354,7 @@ void RecordingManager::slotIsRecording(bool isRecordingActive, bool error) {
     }
 }
 
-bool RecordingManager::isDeckAudible(int deckIndex) {
+const RecordingManager::DeckProxies& RecordingManager::deckProxies(int deckIndex) {
     while (static_cast<int>(m_deckProxies.size()) <= deckIndex) {
         const QString group = PlayerManager::groupForDeck(
                 static_cast<int>(m_deckProxies.size()));
@@ -363,17 +365,30 @@ bool RecordingManager::isDeckAudible(int deckIndex) {
         deck.pOrientation = std::make_unique<PollingControlProxy>(
                 group, QStringLiteral("orientation"));
         deck.pMute = std::make_unique<PollingControlProxy>(group, QStringLiteral("mute"));
+        const QString eqGroup = QStringLiteral("[EqualizerRack1_%1_Effect1]").arg(group);
+        const auto eqProxy = [&eqGroup](const QString& item) {
+            return std::make_unique<PollingControlProxy>(eqGroup,
+                    item,
+                    ControlFlag::AllowMissingOrInvalid | ControlFlag::NoWarnIfMissing);
+        };
+        deck.pEqEnabled = eqProxy(QStringLiteral("enabled"));
+        deck.pEqLow = eqProxy(QStringLiteral("parameter1"));
+        deck.pEqMid = eqProxy(QStringLiteral("parameter2"));
+        deck.pEqHigh = eqProxy(QStringLiteral("parameter3"));
+        deck.pKillLow = eqProxy(QStringLiteral("button_parameter1"));
+        deck.pKillMid = eqProxy(QStringLiteral("button_parameter2"));
+        deck.pKillHigh = eqProxy(QStringLiteral("button_parameter3"));
+        deck.pFilter = std::make_shared<QuickFilterControls>(group);
         m_deckProxies.push_back(std::move(deck));
     }
     if (!m_pXfader) {
         m_pXfader = std::make_unique<PollingControlProxy>(
                 QStringLiteral("[Master]"), QStringLiteral("crossfader"));
     }
-    const DeckProxies& deck = m_deckProxies[deckIndex];
-    if (deck.pPlay->get() == 0.0 || deck.pPregain->get() <= kMinPregain ||
-            deck.pMute->get() > 0.0) {
-        return false;
-    }
+    return m_deckProxies[deckIndex];
+}
+
+double RecordingManager::mainMixGain(const DeckProxies& deck) {
     CSAMPLE_GAIN xfl, xfr;
     // Same simplification as PlayerInfo::updateCurrentPlayingDeck().
     EngineXfader::getXfadeGains(m_pXfader->get(), 1.0, 0.0, MIXXX_XFADER_ADDITIVE, false, &xfl, &xfr);
@@ -384,14 +399,50 @@ bool RecordingManager::isDeckAudible(int deckIndex) {
     } else if (orient == EngineChannel::RIGHT) {
         xfvol = xfr;
     }
-    return deck.pVolume->get() * xfvol >= kAudibleGain;
+    return deck.pVolume->get() * xfvol;
 }
 
-void RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMillis) {
-    for (auto& played : m_playedTracks) {
-        if (isSameTrack(played.pTrack, pTrack)) {
-            played.playedMillis += elapsedMillis;
-            return;
+bool RecordingManager::isDeckAudible(int deckIndex) {
+    const DeckProxies& deck = deckProxies(deckIndex);
+    if (deck.pPlay->get() == 0.0 || deck.pPregain->get() <= kMinPregain ||
+            deck.pMute->get() > 0.0) {
+        return false;
+    }
+    return mainMixGain(deck) >= kAudibleGain;
+}
+
+double RecordingManager::deckLevel(int deckIndex) {
+    if (!isDeckAudible(deckIndex)) {
+        return 0.0;
+    }
+    const DeckProxies& deck = deckProxies(deckIndex);
+    double low = 1.0;
+    double mid = 1.0;
+    double high = 1.0;
+    // A missing enabled control (other EQ setups) counts as on.
+    const bool eqOn = !deck.pEqEnabled->valid() || deck.pEqEnabled->get() > 0.0;
+    if (eqOn) {
+        const auto band = [](const PollingControlProxy& gain,
+                                  const PollingControlProxy& kill) {
+            if (kill.valid() && kill.get() > 0.0) {
+                return 0.0;
+            }
+            return gain.valid() ? gain.get() : 1.0;
+        };
+        low = band(*deck.pEqLow, *deck.pKillLow);
+        mid = band(*deck.pEqMid, *deck.pKillMid);
+        high = band(*deck.pEqHigh, *deck.pKillHigh);
+    }
+    const auto filter = deck.pFilter->gains();
+    return mainMixGain(deck) * deck.pPregain->get() *
+            maindeck::bandWeightedGain(low * filter.low, mid * filter.mid, high * filter.high);
+}
+
+int RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMillis) {
+    for (int i = 0; i < m_playedTracks.size(); ++i) {
+        if (isSameTrack(m_playedTracks[i].pTrack, pTrack)) {
+            m_playedTracks[i].playedMillis += elapsedMillis;
+            return i;
         }
     }
     // Ordered by first audible appearance.
@@ -399,6 +450,7 @@ void RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMil
             ? std::max<qint64>(0, m_recordingClock.elapsed() - elapsedMillis)
             : 0;
     m_playedTracks.append(PlayedTrack{pTrack, elapsedMillis, firstAudible});
+    return static_cast<int>(m_playedTracks.size()) - 1;
 }
 
 void RecordingManager::slotPlayedTick() {
@@ -410,6 +462,7 @@ void RecordingManager::slotPlayedTick() {
     const qint64 elapsed = std::clamp<qint64>(
             m_lastPlayedTick.restart(), 0, 5 * kPlayedTickMillis);
     const int numDecks = PlayerInfo::instance().numDecks();
+    QList<maindeck::Level> levels;
     for (int i = 0; i < numDecks; ++i) {
         if (!isDeckAudible(i)) {
             continue;
@@ -417,8 +470,12 @@ void RecordingManager::slotPlayedTick() {
         const TrackPointer pTrack =
                 PlayerInfo::instance().getTrackInfo(PlayerManager::groupForDeck(i));
         if (pTrack) {
-            accrueTrack(pTrack, elapsed);
+            levels.append(maindeck::Level{accrueTrack(pTrack, elapsed), deckLevel(i)});
         }
+    }
+    if (m_recordingClock.isValid()) {
+        const qint64 now = m_recordingClock.elapsed();
+        m_mainTracker.tick(levels, std::max<qint64>(0, now - elapsed), now);
     }
 }
 
@@ -444,11 +501,13 @@ void RecordingManager::prepareAutoRename() {
         // Split recordings are long sets; their part files keep their names.
         // (Their tracks are spread over the parts, so no tracklist either.)
         m_playedTracks.clear();
+        m_mainTracker.clear();
         return;
     }
     QStringList titles;
     QList<mixxx::settracklist::Entry> tracklist;
-    for (const auto& played : std::as_const(m_playedTracks)) {
+    for (int i = 0; i < m_playedTracks.size(); ++i) {
+        const PlayedTrack& played = m_playedTracks[i];
         if (played.playedMillis < kMinPlayedMillisForName) {
             continue;
         }
@@ -456,7 +515,8 @@ void RecordingManager::prepareAutoRename() {
                 played.pTrack->getArtist(),
                 played.pTrack->getTitle(),
                 played.firstAudibleMillis,
-                played.playedMillis});
+                played.playedMillis,
+                m_mainTracker.mainSince(i)});
         const QString title = played.pTrack->getTitle().trimmed().isEmpty()
                 ? QFileInfo(played.pTrack->getLocation()).completeBaseName()
                 : played.pTrack->getTitle();
@@ -465,6 +525,7 @@ void RecordingManager::prepareAutoRename() {
         }
     }
     m_playedTracks.clear();
+    m_mainTracker.clear();
     qInfo() << "Recording: tracks played" << titles;
     if (tracklist.isEmpty()) {
         return;

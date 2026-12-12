@@ -14,10 +14,12 @@
 #include "control/controlobject.h"
 #include "control/pollingcontrolproxy.h"
 #include "library/settracklist.h"
+#include "recording/maindeck.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 
 class EngineMixer;
+class QuickFilterControls;
 class ControlPushButton;
 class ControlProxy;
 class QDateTime;
@@ -100,9 +102,26 @@ class RecordingManager : public QObject {
         std::unique_ptr<PollingControlProxy> pPregain;
         std::unique_ptr<PollingControlProxy> pOrientation;
         std::unique_ptr<PollingControlProxy> pMute;
+        // IDEA-42: what the EQ (low/mid/high + kills) and the deck filter let
+        // through, for the main (loudest) song.
+        std::unique_ptr<PollingControlProxy> pEqEnabled;
+        std::unique_ptr<PollingControlProxy> pEqLow;
+        std::unique_ptr<PollingControlProxy> pEqMid;
+        std::unique_ptr<PollingControlProxy> pEqHigh;
+        std::unique_ptr<PollingControlProxy> pKillLow;
+        std::unique_ptr<PollingControlProxy> pKillMid;
+        std::unique_ptr<PollingControlProxy> pKillHigh;
+        std::shared_ptr<QuickFilterControls> pFilter;
     };
+    const DeckProxies& deckProxies(int deckIndex);
+    /// Volume fader x crossfader of the deck on the main mix.
+    double mainMixGain(const DeckProxies& deck);
     bool isDeckAudible(int deckIndex);
-    void accrueTrack(const TrackPointer& pTrack, qint64 elapsedMillis);
+    /// IDEA-42: the deck's level for picking the main song (0 = not audible):
+    /// main-mix gain x pregain x what EQ and filter let through.
+    double deckLevel(int deckIndex);
+    /// Index of the song in m_playedTracks.
+    int accrueTrack(const TrackPointer& pTrack, qint64 elapsedMillis);
     void prepareAutoRename();
     void performAutoRename();
     /// Returns the recording's location after the rename (unchanged if none).
@@ -117,6 +136,8 @@ class RecordingManager : public QObject {
     QStringList m_recordingFileBases;
     QString m_recordingFileExtension;
     QList<PlayedTrack> m_playedTracks;
+    // IDEA-42: keyed by the index in m_playedTracks.
+    maindeck::Tracker m_mainTracker;
     QTimer m_playedTimer;
     QElapsedTimer m_lastPlayedTick;
     QElapsedTimer m_recordingClock;

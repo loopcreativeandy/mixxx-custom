@@ -217,6 +217,9 @@ QByteArray toJson(const QList<Entry>& entries, bool withLocations) {
                 {QStringLiteral("startMs"), entry.startMillis},
                 {QStringLiteral("playedMs"), entry.playedMillis},
         };
+        if (entry.mainMillis >= 0) {
+            track.insert(QStringLiteral("mainMs"), entry.mainMillis);
+        }
         if (withLocations) {
             track.insert(QStringLiteral("location"), entry.location);
         }
@@ -244,6 +247,7 @@ QList<Entry> fromJson(const QByteArray& json) {
         entry.title = obj.value(QStringLiteral("title")).toString();
         entry.startMillis = obj.value(QStringLiteral("startMs")).toInteger();
         entry.playedMillis = obj.value(QStringLiteral("playedMs")).toInteger();
+        entry.mainMillis = obj.value(QStringLiteral("mainMs")).toInteger(-1);
         if (!entry.location.isEmpty() || !entry.title.isEmpty()) {
             entries.append(entry);
         }

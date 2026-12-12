@@ -42,7 +42,8 @@ QList<Entry> sampleEntries() {
                     QStringLiteral("Tico Lunar, Mira Solenne"),
                     QStringLiteral("Farol (Ao Vivo) ü"),
                     81000,
-                    200000},
+                    200000,
+                    143000},
     };
 }
 
@@ -159,6 +160,18 @@ class SetTracklistTest : public MixxxTest {
 
 TEST_F(SetTracklistTest, JsonRoundTrip) {
     EXPECT_EQ(sampleEntries(), fromJson(toJson(sampleEntries())));
+}
+
+TEST_F(SetTracklistTest, MainMsOnlyWhenKnown) {
+    // IDEA-42: only songs that became the main song carry mainMs; older
+    // tracklists without it read as -1.
+    const QByteArray json = toJson(sampleEntries());
+    EXPECT_EQ(1, json.count("mainMs"));
+    EXPECT_TRUE(json.contains("\"mainMs\":143000"));
+    const QList<Entry> entries = fromJson(json);
+    ASSERT_EQ(2, entries.size());
+    EXPECT_EQ(-1, entries[0].mainMillis);
+    EXPECT_EQ(143000, entries[1].mainMillis);
 }
 
 TEST_F(SetTracklistTest, TagJsonLeavesLocationsOut) {
