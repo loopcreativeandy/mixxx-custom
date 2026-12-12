@@ -7,8 +7,11 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 
 #include "control/controlobject.h"
+#include "library/crowdrating/crowdratingstore.h"
 #include "mixer/playerinfo.h"
 #include "test/mixxxtest.h"
 #include "track/track.h"
@@ -243,4 +246,175 @@ TEST_F(CrowdRatingSessionTest, ApproveShortcutTargetsThePlayingDeck) {
     play(kDeck1, 0.8);
     EXPECT_EQ(0, m_pSession->playingDeckForShortcut());
     EXPECT_EQ(m_pTrackA, m_pSession->deckTrack(0));
+}
+
+// andy-custom CP205 (IDEA-30/31): the press rule.
+TEST(CrowdRatingPressRuleTest, DoublePressUpgradesNearPressReplaces) {
+    namespace cr = mixxx::crowdrating;
+    using L = cr::Level;
+    cr::PreviousPress none;
+    // first press: a new rating
+    auto d = cr::decidePress(none, L::Plus, 60.0, 1000);
+    EXPECT_EQ(L::Plus, d.level);
+    EXPECT_FALSE(d.replacesPrevious);
+
+    cr::PreviousPress prev{true, L::Plus, L::Plus, 60.0, 1000};
+    // + again within 2 s → ++, replacing the +
+    d = cr::decidePress(prev, L::Plus, 61.5, 2500);
+    EXPECT_EQ(L::PlusPlus, d.level);
+    EXPECT_TRUE(d.replacesPrevious);
+    // exactly 2 s still counts, later not (but still within 20 s song time → replaces)
+    EXPECT_EQ(L::PlusPlus, cr::decidePress(prev, L::Plus, 62.0, 3000).level);
+    d = cr::decidePress(prev, L::Plus, 63.0, 3001);
+    EXPECT_EQ(L::Plus, d.level);
+    EXPECT_TRUE(d.replacesPrevious);
+    // ++ pressed + again → stays ++ (the key pressed counts, not the level)
+    cr::PreviousPress prevUp{true, L::PlusPlus, L::Plus, 60.0, 1000};
+    EXPECT_EQ(L::PlusPlus, cr::decidePress(prevUp, L::Plus, 60.5, 1500).level);
+    // - after + fast: no upgrade, a correction to -
+    d = cr::decidePress(prev, L::Minus, 60.5, 1500);
+    EXPECT_EQ(L::Minus, d.level);
+    EXPECT_TRUE(d.replacesPrevious);
+    cr::PreviousPress prevMinus{true, L::Minus, L::Minus, 60.0, 1000};
+    EXPECT_EQ(L::MinusMinus, cr::decidePress(prevMinus, L::Minus, 60.5, 1500).level);
+    // neutral twice stays neutral
+    cr::PreviousPress prevNeutral{true, L::Neutral, L::Neutral, 60.0, 1000};
+    EXPECT_EQ(L::Neutral, cr::decidePress(prevNeutral, L::Neutral, 60.5, 1500).level);
+    // 20 s song time still replaces; 20.1 s = a second rating
+    EXPECT_TRUE(cr::decidePress(prev, L::Minus, 80.0, 60000).replacesPrevious);
+    EXPECT_FALSE(cr::decidePress(prev, L::Minus, 80.1, 60000).replacesPrevious);
+    EXPECT_FALSE(cr::decidePress(prev, L::Minus, 39.9, 60000).replacesPrevious);
+    // unknown position: only the double press replaces
+    EXPECT_FALSE(cr::decidePress(prev, L::Minus, -1, 60000).replacesPrevious);
+    cr::PreviousPress prevNoPos{true, L::Plus, L::Plus, -1, 1000};
+    EXPECT_TRUE(cr::decidePress(prevNoPos, L::Plus, -1, 1500).replacesPrevious);
+}
+
+TEST(CrowdRatingPressRuleTest, KindsAndTints) {
+    namespace cr = mixxx::crowdrating;
+    using L = cr::Level;
+    const struct {
+        L level;
+        const char* kind;
+        double tint;
+    } cases[] = {
+            {L::PlusPlus, "plus2", 4},
+            {L::Plus, "plus", 1},
+            {L::Neutral, "neutral", 3},
+            {L::Minus, "minus", 2},
+            {L::MinusMinus, "minus2", 5},
+    };
+    for (const auto& c : cases) {
+        EXPECT_EQ(QString::fromLatin1(c.kind), cr::kindName(c.level));
+        EXPECT_EQ(c.tint, cr::tintValue(c.level));
+        L parsed = L::Neutral;
+        EXPECT_TRUE(cr::levelFromKind(QString::fromLatin1(c.kind), &parsed));
+        EXPECT_EQ(c.level, parsed);
+    }
+    L parsed;
+    EXPECT_FALSE(cr::levelFromKind(QStringLiteral("play"), &parsed));
+    EXPECT_FALSE(cr::levelFromKind(QStringLiteral("session_start"), &parsed));
+}
+
+TEST_F(CrowdRatingSessionTest, DoublePressAndPositionRatings) {
+    ASSERT_TRUE(m_pSession->startSession(QStringLiteral("Harbour"),
+            QStringLiteral("Zouk"), m_filePath, false));
+    PlayerInfo::instance().setTrackInfo(kDeck1, m_pTrackA);
+    play(kDeck1, 1.0);
+    ControlObject::set(ConfigKey(kDeck1, "playposition"), 0.1); // 20 s of 200
+
+    press("rate_plus");
+    press("rate_plus"); // within 2 s → ++
+    EXPECT_EQ(4.0, tint(kDeck1));
+
+    // 40 s later in the song: a second rating, not a correction
+    ControlObject::set(ConfigKey(kDeck1, "playposition"), 0.3); // 60 s
+    press("rate_minus");
+    EXPECT_EQ(2.0, tint(kDeck1));
+    press("rate_minus"); // → --
+    EXPECT_EQ(5.0, tint(kDeck1));
+
+    const auto log = entries();
+    ASSERT_EQ(5, log.size());
+    EXPECT_EQ("plus", log[1]["kind"].toString());
+    EXPECT_EQ(20.0, log[1]["pos_s"].toDouble());
+    EXPECT_FALSE(log[1].contains("replaces_t"));
+    EXPECT_EQ("plus2", log[2]["kind"].toString());
+    EXPECT_EQ(log[1]["t"].toString(), log[2]["replaces_t"].toString());
+    EXPECT_EQ("minus", log[3]["kind"].toString());
+    EXPECT_EQ(60.0, log[3]["pos_s"].toDouble());
+    EXPECT_FALSE(log[3].contains("replaces_t"));
+    EXPECT_EQ("minus2", log[4]["kind"].toString());
+    EXPECT_EQ(log[3]["t"].toString(), log[4]["replaces_t"].toString());
+
+    // a reload starts fresh: + right after is NOT upgraded / replacing
+    PlayerInfo::instance().setTrackInfo(kDeck1, m_pTrackA);
+    press("rate_minus");
+    const auto log2 = entries();
+    EXPECT_EQ("minus", log2.last()["kind"].toString());
+    EXPECT_FALSE(log2.last().contains("replaces_t"));
+
+    // resume restores ++ / -- tints
+    m_pSession->rateTracks({m_pTrackB}, CrowdRatingSession::Kind::PlusPlus);
+    m_pSession->endSession();
+    PlayerInfo::instance().setTrackInfo(kDeck2, m_pTrackB);
+    ASSERT_TRUE(m_pSession->startSession(QStringLiteral("Harbour"),
+            QStringLiteral("Zouk"), m_filePath, true));
+    EXPECT_EQ(4.0, tint(kDeck2));
+}
+
+TEST(CrowdRatingStoreTest, AddReadRemove) {
+    namespace cr = mixxx::crowdrating;
+    const QString connection = QStringLiteral("crowd_rating_store_test");
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+        db.setDatabaseName(QStringLiteral(":memory:"));
+        ASSERT_TRUE(db.open());
+        {
+            cr::Store store(db);
+            ASSERT_EQ(&store, cr::Store::instance());
+            const TrackId track(QVariant(7));
+            int changes = 0;
+            QObject::connect(&store, &cr::Store::changed, [&changes, track](TrackId id) {
+                EXPECT_EQ(track, id);
+                ++changes;
+            });
+            const QDateTime t1 = QDateTime::fromString(
+                    QStringLiteral("2026-12-12T21:00:00.000"), Qt::ISODateWithMs);
+            const qint64 a = store.add(track, 20.5, cr::Level::Minus, "Harbour", "Zouk", t1);
+            const qint64 b = store.add(track, 170.0, cr::Level::PlusPlus, "Harbour", "Zouk",
+                    t1.addSecs(150));
+            const qint64 c = store.add(track, -1, cr::Level::Neutral, "Harbour", "Zouk",
+                    t1.addSecs(200));
+            EXPECT_GE(a, 0);
+            EXPECT_EQ(3, changes);
+            auto marks = store.marks(track);
+            ASSERT_EQ(3, marks.size());
+            EXPECT_EQ(20.5, marks[0].posS);
+            EXPECT_EQ(cr::Level::Minus, marks[0].level);
+            EXPECT_EQ("Harbour", marks[0].event);
+            EXPECT_EQ(t1, marks[0].time);
+            EXPECT_EQ(cr::Level::PlusPlus, marks[1].level);
+            EXPECT_EQ(-1.0, marks[2].posS); // menu rating: no position
+            EXPECT_TRUE(store.remove(track, b));
+            marks = store.marks(track);
+            ASSERT_EQ(2, marks.size());
+            EXPECT_EQ(a, marks[0].id);
+            EXPECT_EQ(c, marks[1].id);
+            EXPECT_TRUE(store.marks(TrackId(QVariant(8))).isEmpty());
+            // no official table touched: only ours exists
+            QSqlQuery query(db);
+            ASSERT_TRUE(query.exec(QStringLiteral(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name NOT LIKE 'sqlite_%'")));
+            QStringList tables;
+            while (query.next()) {
+                tables << query.value(0).toString();
+            }
+            EXPECT_EQ(QStringList{QStringLiteral("andy_crowd_ratings")}, tables);
+        }
+        EXPECT_EQ(nullptr, cr::Store::instance());
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(connection);
 }

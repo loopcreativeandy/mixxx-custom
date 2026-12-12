@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "control/pollingcontrolproxy.h"
+#include "library/crowdrating/crowdratingstore.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 #include "track/trackid.h"
@@ -37,16 +38,19 @@ class QWidget;
 // Nothing is written to the library database or to the track's own rating.
 //
 // While a deck holds a track rated in this session, [ChannelN],crowd_rating is
-// its latest rating (1 worked, 2 didn't work, 3 neutral, 0 none); skins bind
-// it to WWidgetGroup's "tint" property.
+// its latest rating (1 worked, 2 didn't work, 3 neutral, 4 excellent ++,
+// 5 not at all --, 0 none); skins bind it to WWidgetGroup's "tint" property.
+//
+// CP205 (IDEA-30/31): five levels (pressing + or - twice within 2 s = ++ / --),
+// every press from a deck is its own rating at the song position (a press
+// within 20 s song time of the previous one on the same load replaces it), and
+// every rating also goes into the own table andy_crowd_ratings so the waveform
+// overview can show it ([CrowdRating],show_overview_marks hides the marks).
 class CrowdRatingSession : public QObject {
     Q_OBJECT
   public:
-    enum class Kind {
-        Plus,
-        Minus,
-        Neutral,
-    };
+    // Kind as int (menus, signals) = static_cast<int>(Level): -2..2.
+    using Kind = mixxx::crowdrating::Level;
 
     CrowdRatingSession(UserSettingsPointer pConfig, QWidget* pMainWindow);
     ~CrowdRatingSession() override;
@@ -131,10 +135,15 @@ class CrowdRatingSession : public QObject {
         qint64 audibleMillis = 0;
         QDateTime audibleSince;
         bool playLogged = false;
+        // CP205: the previous rating press on this load (replace / upgrade rule)
+        mixxx::crowdrating::PreviousPress lastPress;
+        qint64 lastRowId = -1; // its andy_crowd_ratings row
+        QString lastPressT;    // its JSONL timestamp
     };
 
     void rateAudible(Kind kind);
-    void writeEntry(const QJsonObject& entry);
+    // Returns the timestamp written ("t").
+    QString writeEntry(const QJsonObject& entry);
     QJsonObject trackEntry(const QString& kind, const TrackPointer& pTrack) const;
     // The deck's controls only exist once the deck does (4 decks enabled).
     static void ensureProxies(DeckState* pDeck);
@@ -146,8 +155,6 @@ class CrowdRatingSession : public QObject {
     void showToast(const QString& text, Kind kind);
     void showToast(const QString& text, const QColor& accent);
 
-    static QString kindName(Kind kind);
-    static double tintValue(Kind kind);
 
     UserSettingsPointer m_pConfig;
     QPointer<QWidget> m_pMainWindow;
@@ -156,6 +163,7 @@ class CrowdRatingSession : public QObject {
     std::unique_ptr<ControlPushButton> m_pRateMinus;
     std::unique_ptr<ControlPushButton> m_pRateNeutral;
     std::unique_ptr<ControlObject> m_pSessionActive;
+    std::unique_ptr<ControlPushButton> m_pShowOverviewMarks; // CP205, persisted
     PollingControlProxy m_xfader;
     std::vector<DeckState> m_decks;
 

@@ -40,6 +40,9 @@ class UnsyncedFeature;
 namespace mixxx::bpmapproval {
 class Store;
 }
+namespace mixxx::crowdrating {
+class Store;
+} // namespace mixxx::crowdrating
 namespace mixxx::bargrid {
 class Store;
 } // namespace mixxx::bargrid
@@ -287,6 +290,7 @@ class Library: public QObject {
     LyricsFeature* m_pLyricsFeature; // andy-custom CP148
     UnsyncedFeature* m_pUnsyncedFeature = nullptr; // andy-custom CP152
     mixxx::bpmapproval::Store* m_pBpmApproval = nullptr; // andy-custom CP162, child QObject
+    mixxx::crowdrating::Store* m_pCrowdRatings = nullptr; // andy-custom CP205, child QObject
     mixxx::bargrid::Store* m_pBarGrid = nullptr; // andy-custom IDEA-29, child QObject
     mixxx::stempair::Follower* m_pStemPairFollower = nullptr; // andy-custom IDEA-36, child
     bool m_approvingGrid = false; // IDEA-36: approveGrid() follows itself

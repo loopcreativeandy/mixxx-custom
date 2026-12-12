@@ -501,6 +501,15 @@ Description:
                 </Children>
               </WidgetGroup><!-- /Spectrum Live Reload -->
 
+              <!-- andy-custom CP205 (IDEA-30): crowd rating marks on the
+                   waveform overviews, [CrowdRating],show_overview_marks
+                   (persisted, default on). Off e.g. while filming. -->
+              <Template src="skins:LateNight/helpers/skin_settings_button_2state.xml">
+                <SetVariable name="Text">Crowd Rating Marks</SetVariable>
+                <SetVariable name="Setting">[CrowdRating],show_overview_marks</SetVariable>
+                <SetVariable name="TooltipId"></SetVariable>
+              </Template>
+
               <!-- Andy CP48: only AndyVideo has two layouts. OFF (default) = the
                    presenter column with the stacked decks; ON = a plain
                    LateNight-style layout (decks 1-4 beside the mixer, full-width

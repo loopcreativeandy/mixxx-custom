@@ -54,6 +54,7 @@
 #include "library/bargrid/bargridstore.h"
 #include "track/bargrid.h"
 #include "library/bpmapproval/bpmapproval.h"
+#include "library/crowdrating/crowdratingstore.h"
 #include "library/dao/playlistdao.h"
 #include "library/stempairfollower.h"
 #include "library/stemretire.h"
@@ -149,6 +150,9 @@ Library::Library(
 
     // andy-custom CP162 (IDEA-27): approved-BPM table + cache (own table, created here).
     m_pBpmApproval = new mixxx::bpmapproval::Store(
+            m_pTrackCollectionManager->internalCollection()->database(), this);
+    // andy-custom CP205 (IDEA-30/31): crowd ratings with song position (own table).
+    m_pCrowdRatings = new mixxx::crowdrating::Store(
             m_pTrackCollectionManager->internalCollection()->database(), this);
     // andy-custom (IDEA-29): bar grid table (ONEs, Not 4/4, grid approval) + cache.
     m_pBarGrid = new mixxx::bargrid::Store(

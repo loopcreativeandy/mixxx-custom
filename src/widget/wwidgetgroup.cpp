@@ -85,6 +85,7 @@ class TintOverlay : public QWidget {
 
 // Just noticeable over a dark skin, without hiding anything.
 constexpr int kTintAlpha = 30;
+constexpr int kStrongTintAlpha = 60;
 
 QColor tintColor(int tint) {
     switch (tint) {
@@ -94,6 +95,10 @@ QColor tintColor(int tint) {
         return QColor(0xFF, 0x45, 0x45, kTintAlpha); // didn't work: red
     case 3:
         return QColor(0xFF, 0xD6, 0x00, kTintAlpha); // neutral: yellow
+    case 4: // andy-custom CP205: ++ excellent, stronger green
+        return QColor(0x35, 0xD0, 0x7A, kStrongTintAlpha);
+    case 5: // andy-custom CP205: -- not at all, stronger red
+        return QColor(0xFF, 0x45, 0x45, kStrongTintAlpha);
     default:
         return QColor();
     }

@@ -662,25 +662,31 @@ void WMainMenuBar::initialize() {
         QString configItem;
         QString defaultKey;
         Qt::Key numpadKey;
-        int kind; // CrowdRatingSession::Kind
+        int kind; // static_cast<int>(CrowdRatingSession::Kind): -2..2
     } crowdRatings[] = {
+            // CP205 (IDEA-31): ++ / -- = press Ctrl++ / Ctrl+- twice within 2 s;
+            // the two menu entries have no shortcut of their own.
+            {tr("Worked &Excellently (++)"), QString(), QString(), Qt::Key_unknown, 2},
             {tr("Worked &Well"), QStringLiteral("OptionsMenu_CrowdRatePlus"),
-                    QStringLiteral("Ctrl++"), Qt::Key_Plus, 0},
-            {tr("&Didn't Work"), QStringLiteral("OptionsMenu_CrowdRateMinus"),
-                    QStringLiteral("Ctrl+-"), Qt::Key_Minus, 1},
+                    QStringLiteral("Ctrl++"), Qt::Key_Plus, 1},
             {tr("&Neutral"), QStringLiteral("OptionsMenu_CrowdRateNeutral"),
-                    QStringLiteral("Ctrl+0"), Qt::Key_0, 2},
+                    QStringLiteral("Ctrl+0"), Qt::Key_0, 0},
+            {tr("&Didn't Work"), QStringLiteral("OptionsMenu_CrowdRateMinus"),
+                    QStringLiteral("Ctrl+-"), Qt::Key_Minus, -1},
+            {tr("Didn't Work &At All (--)"), QString(), QString(), Qt::Key_unknown, -2},
     };
     for (const auto& rating : crowdRatings) {
         auto* pAction = new QAction(rating.title, this);
-        QList<QKeySequence> shortcuts{safeKeySequence(m_pKbdConfig->getValue(
-                ConfigKey("[KeyboardShortcuts]", rating.configItem), rating.defaultKey))};
-        if (shortcuts.first() == QKeySequence(rating.defaultKey)) {
-            shortcuts.append(QKeySequence(
-                    QKeyCombination(Qt::ControlModifier | Qt::KeypadModifier, rating.numpadKey)));
+        if (!rating.configItem.isEmpty()) {
+            QList<QKeySequence> shortcuts{safeKeySequence(m_pKbdConfig->getValue(
+                    ConfigKey("[KeyboardShortcuts]", rating.configItem), rating.defaultKey))};
+            if (shortcuts.first() == QKeySequence(rating.defaultKey)) {
+                shortcuts.append(QKeySequence(QKeyCombination(
+                        Qt::ControlModifier | Qt::KeypadModifier, rating.numpadKey)));
+            }
+            pAction->setShortcuts(shortcuts);
+            pAction->setShortcutContext(Qt::ApplicationShortcut);
         }
-        pAction->setShortcuts(shortcuts);
-        pAction->setShortcutContext(Qt::ApplicationShortcut);
         pAction->setStatusTip(tr("Rate the track audible on the main mix in the live session"));
         const int kind = rating.kind;
         connect(pAction, &QAction::triggered, this, [this, kind]() {

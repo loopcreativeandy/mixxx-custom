@@ -89,6 +89,15 @@ class WOverview : public WWidget, public TrackDropTarget {
     void drawAxis(QPainter* pPainter);
     void drawWaveformPixmap(QPainter* pPainter);
     void drawMinuteMarkers(QPainter* pPainter);
+    // andy-custom CP205 (IDEA-30): a coloured mark at every crowd rating with
+    // a song position (andy_crowd_ratings), hidden by
+    // [CrowdRating],show_overview_marks = 0.
+    void drawCrowdRatingMarks(QPainter* pPainter);
+    // Tooltip text of the crowd rating mark under pos ("" = none).
+    QString crowdRatingTooltipAt(const QPoint& pos) const;
+    // x (or y when vertical) of a song position, -1 if unknown.
+    double crowdRatingMarkPos(double posS) const;
+    bool showCrowdRatingMarks() const;
     void drawPlayedOverlay(QPainter* pPainter);
     void drawPlayPosition(QPainter* pPainter);
     void drawEndOfTrackFrame(QPainter* pPainter);
@@ -110,11 +119,11 @@ class WOverview : public WWidget, public TrackDropTarget {
 
     void updateCues(const QList<CuePointer> &loadedCues);
 
-    inline int length() {
+    inline int length() const {
         return m_orientation == Qt::Horizontal ? width() : height();
     }
 
-    inline int breadth() {
+    inline int breadth() const {
         return m_orientation == Qt::Horizontal ? height() : width();
     }
 
@@ -196,6 +205,7 @@ class WOverview : public WWidget, public TrackDropTarget {
     parented_ptr<ControlProxy> m_pPassthroughControl;
     parented_ptr<ControlProxy> m_pTypeControl;
     parented_ptr<ControlProxy> m_pMinuteMarkersControl;
+    parented_ptr<ControlProxy> m_pShowCrowdMarksControl; // andy-custom CP205
     // Controls to trigger update of amplitude scaling
     parented_ptr<ControlProxy> m_pReplayGain;
     parented_ptr<ControlProxy> m_pReplayGainEnabled;

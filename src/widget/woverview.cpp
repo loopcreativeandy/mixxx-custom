@@ -7,6 +7,8 @@
 #include <QPaintEvent>
 #include <QPainter>
 #include <QPen>
+#include <QPolygonF>
+#include <QToolTip>
 #include <QVBoxLayout>
 
 #include "analyzer/analyzerprogress.h"
@@ -28,6 +30,7 @@
 #include "widget/controlwidgetconnection.h"
 #include "wskincolor.h"
 #include "track/bargrid.h"
+#include "library/crowdrating/crowdratingstore.h"
 
 namespace {
 // Horizontal and vertical margin around the widget where we accept play pos dragging.
@@ -105,6 +108,25 @@ WOverview::WOverview(
             this);
     m_pMinuteMarkersControl->connectValueChanged(this, &WOverview::slotMinuteMarkersChanged);
     slotMinuteMarkersChanged(static_cast<bool>(m_pMinuteMarkersControl->get()));
+    // andy-custom CP205 (IDEA-30): crowd rating marks + their on/off setting.
+    m_pShowCrowdMarksControl = make_parented<ControlProxy>(
+            QStringLiteral("[CrowdRating]"),
+            QStringLiteral("show_overview_marks"),
+            this,
+            ControlFlag::NoAssertIfMissing);
+    m_pShowCrowdMarksControl->connectValueChanged(this, [this](double) {
+        update();
+    });
+    if (auto* pStore = mixxx::crowdrating::Store::instance()) {
+        connect(pStore,
+                &mixxx::crowdrating::Store::changed,
+                this,
+                [this](TrackId trackId) {
+                    if (m_pCurrentTrack && m_pCurrentTrack->getId() == trackId) {
+                        update();
+                    }
+                });
+    }
 
     // Update immediately when the normalize option or the visual gain have been
     // changed in the preferences.
@@ -552,6 +574,16 @@ void WOverview::mouseMoveEvent(QMouseEvent* e) {
 
     m_pHoveredMark = m_marks.findHoveredMark(e->pos(), m_orientation);
 
+    // andy-custom CP205: event + date of the crowd rating under the mouse.
+    if (!m_pHoveredMark) {
+        const QString tip = crowdRatingTooltipAt(e->pos());
+        if (!tip.isEmpty()) {
+            QToolTip::showText(e->globalPosition().toPoint(), tip, this);
+        } else if (QToolTip::isVisible()) {
+            QToolTip::hideText();
+        }
+    }
+
     // qDebug() << "WOverview::mouseMoveEvent" << e->pos();
     update();
 }
@@ -721,6 +753,7 @@ void WOverview::paintEvent(QPaintEvent* pEvent) {
                     static_cast<CSAMPLE_GAIN>(trackSamples);
 
             drawRangeMarks(&painter, offset, gain);
+            drawCrowdRatingMarks(&painter); // andy-custom CP205, below the cues
             drawMarks(&painter, offset, gain);
             drawPickupPosition(&painter);
             drawTimeRuler(&painter);
@@ -851,6 +884,116 @@ void WOverview::drawMinuteMarkers(QPainter* pPainter) {
             pPainter->drawLine(line);
         }
     }
+}
+
+namespace {
+
+QColor crowdRatingColor(mixxx::crowdrating::Level level) {
+    using L = mixxx::crowdrating::Level;
+    switch (level) {
+    case L::PlusPlus:
+        return QColor(0x00, 0xE6, 0x76);
+    case L::Plus:
+        return QColor(0x35, 0xD0, 0x7A);
+    case L::Neutral:
+        return QColor(0xFF, 0xD6, 0x00);
+    case L::Minus:
+        return QColor(0xFF, 0x45, 0x45);
+    case L::MinusMinus:
+        return QColor(0xD5, 0x00, 0x00);
+    }
+    return QColor(Qt::white);
+}
+
+bool isStrongLevel(mixxx::crowdrating::Level level) {
+    return level == mixxx::crowdrating::Level::PlusPlus ||
+            level == mixxx::crowdrating::Level::MinusMinus;
+}
+
+constexpr double kCrowdMarkHalfWidth = 4.0;
+
+} // namespace
+
+bool WOverview::showCrowdRatingMarks() const {
+    // The CO is missing in tests / skins without a live session object: show.
+    return !m_pShowCrowdMarksControl->valid() || m_pShowCrowdMarksControl->get() > 0.0;
+}
+
+double WOverview::crowdRatingMarkPos(double posS) const {
+    if (!m_pCurrentTrack || posS < 0) {
+        return -1;
+    }
+    // pos_s is file time (play position x file duration), not rate-adjusted.
+    const double duration = m_pCurrentTrack->getDuration();
+    if (!(duration > 0)) {
+        return -1;
+    }
+    return std::clamp(posS / duration, 0.0, 1.0) * length();
+}
+
+void WOverview::drawCrowdRatingMarks(QPainter* pPainter) {
+    auto* pStore = mixxx::crowdrating::Store::instance();
+    if (!pStore || !m_pCurrentTrack || !showCrowdRatingMarks()) {
+        return;
+    }
+    const QList<mixxx::crowdrating::Mark> marks = pStore->marks(m_pCurrentTrack->getId());
+    if (marks.isEmpty()) {
+        return;
+    }
+    PainterScope painterScope(pPainter);
+    pPainter->setRenderHint(QPainter::Antialiasing);
+    const double across = breadth();
+    for (const auto& mark : marks) {
+        const double along = crowdRatingMarkPos(mark.posS);
+        if (along < 0) {
+            continue; // menu rating, no position
+        }
+        // Triangle from the bottom edge pointing in; ++ / -- twice as tall.
+        const double hw = kCrowdMarkHalfWidth * m_scaleFactor;
+        const double h = across * (isStrongLevel(mark.level) ? 0.36 : 0.18);
+        QPolygonF triangle;
+        if (m_orientation == Qt::Horizontal) {
+            triangle << QPointF(along - hw, across) << QPointF(along + hw, across)
+                     << QPointF(along, across - h);
+        } else {
+            triangle << QPointF(across, along - hw) << QPointF(across, along + hw)
+                     << QPointF(across - h, along);
+        }
+        pPainter->setPen(QPen(QColor(0, 0, 0, 160), m_scaleFactor));
+        pPainter->setBrush(crowdRatingColor(mark.level));
+        pPainter->setOpacity(0.9);
+        pPainter->drawPolygon(triangle);
+    }
+}
+
+QString WOverview::crowdRatingTooltipAt(const QPoint& pos) const {
+    auto* pStore = mixxx::crowdrating::Store::instance();
+    if (!pStore || !m_pCurrentTrack || !showCrowdRatingMarks()) {
+        return QString();
+    }
+    const double along = m_orientation == Qt::Horizontal ? pos.x() : pos.y();
+    const double across = m_orientation == Qt::Horizontal ? pos.y() : pos.x();
+    // Only the lower part, where the marks are.
+    if (across < breadth() * 0.6) {
+        return QString();
+    }
+    QStringList lines;
+    const auto marks = pStore->marks(m_pCurrentTrack->getId());
+    for (const auto& mark : marks) {
+        const double markPos = crowdRatingMarkPos(mark.posS);
+        if (markPos < 0 || std::abs(markPos - along) > kCrowdMarkHalfWidth * m_scaleFactor + 1) {
+            continue;
+        }
+        const int secs = static_cast<int>(mark.posS);
+        lines << QStringLiteral("%1  %2:%3  %4 (%5), %6")
+                         .arg(mixxx::crowdrating::sign(mark.level))
+                         .arg(secs / 60)
+                         .arg(secs % 60, 2, 10, QChar('0'))
+                         .arg(mark.event,
+                                 mark.style,
+                                 QLocale().toString(mark.time.date(), QLocale::ShortFormat));
+    }
+    return lines.join(QChar('\n'));
 }
 
 void WOverview::drawPlayedOverlay(QPainter* pPainter) {

@@ -1453,6 +1453,7 @@ add_library(
   src/library/trackset/playlistfeature.cpp
   src/library/trackset/setlogfeature.cpp
   src/library/crowdrating/crowdratingsession.cpp
+  src/library/crowdrating/crowdratingstore.cpp
   src/library/trackedits/trackeditlog.cpp
   src/library/trackedits/tagedit.cpp
   src/library/trackedits/dlgtagtracks.cpp

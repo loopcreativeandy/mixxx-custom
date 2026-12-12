@@ -26,6 +26,8 @@
 #include "track/track.h"
 #include "util/defs.h"
 
+namespace cr = mixxx::crowdrating;
+
 namespace {
 
 CrowdRatingSession* s_pInstance = nullptr;
@@ -50,6 +52,9 @@ const QColor kColorPlus(0x35, 0xD0, 0x7A);
 const QColor kColorMinus(0xFF, 0x45, 0x45);
 const QColor kColorNeutral(0xFF, 0xD6, 0x00);
 const QColor kColorInfo(0x9E, 0x9E, 0x9E);
+// CP205: ++ / -- toasts, stronger than + / -
+const QColor kColorPlusPlus(0x00, 0xE6, 0x76);
+const QColor kColorMinusMinus(0xD5, 0x00, 0x00);
 
 QString timestamp(const QDateTime& dt) {
     return dt.toOffsetFromUtc(dt.offsetFromUtc()).toString(Qt::ISODateWithMs);
@@ -62,6 +67,28 @@ QString fileSlug(const QString& eventName) {
     slug.replace(kNonWord, QStringLiteral("-"));
     slug.remove(kEdgeDashes);
     return slug.isEmpty() ? QStringLiteral("session") : slug;
+}
+
+// 161.4 → "2:41"
+QString songTime(double posS) {
+    const int secs = static_cast<int>(posS);
+    return QStringLiteral("%1:%2").arg(secs / 60).arg(secs % 60, 2, 10, QChar('0'));
+}
+
+QString ratedText(CrowdRatingSession::Kind kind) {
+    switch (kind) {
+    case cr::Level::PlusPlus:
+        return CrowdRatingSession::tr("%1 marked as working excellently (++)");
+    case cr::Level::Plus:
+        return CrowdRatingSession::tr("%1 marked as working well");
+    case cr::Level::Neutral:
+        return CrowdRatingSession::tr("%1 marked as neutral");
+    case cr::Level::Minus:
+        return CrowdRatingSession::tr("%1 marked as not working");
+    case cr::Level::MinusMinus:
+        return CrowdRatingSession::tr("%1 marked as not working at all (--)");
+    }
+    return QString();
 }
 
 QString trackLabel(const TrackPointer& pTrack) {
@@ -86,6 +113,8 @@ CrowdRatingSession::CrowdRatingSession(UserSettingsPointer pConfig, QWidget* pMa
                   ConfigKey(kGroup, QStringLiteral("rate_neutral")))),
           m_pSessionActive(std::make_unique<ControlObject>(
                   ConfigKey(kGroup, QStringLiteral("session_active")))),
+          m_pShowOverviewMarks(std::make_unique<ControlPushButton>(
+                  ConfigKey(kGroup, QStringLiteral("show_overview_marks")), true, 1.0)),
           m_xfader(QStringLiteral("[Master]"), QStringLiteral("crossfader")),
           m_active(false),
           m_pToast(std::make_unique<AndyToast>(
@@ -94,6 +123,7 @@ CrowdRatingSession::CrowdRatingSession(UserSettingsPointer pConfig, QWidget* pMa
     s_pInstance = this;
 
     m_pSessionActive->setReadOnly();
+    m_pShowOverviewMarks->setButtonMode(mixxx::control::ButtonMode::Toggle);
 
     connect(m_pRatePlus.get(), &ControlObject::valueChanged, this, [this](double v) {
         if (v > 0) {
@@ -140,32 +170,6 @@ CrowdRatingSession::~CrowdRatingSession() {
 // static
 CrowdRatingSession* CrowdRatingSession::instance() {
     return s_pInstance;
-}
-
-// static
-QString CrowdRatingSession::kindName(Kind kind) {
-    switch (kind) {
-    case Kind::Plus:
-        return QStringLiteral("plus");
-    case Kind::Minus:
-        return QStringLiteral("minus");
-    case Kind::Neutral:
-        return QStringLiteral("neutral");
-    }
-    return QString();
-}
-
-// static
-double CrowdRatingSession::tintValue(Kind kind) {
-    switch (kind) {
-    case Kind::Plus:
-        return 1;
-    case Kind::Minus:
-        return 2;
-    case Kind::Neutral:
-        return 3;
-    }
-    return 0;
 }
 
 void CrowdRatingSession::slotStartOrEndSession() {
@@ -300,12 +304,9 @@ bool CrowdRatingSession::startSession(const QString& eventName,
                 if (!id.isValid()) {
                     continue;
                 }
-                if (kind == kindName(Kind::Plus)) {
-                    m_latestRating.insert(id, Kind::Plus);
-                } else if (kind == kindName(Kind::Minus)) {
-                    m_latestRating.insert(id, Kind::Minus);
-                } else if (kind == kindName(Kind::Neutral)) {
-                    m_latestRating.insert(id, Kind::Neutral);
+                Kind level;
+                if (cr::levelFromKind(kind, &level)) {
+                    m_latestRating.insert(id, level);
                 }
             }
         }
@@ -324,8 +325,11 @@ bool CrowdRatingSession::startSession(const QString& eventName,
         deck.audibleSince = QDateTime();
         deck.playLogged = false;
         deck.pRatingCO->forceSet(pTrack && m_latestRating.contains(deck.trackId)
-                        ? tintValue(m_latestRating.value(deck.trackId))
+                        ? cr::tintValue(m_latestRating.value(deck.trackId))
                         : 0);
+        deck.lastPress = cr::PreviousPress();
+        deck.lastRowId = -1;
+        deck.lastPressT.clear();
     }
     m_lastTick = QDateTime::currentDateTime();
     m_tickTimer.start();
@@ -354,19 +358,21 @@ void CrowdRatingSession::endSession() {
     emit activeChanged(false, QString());
 }
 
-void CrowdRatingSession::writeEntry(const QJsonObject& entry) {
+QString CrowdRatingSession::writeEntry(const QJsonObject& entry) {
     if (!m_file.isOpen()) {
-        return;
+        return QString();
     }
     const QDateTime now = QDateTime::currentDateTime();
+    const QString t = timestamp(now);
     QJsonObject line = entry;
-    line.insert(QStringLiteral("t"), timestamp(now));
+    line.insert(QStringLiteral("t"), t);
     line.insert(QStringLiteral("event"), m_eventName);
     line.insert(QStringLiteral("style"), m_style);
     m_file.write(QJsonDocument(line).toJson(QJsonDocument::Compact));
     m_file.write("\n");
     // Flush every line: a crash mid-gig must not lose the night.
     m_file.flush();
+    return t;
 }
 
 QJsonObject CrowdRatingSession::trackEntry(const QString& kind, const TrackPointer& pTrack) const {
@@ -530,9 +536,12 @@ void CrowdRatingSession::slotTrackChanged(
     deck.audibleMillis = 0;
     deck.audibleSince = QDateTime();
     deck.playLogged = false;
+    deck.lastPress = cr::PreviousPress();
+    deck.lastRowId = -1;
+    deck.lastPressT.clear();
     double tint = 0;
     if (m_active && pNewTrack && m_latestRating.contains(deck.trackId)) {
-        tint = tintValue(m_latestRating.value(deck.trackId));
+        tint = cr::tintValue(m_latestRating.value(deck.trackId));
     }
     deck.pRatingCO->forceSet(tint);
 }
@@ -557,32 +566,60 @@ void CrowdRatingSession::rateAudible(Kind kind) {
     if (!pTrack) {
         return;
     }
-    QJsonObject entry = trackEntry(kindName(kind), pTrack);
+    const double duration = deck.pDuration->get();
+    const double posS = duration > 0
+            ? qRound(deck.pPlayPosition->get() * duration * 10) / 10.0
+            : -1;
+    // CP205 (IDEA-30/31): double press = ++ / --, a press near the previous
+    // one (song time) on the same load replaces it.
+    if (deck.lastPress.valid && deck.trackId != pTrack->getId()) {
+        deck.lastPress = cr::PreviousPress();
+    }
+    const qint64 wallMs = QDateTime::currentMSecsSinceEpoch();
+    const cr::PressDecision decision = cr::decidePress(deck.lastPress, kind, posS, wallMs);
+    const Kind level = decision.level;
+
+    QJsonObject entry = trackEntry(cr::kindName(level), pTrack);
     entry.insert(QStringLiteral("source"), QStringLiteral("control"));
     entry.insert(QStringLiteral("deck"), deckIndex + 1);
-    const double duration = deck.pDuration->get();
-    if (duration > 0) {
-        entry.insert(QStringLiteral("pos_s"),
-                qRound(deck.pPlayPosition->get() * duration * 10) / 10.0);
+    if (posS >= 0) {
+        entry.insert(QStringLiteral("pos_s"), posS);
     }
-    writeEntry(entry);
-    m_latestRating.insert(pTrack->getId(), kind);
+    if (decision.replacesPrevious && !deck.lastPressT.isEmpty()) {
+        // The earlier entry with this "t" no longer counts.
+        entry.insert(QStringLiteral("replaces_t"), deck.lastPressT);
+    }
+    const QString t = writeEntry(entry);
+
+    cr::Store* pStore = cr::Store::instance();
+    if (pStore) {
+        if (decision.replacesPrevious) {
+            pStore->remove(pTrack->getId(), deck.lastRowId);
+        }
+        deck.lastRowId = pStore->add(pTrack->getId(),
+                posS,
+                level,
+                m_eventName,
+                m_style,
+                QDateTime::currentDateTime());
+    }
+    deck.trackId = pTrack->getId();
+    deck.lastPress.valid = true;
+    deck.lastPress.level = level;
+    deck.lastPress.pressed = kind;
+    deck.lastPress.posS = posS;
+    deck.lastPress.wallMs = wallMs;
+    deck.lastPressT = t;
+
+    m_latestRating.insert(pTrack->getId(), level);
     updateDeckTints(pTrack->getId());
 
-    QString text;
-    switch (kind) {
-    case Kind::Plus:
-        text = tr("%1 marked as working well");
-        break;
-    case Kind::Minus:
-        text = tr("%1 marked as not working");
-        break;
-    case Kind::Neutral:
-        text = tr("%1 marked as neutral");
-        break;
+    QString text = QStringLiteral("Deck %1: ").arg(deckIndex + 1) +
+            ratedText(level).arg(trackLabel(pTrack));
+    if (posS >= 0) {
+        text += tr(" at %1").arg(songTime(posS));
     }
-    showToast(QStringLiteral("Deck %1: ").arg(deckIndex + 1) + text.arg(trackLabel(pTrack)),
-            kind);
+    showToast(text, level);
 }
 
 void CrowdRatingSession::rateTracks(const TrackPointerList& tracks, Kind kind) {
@@ -593,9 +630,14 @@ void CrowdRatingSession::rateTracks(const TrackPointerList& tracks, Kind kind) {
         if (!pTrack) {
             continue;
         }
-        QJsonObject entry = trackEntry(kindName(kind), pTrack);
+        QJsonObject entry = trackEntry(cr::kindName(kind), pTrack);
         entry.insert(QStringLiteral("source"), QStringLiteral("menu"));
         writeEntry(entry);
+        // Menu ratings have no song position: in the table, no overview mark.
+        if (cr::Store* pStore = cr::Store::instance()) {
+            pStore->add(pTrack->getId(), -1, kind, m_eventName, m_style,
+                    QDateTime::currentDateTime());
+        }
         m_latestRating.insert(pTrack->getId(), kind);
         updateDeckTints(pTrack->getId());
     }
@@ -603,24 +645,12 @@ void CrowdRatingSession::rateTracks(const TrackPointerList& tracks, Kind kind) {
     const QString label = tracks.size() == 1 && tracks.first()
             ? trackLabel(tracks.first())
             : tr("%n tracks", "", static_cast<int>(tracks.size()));
-    QString text;
-    switch (kind) {
-    case Kind::Plus:
-        text = tr("%1 marked as working well");
-        break;
-    case Kind::Minus:
-        text = tr("%1 marked as not working");
-        break;
-    case Kind::Neutral:
-        text = tr("%1 marked as neutral");
-        break;
-    }
-    showToast(text.arg(label), kind);
+    showToast(ratedText(kind).arg(label), kind);
 }
 
 void CrowdRatingSession::updateDeckTints(const TrackId& trackId) {
     const double tint = m_latestRating.contains(trackId)
-            ? tintValue(m_latestRating.value(trackId))
+            ? cr::tintValue(m_latestRating.value(trackId))
             : 0;
     for (DeckState& deck : m_decks) {
         const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(deck.group);
@@ -638,11 +668,17 @@ void CrowdRatingSession::clearDeckTints() {
 
 void CrowdRatingSession::showToast(const QString& text, Kind kind) {
     switch (kind) {
+    case Kind::PlusPlus:
+        showToast(text, kColorPlusPlus);
+        return;
     case Kind::Plus:
         showToast(text, kColorPlus);
         return;
     case Kind::Minus:
         showToast(text, kColorMinus);
+        return;
+    case Kind::MinusMinus:
+        showToast(text, kColorMinusMinus);
         return;
     case Kind::Neutral:
         showToast(text, kColorNeutral);

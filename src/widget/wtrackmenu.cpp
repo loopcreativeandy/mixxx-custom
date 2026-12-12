@@ -210,9 +210,11 @@ void WTrackMenu::createMenus() {
             QString text;
             CrowdRatingSession::Kind kind;
         } entries[] = {
+                {tr("Worked excellently (++)"), CrowdRatingSession::Kind::PlusPlus},
                 {tr("Worked well"), CrowdRatingSession::Kind::Plus},
-                {tr("Didn't work"), CrowdRatingSession::Kind::Minus},
                 {tr("Neutral"), CrowdRatingSession::Kind::Neutral},
+                {tr("Didn't work"), CrowdRatingSession::Kind::Minus},
+                {tr("Didn't work at all (--)"), CrowdRatingSession::Kind::MinusMinus},
         };
         for (const auto& entry : entries) {
             auto* pAction = m_pCrowdRatingMenu->addAction(entry.text);
