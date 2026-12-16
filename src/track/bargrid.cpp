@@ -849,6 +849,13 @@ Resolved resolve(const Row* pRow,
         if (!position.isValid()) {
             continue;
         }
+        if (pCue->getType() == mixxx::CueType::HotCue &&
+                pCue->getLabel().startsWith(kUncheckedMark)) {
+            // IDEA-43 (Andy 2026-12-16): an unchecked marker (the auto start
+            // marker "◌ Ⓢ" on hotcue 1) never sets a ONE - not as a marker,
+            // not as the hotcue-1 default.
+            continue;
+        }
         if (pCue->getType() == mixxx::CueType::HotCue && marksOne(pCue->getLabel())) {
             // CP190: ❶ = a bar ONE; Ⓟ Ⓒ Ⓢ = a phrase ONE (and a bar ONE).
             result.ones.append(position);
@@ -1050,7 +1057,8 @@ int applyOneMarkerColours(const QList<CuePointer>& cues,
         // too (unless ⊘), so they turn red off the phrase like a chorus.
         const QString label = pCue->getLabel();
         const MarkerKind primary = markerKindOf(label);
-        if (!isOneKind(primary) || !marksOne(label)) {
+        // IDEA-43: an unchecked marker is no ONE, so it is never off the count.
+        if (!isOneKind(primary) || !marksOne(label) || label.startsWith(kUncheckedMark)) {
             continue;
         }
         const audio::FramePos position = pCue->getPosition();
@@ -1085,6 +1093,19 @@ std::optional<Row> rowAfterCueSet(const Row* pRow,
     }
     Row row = pRow ? *pRow : Row();
     row.mode = Mode::Bars;
+    row.ones = {position.value()};
+    row.onesSoft = true;
+    return row;
+}
+
+std::optional<Row> rowWithSoftOne(const Row* pRow, audio::FramePos position) {
+    if (!position.isValid() || (pRow && !pRow->onesSoft && !pRow->ones.isEmpty())) {
+        return std::nullopt;
+    }
+    Row row = pRow ? *pRow : Row();
+    if (row.onesSoft && row.ones == QList<double>{position.value()}) {
+        return std::nullopt;
+    }
     row.ones = {position.value()};
     row.onesSoft = true;
     return row;

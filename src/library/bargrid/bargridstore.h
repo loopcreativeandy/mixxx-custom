@@ -127,6 +127,8 @@ TrackBars barsForTrack(const Track& track);
 /// Quick ways, safe from any thread (engine controls): queued to the Store's thread.
 /// A cue (main cue / plain hotcue) was set at `position` → soft ONE if the track has none.
 void noteCueSet(const TrackPointer& pTrack, audio::FramePos position);
+/// IDEA-43: hotcue 1 moved up for the start marker → its ONE stays at `position` (soft).
+void keepOneAt(const TrackPointer& pTrack, audio::FramePos position);
 /// "Align beat grid here" at `position` → that beat is the ONE unless explicit ONEs exist.
 void noteGridAligned(const TrackPointer& pTrack, audio::FramePos position);
 

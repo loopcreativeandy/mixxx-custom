@@ -1220,6 +1220,11 @@ void MixxxMainWindow::connectMenuBar() {
                 m_pCoreServices->getLibrary().get(),
                 &Library::slotConvertCueColours,
                 Qt::UniqueConnection);
+        connect(m_pMenuBar,
+                &WMainMenuBar::setStartHotcues,
+                m_pCoreServices->getLibrary().get(),
+                &Library::slotSetStartHotcues,
+                Qt::UniqueConnection);
     }
 
 #ifdef __ENGINEPRIME__

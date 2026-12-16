@@ -7,6 +7,7 @@
 #include "analyzer/analyzertrack.h"
 #include "engine/engine.h"
 #include "test/mixxxtest.h"
+#include "library/startcue.h"
 #include "track/track.h"
 
 namespace {
@@ -246,3 +247,18 @@ TEST_F(AnalyzerSilenceTest, verifyFirstSound) {
 }
 
 } // namespace
+
+// ANDY'S WISH (2026-12-16, IDEA-43): "hot cue one should just always be the very
+// start of the song" - a freshly analysed song gets an unchecked start marker
+// on hotcue 1, at the cue point Mixxx just set.
+TEST_F(AnalyzerSilenceTest, FreshSongGetsUncheckedStartMarkerOnHotcueOne) {
+    const SINT firstSound = nTrackSampleDataLength / 4;
+    for (SINT i = 0; i < nTrackSampleDataLength; i++) {
+        pTrackSampleData[i] = i < firstSound ? 0.0f : 0.5f;
+    }
+    analyzeTrack();
+    const CuePointer pHotcue1 = pTrack->findHotcueByIndex(mixxx::kFirstHotCueIndex);
+    ASSERT_TRUE(pHotcue1);
+    EXPECT_EQ(pTrack->getMainCuePosition(), pHotcue1->getPosition());
+    EXPECT_EQ(mixxx::startcue::startMarkerLabel(), pHotcue1->getLabel());
+}

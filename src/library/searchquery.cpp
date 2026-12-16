@@ -10,6 +10,7 @@
 #include "track/keyutils.h"
 #include "library/bargrid/bargridstore.h"
 #include "track/antiloop.h"
+#include "track/bargrid.h"
 #include "track/cue.h"
 #include "track/track.h"
 #include "util/db/dbconnection.h"
@@ -989,6 +990,8 @@ bool CueRuleFilterNode::parseRule(const QString& argument, Rule* pRule) {
     } else if (arg == QLatin1String("antiloop") || arg == QLatin1String("anti-loop") ||
             arg == QLatin1String("antiloops") || arg == QLatin1String("skip")) {
         *pRule = Rule::AntiLoop;
+    } else if (arg == QLatin1String("starttodo") || arg == QLatin1String("startunchecked")) {
+        *pRule = Rule::StartUnchecked;
     } else {
         return false;
     }
@@ -997,6 +1000,13 @@ bool CueRuleFilterNode::parseRule(const QString& argument, Rule* pRule) {
 
 bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
     const QList<CuePointer> cues = pTrack->getCuePoints();
+    if (m_rule == Rule::StartUnchecked) {
+        const CuePointer pHotcue1 = pTrack->findHotcueByIndex(mixxx::kFirstHotCueIndex);
+        return pHotcue1 && pHotcue1->getType() == mixxx::CueType::HotCue &&
+                pHotcue1->getLabel().startsWith(mixxx::bargrid::kUncheckedMark) &&
+                mixxx::bargrid::hasMarkerKind(
+                        pHotcue1->getLabel(), mixxx::bargrid::MarkerKind::Start);
+    }
     int padded = 0;
     int yellowHotcues = 0;
     bool greenLoop = false;
@@ -1041,6 +1051,8 @@ bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
         return longLoop;
     case Rule::AntiLoop:
         return antiLoop;
+    case Rule::StartUnchecked:
+        break; // answered above
     }
     return false;
 }
@@ -1080,6 +1092,12 @@ QString CueRuleFilterNode::toSql() const {
                 "id IN (SELECT track_id FROM cues WHERE hotcue>=0 AND type=4 "
                 "AND substr(label,1,1) IN ('%1','%2'))")
                 .arg(andyantiloop::kMarker, andyantiloop::kLegacyMarker);
+    case Rule::StartUnchecked:
+        // IDEA-43: hotcue 1 starts with the unchecked mark and carries Ⓢ.
+        return QStringLiteral(
+                "id IN (SELECT track_id FROM cues WHERE hotcue=0 AND type=1 "
+                "AND substr(label,1,1)='%1' AND instr(label,'%2')>0)")
+                .arg(mixxx::bargrid::kUncheckedMark, mixxx::bargrid::kStartMarker);
     }
     return QStringLiteral("0");
 }

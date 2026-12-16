@@ -45,6 +45,7 @@
 #include "library/trackset/setlogfeature.h"
 #include "library/trackset/smartplaylist/smartplaylistfeature.h"
 #include "library/similarity/similarityindex.h"
+#include "library/startcue.h"
 #include "library/stemoriginal.h"
 #include "library/trackset/similar/similarfeature.h"
 #include "library/lyrics/lyricsindex.h"
@@ -975,6 +976,169 @@ void Library::slotConvertCueColours() {
     QMessageBox::information(pParent,
             title,
             tr("%1 of %2 cue(s) converted.").arg(converted).arg(todo.size()));
+}
+
+void Library::slotSetStartHotcues() {
+    // andy-custom IDEA-43 (Andy 2026-12-16): hotcue 1 = the start of the song,
+    // as an unchecked start marker. Counts first, then OK.
+    namespace sc = mixxx::startcue;
+    namespace bg = mixxx::bargrid;
+    QWidget* pParent = QApplication::activeWindow();
+    const QString title = tr("Set Hotcue 1 to the Song Start");
+    struct Song {
+        QString name;
+        std::optional<double> startFrame;
+        bool analysed = false;
+        double bpm = 0;
+        double sampleRate = 0;
+        QSet<int> taken;
+        std::optional<double> hotcue1Frame;
+        bool hotcue1IsStart = false;
+    };
+    QHash<TrackId, Song> songs;
+    {
+        const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
+        QSqlQuery query(db);
+        if (!query.exec(QStringLiteral(
+                    "SELECT id, artist, title, cuepoint, bpm, samplerate FROM library "
+                    "WHERE mixxx_deleted = 0"))) {
+            qWarning() << "Set start hotcues: library query failed" << query.lastError();
+            return;
+        }
+        while (query.next()) {
+            Song song;
+            song.name = query.value(1).toString() + QStringLiteral(" - ") +
+                    query.value(2).toString();
+            // cuepoint is stored in samples (2 per stereo frame).
+            if (!query.value(3).isNull()) {
+                song.startFrame = query.value(3).toDouble() / 2.0;
+            }
+            song.bpm = query.value(4).toDouble();
+            song.sampleRate = query.value(5).toDouble();
+            songs.insert(TrackId(query.value(0)), song);
+        }
+        // Hotcues + whether the silence analyzer ran (intro / first-sound cue).
+        if (!query.exec(QStringLiteral(
+                    "SELECT track_id, hotcue, type, position, label FROM cues "
+                    "WHERE hotcue >= 0 OR type IN (6, 8)"))) {
+            qWarning() << "Set start hotcues: cues query failed" << query.lastError();
+            return;
+        }
+        while (query.next()) {
+            const auto it = songs.find(TrackId(query.value(0)));
+            if (it == songs.end()) {
+                continue;
+            }
+            const int type = query.value(2).toInt();
+            if (type == static_cast<int>(mixxx::CueType::Intro) ||
+                    type == static_cast<int>(mixxx::CueType::N60dBSound)) {
+                it->analysed = true;
+                continue;
+            }
+            const int hotcue = query.value(1).toInt();
+            it->taken.insert(hotcue);
+            if (hotcue == mixxx::kFirstHotCueIndex) {
+                it->hotcue1Frame = query.value(3).toDouble() / 2.0;
+                it->hotcue1IsStart =
+                        bg::hasMarkerKind(query.value(4).toString(), bg::MarkerKind::Start);
+            }
+        }
+    }
+    QMap<sc::Action, int> counts;
+    QStringList shiftLines;
+    QStringList fullLines;
+    QList<TrackId> todo;
+    for (auto it = songs.constBegin(); it != songs.constEnd(); ++it) {
+        const Song& song = it.value();
+        const sc::Plan plan = sc::plan(song.taken,
+                song.hotcue1Frame,
+                song.hotcue1IsStart,
+                song.analysed ? song.startFrame : std::nullopt,
+                sc::toleranceFrames(song.bpm, song.sampleRate));
+        ++counts[plan.action];
+        if (plan.action == sc::Action::Shift) {
+            shiftLines.append(song.name +
+                    (plan.freeSlot == 1
+                                    ? tr(": hotcue 1 -> 2")
+                                    : tr(": hotcues 1-%1 -> 2-%2")
+                                              .arg(plan.freeSlot)
+                                              .arg(plan.freeSlot + 1)));
+            todo.append(it.key());
+        } else if (plan.action == sc::Action::Add) {
+            todo.append(it.key());
+        } else if (plan.action == sc::Action::Full) {
+            fullLines.append(song.name + tr(": pads 1-8 full, left alone"));
+        }
+    }
+    if (todo.isEmpty()) {
+        QMessageBox::information(pParent,
+                title,
+                tr("Every analysed song already has hotcue 1 at its start (or pads 1-8 are "
+                   "full: %1). Not analysed yet: %2.")
+                        .arg(counts.value(sc::Action::Full))
+                        .arg(counts.value(sc::Action::NoStart)));
+        return;
+    }
+    shiftLines.sort(Qt::CaseInsensitive);
+    fullLines.sort(Qt::CaseInsensitive);
+    const QString intro =
+            tr("Hotcue 1 becomes the start of the song (where Mixxx puts the cue point), as "
+               "an unchecked start marker - it never sets the ONE.\n"
+               "- hotcue 1 empty -> start marker added: %1 song(s)\n"
+               "- hotcue 1 somewhere else -> hotcues move up one pad until the first free "
+               "pad, start marker on 1: %2 song(s) (listed)\n"
+               "- hotcue 1 already at the start: %3 song(s), unchanged\n"
+               "- pads 1-8 all taken: %4 song(s), unchanged (listed)\n"
+               "- not analysed yet: %5 song(s) - they get it when Mixxx analyses them.")
+                    .arg(counts.value(sc::Action::Add))
+                    .arg(counts.value(sc::Action::Shift))
+                    .arg(counts.value(sc::Action::AlreadyThere))
+                    .arg(counts.value(sc::Action::Full))
+                    .arg(counts.value(sc::Action::NoStart));
+    if (!confirmPreview(pParent,
+                title,
+                intro,
+                shiftLines + fullLines,
+                tr("Set %n start marker(s)", "", static_cast<int>(todo.size())))) {
+        return;
+    }
+    QProgressDialog progress(tr("Setting start markers..."),
+            tr("Stop"),
+            0,
+            static_cast<int>(todo.size()),
+            pParent);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    int added = 0;
+    int shifted = 0;
+    int done = 0;
+    for (const TrackId& trackId : std::as_const(todo)) {
+        if (progress.wasCanceled()) {
+            break;
+        }
+        if ((done++ % 25) == 0) {
+            progress.setValue(done);
+            QCoreApplication::processEvents();
+        }
+        // Through the Track object (decks see it at once, Mixxx saves the cues);
+        // the plan is made again on the live track.
+        const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(trackId);
+        const sc::Result result = sc::applyAndKeepOne(pTrack);
+        if (result.plan.action == sc::Action::Add) {
+            ++added;
+        } else if (result.plan.action == sc::Action::Shift) {
+            ++shifted;
+        }
+    }
+    progress.setValue(static_cast<int>(todo.size()));
+    qInfo() << "Set start hotcues:" << added << "added," << shifted << "shifted of"
+            << todo.size();
+    QMessageBox::information(pParent,
+            title,
+            tr("Start markers set: %1 (%2 on an empty hotcue 1, %3 with the hotcues moved up).")
+                    .arg(added + shifted)
+                    .arg(added)
+                    .arg(shifted));
 }
 
 void Library::slotSyncStemPairs() {

@@ -67,6 +67,7 @@ class WMainMenuBar : public QMenuBar {
     void linkStemHotcues(); // andy-custom B3
     void retireDuplicateStems(); // andy-custom CP193
     void convertCueColours(); // andy-custom A4
+    void setStartHotcues(); // andy-custom IDEA-43
     void createPlaylist();
     void loadTrackToDeck(int deck);
     void reloadSkin();

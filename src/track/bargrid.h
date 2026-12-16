@@ -414,6 +414,13 @@ std::optional<Row> rowAfterCueSet(const Row* pRow,
         const Resolved& resolved,
         audio::FramePos position);
 
+/// IDEA-43 (Andy 2026-12-16): hotcue 1 moved to pad 2 to make room for the
+/// song-start marker - the ONE it gave stays where it was, as a soft ONE
+/// (assumed; the approval fingerprint only sees beat indices, so an approved
+/// grid stays approved). nullopt when the row has explicit ONEs (they win
+/// anyway) or already has exactly this soft ONE. Mode is kept.
+std::optional<Row> rowWithSoftOne(const Row* pRow, audio::FramePos position);
+
 /// Quick way 2: "align beat grid here" (beats_translate_curpos) at `position`.
 /// Without explicit ONEs the aligned beat becomes the ONE (explicit, not approved;
 /// replaces a soft ONE and beats the hotcue-1 default). Explicit ONEs are kept as

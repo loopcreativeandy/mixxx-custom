@@ -206,6 +206,7 @@ class Library: public QObject {
     void slotLinkStemHotcues(); // andy-custom B3
     void slotRetireDuplicateStems(); // andy-custom CP193
     void slotConvertCueColours(); // andy-custom A4
+    void slotSetStartHotcues(); // andy-custom IDEA-43
     /// andy-custom CP152: re-read the outbox ("Unsynced (N)"), e.g. after a box push.
     void slotRefreshUnsynced();
     void onSkinLoadFinished();

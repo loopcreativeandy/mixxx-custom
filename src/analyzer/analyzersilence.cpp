@@ -1,5 +1,7 @@
 #include "analyzer/analyzersilence.h"
 
+#include "library/startcue.h"
+
 #include "analyzer/analyzertrack.h"
 #include "analyzer/constants.h"
 #include "track/track.h"
@@ -136,6 +138,9 @@ void AnalyzerSilence::storeResults(TrackPointer pTrack) {
 
     setupMainAndIntroCue(pTrack.get(), firstSoundPosition, m_pConfig.data());
     setupOutroCue(pTrack.get(), lastSoundPosition);
+    // andy-custom IDEA-43 (Andy 2026-12-16): a freshly analysed song gets its
+    // unchecked start marker on hotcue 1 (same rules as the Library menu run).
+    mixxx::startcue::applyAndKeepOne(pTrack);
 }
 
 // static

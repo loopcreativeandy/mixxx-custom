@@ -542,6 +542,15 @@ void noteCueSet(const TrackPointer& pTrack, audio::FramePos position) {
             "soft ONE from the first cue, track");
 }
 
+void keepOneAt(const TrackPointer& pTrack, audio::FramePos position) {
+    postEdit(
+            pTrack,
+            [position](const Row* pRow, const TrackBars&) {
+                return rowWithSoftOne(pRow, position);
+            },
+            "IDEA-43 ONE kept where hotcue 1 was, track");
+}
+
 void noteGridAligned(const TrackPointer& pTrack, audio::FramePos position) {
     postEdit(
             pTrack,
