@@ -12,6 +12,7 @@
 #include <QTest>
 
 #include "library/boxsync/boxsync.h"
+#include "controllers/keyboard/keyboardeventfilter.h"
 #include "library/trackedits/dlgtagtracks.h"
 #include "test/mixxxtest.h"
 
@@ -251,4 +252,38 @@ TEST_F(DlgTagTracksTest, minusCompletesFromTheSongsOwnTags) {
     EXPECT_EQ(QStringList({"Chill!"}), edit.remove);
     EXPECT_EQ("A", edit.rate);
     EXPECT_EQ("7", edit.energy);
+}
+
+// CP207, Andy: "can Alt and AltGr always do the same thing? It's a bit weird to me
+// if they don't." AltGr arrives as Ctrl+Alt on Windows.
+TEST_F(DlgTagTracksTest, altGrSetsEnergyAndRatingLikeAlt) {
+    DlgTagTracks dialog(nullptr, QStringLiteral("Artist - Title"), {sampleComment()}, {"Pop!"});
+    dialog.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&dialog));
+    QLineEdit* pField = dialog.tagField();
+    pField->setFocus();
+    const auto altGr = Qt::ControlModifier | Qt::AltModifier;
+
+    QTest::keyClick(pField, Qt::Key_7, altGr);
+    EXPECT_EQ("7", dialog.energy());
+    QTest::keyClick(pField, Qt::Key_B, altGr);
+    EXPECT_EQ("B", dialog.rate());
+    QTest::keyClick(pField, Qt::Key_B, Qt::AltModifier); // same key again = unchanged
+    EXPECT_EQ("", dialog.rate());
+    QTest::keyClick(pField, Qt::Key_3, Qt::AltModifier);
+    EXPECT_EQ("3", dialog.energy());
+    EXPECT_EQ("", pField->text()); // nothing typed into the field
+}
+
+TEST(KeyboardAltGrTest, altGrKeyActsAsAltInKeyboardMappings) {
+    QKeyEvent winAltGr(QEvent::KeyPress, Qt::Key_Left, Qt::ControlModifier | Qt::AltModifier);
+    EXPECT_EQ(QKeySequence(QStringLiteral("Ctrl+Alt+Left")),
+            KeyboardEventFilter::getKeySeq(&winAltGr));
+    EXPECT_EQ(QKeySequence(QStringLiteral("Alt+Left")),
+            KeyboardEventFilter::getKeySeq(&winAltGr, true));
+    QKeyEvent linuxAltGr(QEvent::KeyPress, Qt::Key_Left, Qt::GroupSwitchModifier);
+    EXPECT_EQ(QKeySequence(QStringLiteral("Alt+Left")),
+            KeyboardEventFilter::getKeySeq(&linuxAltGr, true));
+    QKeyEvent ctrl(QEvent::KeyPress, Qt::Key_Left, Qt::ControlModifier);
+    EXPECT_EQ(QKeySequence(QStringLiteral("Ctrl+Left")), KeyboardEventFilter::getKeySeq(&ctrl, true));
 }

@@ -50,6 +50,14 @@ bool KeyboardEventFilter::eventFilter(QObject*, QEvent* e) {
         }
 
         QKeySequence ks = getKeySeq(ke);
+        // andy-custom CP207 (Andy: "can Alt and AltGr always do the same thing?"):
+        // Windows sends AltGr as Ctrl+Alt; with no Ctrl+Alt mapping for the key it acts as Alt.
+        if (!ks.isEmpty() && !m_keySequenceToControlHash.contains(ConfigValueKbd(ks))) {
+            const QKeySequence asAlt = getKeySeq(ke, true);
+            if (asAlt != ks) {
+                ks = asAlt;
+            }
+        }
         if (!ks.isEmpty()) {
 #ifndef __APPLE__
             m_altPressedWithoutKey = false;
@@ -153,7 +161,7 @@ bool KeyboardEventFilter::eventFilter(QObject*, QEvent* e) {
 }
 
 // static
-QKeySequence KeyboardEventFilter::getKeySeq(QKeyEvent* e) {
+QKeySequence KeyboardEventFilter::getKeySeq(QKeyEvent* e, bool altGrAsAlt) {
     if ((e->key() >= Qt::Key_Shift && e->key() <= Qt::Key_Alt) ||
             e->key() == Qt::Key_AltGr) {
         // Do not act on Modifier only, Shift, Ctrl, Meta, Alt and AltGr
@@ -170,10 +178,14 @@ QKeySequence KeyboardEventFilter::getKeySeq(QKeyEvent* e) {
     if (e->modifiers() & Qt::ShiftModifier) {
         modseq += "Shift+";
     }
-    if (e->modifiers() & Qt::ControlModifier) {
+    // altGrAsAlt (andy-custom CP207): AltGr = Ctrl+Alt (Windows) or GroupSwitch (Linux) -> Alt
+    const bool altGr = altGrAsAlt &&
+            (((e->modifiers() & Qt::ControlModifier) && (e->modifiers() & Qt::AltModifier)) ||
+                    (e->modifiers() & Qt::GroupSwitchModifier));
+    if ((e->modifiers() & Qt::ControlModifier) && !altGr) {
         modseq += "Ctrl+";
     }
-    if (e->modifiers() & Qt::AltModifier) {
+    if ((e->modifiers() & Qt::AltModifier) || altGr) {
         modseq += "Alt+";
     }
     if (e->modifiers() & Qt::MetaModifier) {

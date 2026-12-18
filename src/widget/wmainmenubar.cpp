@@ -754,14 +754,17 @@ void WMainMenuBar::initialize() {
 
     // andy-custom CP176: the same for the library selection, even while music plays.
     // Ctrl+Alt+K is unused in every keyboard mapping (AltGr+K types nothing on de/at).
+    // CP207: Alt+K too - AltGr+K is Ctrl+Alt+K on Windows, and Alt and AltGr do the same (Andy).
     QString approveGridSelTitle = tr("Approve Grid of the &Selected Tracks");
     QString approveGridSelText = tr(
             "Approves BPM, beat grid and downbeats of the tracks selected "
             "in the library (one or several), also while music is playing.");
     auto* pApproveGridSel = new QAction(approveGridSelTitle, this);
-    pApproveGridSel->setShortcut(safeKeySequence(m_pKbdConfig->getValue(
-            ConfigKey("[KeyboardShortcuts]", "OptionsMenu_ApproveGridSelection"),
-            QStringLiteral("Ctrl+Alt+K"))));
+    pApproveGridSel->setShortcuts({safeKeySequence(m_pKbdConfig->getValue(
+                                           ConfigKey("[KeyboardShortcuts]",
+                                                   "OptionsMenu_ApproveGridSelection"),
+                                           QStringLiteral("Ctrl+Alt+K"))),
+            QKeySequence(QStringLiteral("Alt+K"))});
     pApproveGridSel->setShortcutContext(Qt::ApplicationShortcut);
     pApproveGridSel->setStatusTip(approveGridSelText);
     pApproveGridSel->setWhatsThis(buildWhatsThis(approveGridSelTitle, approveGridSelText));

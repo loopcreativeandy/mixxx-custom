@@ -109,14 +109,19 @@ DlgTagTracks::DlgTagTracks(QWidget* pParent,
 
     // Alt, not Ctrl: Ctrl+A / Ctrl+C keep their text-editing meaning in the field
     // (Andy 08:21). Top-row digits only (numpad Alt+digits are Windows Alt codes);
-    // AltGr on the German layout arrives as Ctrl+Alt and matches none of these.
+    // CP207 (Andy: Alt and AltGr always do the same): AltGr arrives as Ctrl+Alt on
+    // Windows, so every key also gets a Ctrl+Alt shortcut (AltGr+7..0 no longer type { [ ] } here).
+    const QList<Qt::KeyboardModifiers> altMods = {
+            Qt::AltModifier, Qt::ControlModifier | Qt::AltModifier};
     for (int digit = 0; digit <= 9; ++digit) {
-        auto* pShortcut = new QShortcut(
-                QKeySequence(Qt::ALT | static_cast<Qt::Key>(Qt::Key_0 + digit)), this);
-        connect(pShortcut, &QShortcut::activated, this, [this, digit] {
-            const QString value = QString::number(digit);
-            setEnergy(m_energy == value ? QString() : value);
-        });
+        for (const auto& mods : altMods) {
+            auto* pShortcut = new QShortcut(
+                    QKeySequence(mods | static_cast<Qt::Key>(Qt::Key_0 + digit)), this);
+            connect(pShortcut, &QShortcut::activated, this, [this, digit] {
+                const QString value = QString::number(digit);
+                setEnergy(m_energy == value ? QString() : value);
+            });
+        }
     }
     const QList<QPair<Qt::Key, QString>> tiers = {{Qt::Key_S, QStringLiteral("S")},
             {Qt::Key_A, QStringLiteral("A")},
@@ -124,11 +129,14 @@ DlgTagTracks::DlgTagTracks(QWidget* pParent,
             {Qt::Key_C, QStringLiteral("C")},
             {Qt::Key_D, QStringLiteral("D")}};
     for (const auto& tier : tiers) {
-        auto* pShortcut = new QShortcut(QKeySequence(Qt::ALT | tier.first), this);
-        const QString letter = tier.second;
-        connect(pShortcut, &QShortcut::activated, this, [this, letter] {
-            setRate(m_rate == letter ? QString() : letter);
-        });
+        for (const auto& mods : altMods) {
+            auto* pShortcut = new QShortcut(
+                    QKeySequence(mods | tier.first), this);
+            const QString letter = tier.second;
+            connect(pShortcut, &QShortcut::activated, this, [this, letter] {
+                setRate(m_rate == letter ? QString() : letter);
+            });
+        }
     }
     updateRateEnergyLabels();
     m_pTagField->setFocus();

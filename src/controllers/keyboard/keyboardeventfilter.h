@@ -26,7 +26,7 @@ class KeyboardEventFilter : public QObject {
     ConfigObject<ConfigValueKbd>* getKeyboardConfig();
 
     // Returns a valid QString with modifier keys from a QKeyEvent
-    static QKeySequence getKeySeq(QKeyEvent* e);
+    static QKeySequence getKeySeq(QKeyEvent* e, bool altGrAsAlt = false);
 
 #ifndef __APPLE__
   signals:
