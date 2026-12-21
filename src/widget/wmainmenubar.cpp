@@ -375,6 +375,18 @@ void WMainMenuBar::initialize() {
     connect(pLibraryStartCues, &QAction::triggered, this, &WMainMenuBar::setStartHotcues);
     pLibraryMenu->addAction(pLibraryStartCues);
 
+    // andy-custom IDEA-44: chorus markers on pads 9+, pads 2-8 free for loops.
+    QString chorusCuesTitle = tr("Move &Chorus Markers to Pads 9+...");
+    QString chorusCuesText = tr(
+            "Every chorus marker on pads 2-8 moves to the first free pad from 9 up (past 16 "
+            "when 9-16 are full). Pad 1, plain hotcues, loops and other markers stay. Shows "
+            "the counts first.");
+    auto* pLibraryChorusCues = new QAction(chorusCuesTitle, this);
+    pLibraryChorusCues->setStatusTip(chorusCuesText);
+    pLibraryChorusCues->setWhatsThis(buildWhatsThis(chorusCuesTitle, chorusCuesText));
+    connect(pLibraryChorusCues, &QAction::triggered, this, &WMainMenuBar::moveChorusMarkers);
+    pLibraryMenu->addAction(pLibraryChorusCues);
+
     addMenu(pLibraryMenu);
 
 #if defined(__APPLE__)

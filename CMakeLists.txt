@@ -1423,6 +1423,7 @@ add_library(
   src/library/settracklistwatcher.cpp
   src/library/stemaudioalign.cpp
   src/library/startcue.cpp
+  src/library/chorusslots.cpp
   src/library/stemoriginal.cpp
   src/library/stempairfollower.cpp
   src/library/stemretire.cpp
@@ -2897,6 +2898,7 @@ if(BUILD_TESTING)
     src/test/bpmapproval_test.cpp
     src/test/bargrid_test.cpp
     src/test/startcue_test.cpp
+    src/test/chorusslots_test.cpp
     src/test/andytoast_test.cpp
     src/test/controllermodetoast_test.cpp
     src/test/markertypewindow_test.cpp

@@ -1225,6 +1225,11 @@ void MixxxMainWindow::connectMenuBar() {
                 m_pCoreServices->getLibrary().get(),
                 &Library::slotSetStartHotcues,
                 Qt::UniqueConnection);
+        connect(m_pMenuBar,
+                &WMainMenuBar::moveChorusMarkers,
+                m_pCoreServices->getLibrary().get(),
+                &Library::slotMoveChorusMarkers,
+                Qt::UniqueConnection);
     }
 
 #ifdef __ENGINEPRIME__

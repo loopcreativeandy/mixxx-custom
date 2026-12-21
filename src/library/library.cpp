@@ -45,6 +45,7 @@
 #include "library/trackset/setlogfeature.h"
 #include "library/trackset/smartplaylist/smartplaylistfeature.h"
 #include "library/similarity/similarityindex.h"
+#include "library/chorusslots.h"
 #include "library/startcue.h"
 #include "library/stemoriginal.h"
 #include "library/trackset/similar/similarfeature.h"
@@ -1139,6 +1140,141 @@ void Library::slotSetStartHotcues() {
                     .arg(added + shifted)
                     .arg(added)
                     .arg(shifted));
+}
+
+void Library::slotMoveChorusMarkers() {
+    // andy-custom IDEA-44 (Andy 2026-12-21): chorus markers go to pads 9+, pads
+    // 2-8 stay free for loops. Counts first, then OK.
+    namespace cs = mixxx::chorusslots;
+    QWidget* pParent = QApplication::activeWindow();
+    const QString title = tr("Move Chorus Markers to Pads 9+");
+    struct Song {
+        QString name;
+        QSet<int> taken;
+        QList<QPair<int, QString>> hotcues;
+    };
+    QHash<TrackId, Song> songs;
+    QHash<TrackId, TrackId> partners; // stem <-> original: same pad on both files
+    {
+        const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
+        QSqlQuery query(db);
+        if (!query.exec(QStringLiteral(
+                    "SELECT id, artist, title FROM library WHERE mixxx_deleted = 0"))) {
+            qWarning() << "Move chorus markers: library query failed" << query.lastError();
+            return;
+        }
+        while (query.next()) {
+            Song song;
+            song.name = query.value(1).toString() + QStringLiteral(" - ") +
+                    query.value(2).toString();
+            songs.insert(TrackId(query.value(0)), song);
+        }
+        if (!query.exec(QStringLiteral(
+                    "SELECT track_id, hotcue, type, label FROM cues WHERE hotcue >= 0"))) {
+            qWarning() << "Move chorus markers: cues query failed" << query.lastError();
+            return;
+        }
+        while (query.next()) {
+            const auto it = songs.find(TrackId(query.value(0)));
+            if (it == songs.end()) {
+                continue;
+            }
+            const int hotcue = query.value(1).toInt();
+            it->taken.insert(hotcue);
+            if (query.value(2).toInt() == static_cast<int>(mixxx::CueType::HotCue)) {
+                it->hotcues.append({hotcue, query.value(3).toString()});
+            }
+        }
+        for (const auto& pair : mixxx::stempair::loadPairs(db)) {
+            partners.insert(pair.stem.id, pair.original.id);
+            partners.insert(pair.original.id, pair.stem.id);
+        }
+    }
+    QStringList lines;
+    QStringList stuckLines;
+    QList<QPair<TrackId, QSet<int>>> todo;
+    int markers = 0;
+    for (auto it = songs.constBegin(); it != songs.constEnd(); ++it) {
+        const Song& song = it.value();
+        const auto partner = songs.constFind(partners.value(it.key()));
+        const QSet<int> alsoTaken = partner != songs.constEnd() ? partner->taken : QSet<int>();
+        const cs::Plan plan = cs::plan(song.hotcues, song.taken, alsoTaken);
+        if (plan.stuck > 0) {
+            stuckLines.append(song.name + tr(": %n chorus marker(s) stay, no free pad from 9 up",
+                                                  "",
+                                                  plan.stuck));
+        }
+        if (plan.moves.isEmpty()) {
+            continue;
+        }
+        QStringList moves;
+        for (const cs::Move& move : plan.moves) {
+            moves.append(tr("%1 -> %2").arg(move.from + 1).arg(move.to + 1));
+        }
+        lines.append(song.name + QStringLiteral(": ") + moves.join(QStringLiteral(", ")));
+        markers += static_cast<int>(plan.moves.size());
+        todo.append({it.key(), alsoTaken});
+    }
+    if (todo.isEmpty()) {
+        QMessageBox::information(pParent,
+                title,
+                tr("No chorus marker on pads 2-8 - nothing to move."));
+        return;
+    }
+    lines.sort(Qt::CaseInsensitive);
+    stuckLines.sort(Qt::CaseInsensitive);
+    const QString intro =
+            tr("%1 chorus marker(s) in %2 song(s) move from pads 2-8 to the first free pad from "
+               "9 up (past 16 when 9-16 are full), so pads 2-8 stay free for loops. Same "
+               "position, colour and name - the ONE and the bar grid don't change. Pad 1, "
+               "plain hotcues, loops and other markers stay where they are. Each line: the "
+               "song, old pad -> new pad.")
+                    .arg(markers)
+                    .arg(todo.size());
+    if (!confirmPreview(pParent,
+                title,
+                intro,
+                lines + stuckLines,
+                tr("Move %n chorus marker(s)", "", markers))) {
+        return;
+    }
+    QProgressDialog progress(tr("Moving chorus markers..."),
+            tr("Stop"),
+            0,
+            static_cast<int>(todo.size()),
+            pParent);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    int moved = 0;
+    int songsChanged = 0;
+    int done = 0;
+    for (const auto& [trackId, alsoTaken] : std::as_const(todo)) {
+        if (progress.wasCanceled()) {
+            break;
+        }
+        if ((done++ % 25) == 0) {
+            progress.setValue(done);
+            QCoreApplication::processEvents();
+        }
+        // Through the Track object (decks see it at once, Mixxx saves the cues);
+        // the plan is made again on the live track.
+        const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(trackId);
+        if (!pTrack) {
+            continue;
+        }
+        const cs::Plan result = cs::applyToTrack(*pTrack, alsoTaken);
+        if (!result.moves.isEmpty()) {
+            moved += static_cast<int>(result.moves.size());
+            ++songsChanged;
+        }
+    }
+    progress.setValue(static_cast<int>(todo.size()));
+    qInfo() << "Move chorus markers:" << moved << "moved in" << songsChanged << "songs";
+    QMessageBox::information(pParent,
+            title,
+            tr("%1 chorus marker(s) moved to pads 9+ in %2 song(s).")
+                    .arg(moved)
+                    .arg(songsChanged));
 }
 
 void Library::slotSyncStemPairs() {
