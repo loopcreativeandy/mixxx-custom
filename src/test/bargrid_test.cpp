@@ -1655,6 +1655,36 @@ TEST(BarGridTest, EnergyMarkersAndNoPhrase) {
     EXPECT_EQ(kEnergyUpColor, pPad->getColor());
 }
 
+// ANDY'S WISH (2026-12-21, note): "if I have a marker that is a chorus marker and
+// I click on the one then it should become a phrase marker and not a chorus
+// marker anymore" (Tagging pads 4-6 make new cues chorus markers automatically).
+TEST(BarGridTest, OneOnAChorusMarkerMakesItAPhraseMarker) {
+    // cue menu click / type key 1 on a chorus marker: phrase marker, chorus gone
+    const CuePointer pChorus = cue(4, beatPos(8), markedLabel(MarkerKind::Chorus, "x"));
+    ASSERT_TRUE(toggleMarker(pChorus.get(), MarkerKind::Phrase, kNoTypeColor));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::Phrase}), markerKindsOf(pChorus->getLabel()));
+    EXPECT_EQ(QStringLiteral("x"), plainLabel(pChorus->getLabel()));
+    EXPECT_EQ(kPhraseColor, pChorus->getColor());
+    EXPECT_TRUE(marksPhrase(pChorus->getLabel()));
+    const CuePointer pKeyed = cue(5, beatPos(16), markedLabel(MarkerKind::Chorus, QString()));
+    EXPECT_EQ(TypeKeyResult::Typed, applyTypeKey(pKeyed.get(), Qt::Key_1, kNoTypeColor));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::Phrase}), markerKindsOf(pKeyed->getLabel()));
+    // other types stay, only the chorus is swapped
+    const CuePointer pMulti = cue(6, beatPos(24),
+            markedLabel(QList<MarkerKind>{MarkerKind::Chorus, MarkerKind::KeyChange}, QString()));
+    toggleMarker(pMulti.get(), MarkerKind::Phrase, kNoTypeColor);
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::KeyChange, MarkerKind::Phrase}),
+            markerKindsOf(pMulti->getLabel()));
+    // an unchecked auto chorus he corrects to a phrase marker is checked
+    const CuePointer pAuto = cue(9, beatPos(32), autoMarkerLabel(MarkerKind::Chorus, QString()));
+    toggleMarker(pAuto.get(), MarkerKind::Phrase, kNoTypeColor);
+    EXPECT_FALSE(isUnchecked(*pAuto));
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::Phrase}), markerKindsOf(pAuto->getLabel()));
+    // C still adds a chorus to a phrase marker (Phrase is then implied)
+    toggleMarker(pAuto.get(), MarkerKind::Chorus, kNoTypeColor);
+    EXPECT_EQ(QList<MarkerKind>({MarkerKind::Chorus}), markerKindsOf(pAuto->getLabel()));
+}
+
 // Energy markers one-off recolour: only colours the OLD rules gave.
 TEST(BarGridTest, EnergyMarkerRecolour) {
     const RgbColor oldBlue(0x0044FF);

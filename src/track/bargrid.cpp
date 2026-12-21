@@ -463,6 +463,7 @@ bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
         // ⊘ needs a type it switches off (Ⓓ Ⓥ ↗ ↘ Ⓒ Ⓢ); ❶ IS the phrase marker.
         return false;
     }
+    bool replacedChorus = false;
     if (kinds.contains(kind)) {
         kinds.removeAll(kind);
     } else {
@@ -470,6 +471,9 @@ bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
         // ❶ and ⊘ contradict each other: the newer one wins.
         if (kind == MarkerKind::Phrase) {
             kinds.removeAll(MarkerKind::NoPhrase);
+            // Andy 2026-12-21: ❶ on a chorus marker makes it a phrase marker -
+            // the chorus goes (it would swallow the ❶, Tagging pads 4-6 guess Ⓒ).
+            replacedChorus = kinds.removeAll(MarkerKind::Chorus) > 0;
         }
         if (kind == MarkerKind::NoPhrase) {
             kinds.removeAll(MarkerKind::Phrase);
@@ -479,7 +483,8 @@ bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor) {
     const QString marked = markedLabel(kinds, plainLabel(label));
     // An unchecked auto marker (typed already) that still has a type stays
     // unchecked; typing a plain unchecked cue checks it (A4).
-    pCue->setLabel(unchecked && previous != MarkerKind::None && !kinds.isEmpty()
+    pCue->setLabel(unchecked && previous != MarkerKind::None && !kinds.isEmpty() &&
+                            !replacedChorus
                     ? uncheckedLabel(marked)
                     : marked);
     const MarkerKind primary = markerKindOf(pCue->getLabel());
