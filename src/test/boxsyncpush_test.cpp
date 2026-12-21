@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QNetworkReply>
 #include <QPushButton>
 #include <QUrlQuery>
 #include <QTcpServer>
@@ -421,6 +422,83 @@ TEST_F(BoxSyncPushFlowTest, FailedPushStopsBeforeThePull) {
     EXPECT_EQ(ids, outboxIds()); // nothing lost, nothing archived
     EXPECT_FALSE(QFile::exists(te::archiveFilePath(settingsPath(), QDate::currentDate())));
     EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
+    EXPECT_EQ(2, sync.unsyncedCount());
+}
+
+// CP209 ANDY'S WISH (2026-12-21, push stuck on a weak network, dialog said "HTTP 200"):
+// "show the real error instead of HTTP 200" - and when sending fails, ask: download
+// anyway, but don't overwrite the songs where I changed something.
+TEST(BoxSyncPushErrorTest, ShowsTheRealErrorNotHttp200) {
+    // The screenshot case: the box answered 200, then the reply stalled (transfer timeout).
+    const QString stalled = boxsync::pushErrorText(
+            200, QNetworkReply::OperationCanceledError, QStringLiteral("Operation canceled"));
+    EXPECT_NE(QStringLiteral("HTTP 200"), stalled);
+    EXPECT_TRUE(stalled.contains(QStringLiteral("stuck"))) << stalled.toStdString();
+    EXPECT_TRUE(stalled.contains(QStringLiteral("2 minutes"))) << stalled.toStdString();
+    // No answer at all, timed out.
+    EXPECT_TRUE(boxsync::pushErrorText(0, QNetworkReply::OperationCanceledError, QString())
+                        .startsWith(QStringLiteral("no answer from the box")));
+    // Any other network error: Qt's own words (+ the status when there was one).
+    EXPECT_EQ(QStringLiteral("Connection closed"),
+            boxsync::pushErrorText(
+                    0, QNetworkReply::RemoteHostClosedError, QStringLiteral("Connection closed")));
+    EXPECT_EQ(QStringLiteral("Server error (HTTP 500)"),
+            boxsync::pushErrorText(500,
+                    QNetworkReply::InternalServerError,
+                    QStringLiteral("Server error")));
+    EXPECT_TRUE(boxsync::pushErrorText(404, QNetworkReply::ContentNotFoundError, QString())
+                        .contains(QStringLiteral("/api/edits")));
+}
+
+TEST_F(BoxSyncPushFlowTest, FailedPushOffersDownloadAnywayAndKeepsEditedSongs) {
+    const QStringList ids = writeOutbox(); // songs A and B have edits waiting
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            return {500, QJsonObject{{"error", "boom"}}};
+        }
+        if (r.path == QStringLiteral("/api/changes")) {
+            // the box changed song A elsewhere - A has an unsent edit here
+            const QJsonObject song{{"id", 7},
+                    {"rev", 5},
+                    {"comment", "Box!"},
+                    {"files",
+                            QJsonArray{QJsonObject{{"id", 70},
+                                    {"relpath", "2026/a.mp3"},
+                                    {"missing", 0},
+                                    {"size", 1}}}}};
+            return {200, QJsonObject{{"rev", 5}, {"songs", QJsonArray{song}}, {"more", false}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pAnyway = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&pAnyway] {
+                pAnyway = visibleButton(QStringLiteral("Download anyway"));
+                return pAnyway != nullptr;
+            },
+            10000));
+    EXPECT_NE(nullptr, visibleButton(QStringLiteral("Close"))); // or stop here, as before
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/changes"))); // asks first
+    pAnyway->click();
+    // the usual pull question follows; even "Load" must leave the edited song alone
+    QPushButton* pLoad = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&pLoad] {
+                pLoad = visibleButton(QStringLiteral("Load"));
+                return pLoad != nullptr;
+            },
+            10000));
+    pLoad->click();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(200);
+    EXPECT_TRUE(box.paths().contains(QStringLiteral("/api/changes")));
+    EXPECT_TRUE(box.paths().contains(QStringLiteral("/api/sidefiles")));
+    EXPECT_EQ(1, box.paths().count(QStringLiteral("/api/edits"))); // not sent again
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment()); // the edited song keeps its version
+    EXPECT_EQ(ids, outboxIds()); // the edits wait for the next sync
     EXPECT_EQ(2, sync.unsyncedCount());
 }
 

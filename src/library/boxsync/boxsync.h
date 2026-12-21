@@ -81,6 +81,12 @@ void collectPushResults(const QJsonObject& answer,
         const QStringList& sentIds,
         PushOutcome* pOutcome);
 
+/// CP209 (Andy: "show the real error instead of HTTP 200"): why a push batch
+/// failed, in words. httpStatus 0 = no answer at all; networkError is a
+/// QNetworkReply::NetworkError. A 200 with a network error = the box took the
+/// edits but its answer never arrived completely (the 2-minute transfer timeout).
+QString pushErrorText(int httpStatus, int networkError, const QString& errorString);
+
 /// CP169 (Andy 2026-12-05, note C2 "echoes"): the box revisions our own confirmed
 /// edits made (result "rev" - the box only sends it when the song row changed).
 QSet<qint64> ownRevsOf(const PushOutcome& outcome);
@@ -423,6 +429,11 @@ class BoxSync : public QObject {
     QString m_laptopProblem;         // CP156: why laptop changes could not be queued
     int m_pushArchived = 0;
     bool m_pushArchiveFailed = false;
+    // CP209 (Andy): a failed push offers "Download anyway"; edited songs keep their version.
+    bool m_pushFailed = false;    // the Failed state came from the push (button offered)
+    bool m_pullWithoutPush = false; // Andy chose "Download anyway"
+    QString m_pushError;          // the real reason, for the summary
+    int m_pushUnsent = 0;         // edits that stay in the outbox
     // CP153 pull choice
     bool m_pullTags = true;
     int m_pullTagSongs = 0;   // changed songs with a local file

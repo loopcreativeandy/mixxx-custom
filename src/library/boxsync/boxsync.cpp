@@ -451,6 +451,29 @@ void boxsync::collectPushResults(const QJsonObject& answer,
     }
 }
 
+QString boxsync::pushErrorText(int httpStatus, int networkError, const QString& errorString) {
+    const auto error = static_cast<QNetworkReply::NetworkError>(networkError);
+    if (httpStatus == 404) {
+        return QObject::tr("the box server is too old for tag edits (no /api/edits)");
+    }
+    const bool stalled = error == QNetworkReply::OperationCanceledError ||
+            error == QNetworkReply::TimeoutError;
+    if (stalled) {
+        return httpStatus == 200
+                ? QObject::tr("the box took them (HTTP 200), but its answer got stuck on "
+                              "the way back and nothing more arrived for %1 minutes - a "
+                              "weak network?")
+                          .arg(kPushTimeoutMs / 60000)
+                : QObject::tr("no answer from the box for %1 minutes - a weak network?")
+                          .arg(kPushTimeoutMs / 60000);
+    }
+    if (error != QNetworkReply::NoError) {
+        return httpStatus > 0 ? QObject::tr("%1 (HTTP %2)").arg(errorString).arg(httpStatus)
+                              : errorString;
+    }
+    return QObject::tr("HTTP %1").arg(httpStatus);
+}
+
 QSet<qint64> boxsync::ownRevsOf(const PushOutcome& outcome) {
     QSet<qint64> revs;
     for (const QJsonObject& result : outcome.confirmed) {
@@ -856,6 +879,10 @@ void BoxSync::start() {
     m_pushIndex = 0;
     m_push = boxsync::PushOutcome{};
     m_pushNoRelpath = 0;
+    m_pushFailed = false;
+    m_pullWithoutPush = false;
+    m_pushError.clear();
+    m_pushUnsent = 0;
     m_bpmKeyQueued = 0;
     m_bpmKeyAdjusted = 0;
     m_bpmKeyBaselineCreated = false;
@@ -1214,11 +1241,10 @@ void BoxSync::pushNextBatch() {
         const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray data = pReply->readAll();
         if (pReply->error() != QNetworkReply::NoError || status != 200) {
-            const QString error = status == 404
-                    ? tr("the box server is too old for tag edits (no /api/edits)")
-                    : (status > 0 ? tr("HTTP %1").arg(status) : pReply->errorString());
-            kLogger.warning() << "push failed:" << status << pReply->errorString()
-                              << QString::fromUtf8(data.left(300));
+            const QString error = boxsync::pushErrorText(
+                    status, static_cast<int>(pReply->error()), pReply->errorString());
+            kLogger.warning() << "push failed:" << status << pReply->error()
+                              << pReply->errorString() << QString::fromUtf8(data.left(300));
             finishPush(error);
             return;
         }
@@ -1304,14 +1330,20 @@ void BoxSync::finishPush(const QString& error) {
     if (!error.isEmpty()) {
         const int left = static_cast<int>(m_pushQueue.size() - m_push.confirmed.size());
         // Andy 2026-12-03: push first, pull only after the box took the edits.
+        // CP209 (Andy): ...unless he says "Download anyway" - songs with an edit
+        // still in the outbox keep their version (m_pendingEditPaths guards the pull).
+        m_pushFailed = true;
+        m_pushError = error;
+        m_pushUnsent = left;
         setState(State::Failed,
                 tr("Could not send your tag edits to the box: %1.").arg(error) + QChar('\n') +
                         tr("%n edit(s) confirmed before that.", "", m_push.confirmed.size()) +
                         QChar(' ') +
-                        tr("%n edit(s) stay in the outbox for the next sync; nothing was "
-                           "loaded from the box.",
-                                "",
-                                left));
+                        tr("%n edit(s) stay in the outbox for the next sync.", "", left) +
+                        QStringLiteral("\n\n") +
+                        tr("Download from the box anyway? Songs you edited keep your "
+                           "version; new songs, tags of other songs, side files and "
+                           "playlists still come."));
         updateSummaryDetail();
         showDialog();
         return;
@@ -1848,7 +1880,14 @@ void BoxSync::planPull() {
         totalBytes += std::max<qint64>(dl.size, 0);
     }
     QString message;
-    if (!m_pushQueue.isEmpty()) {
+    if (m_pullWithoutPush) {
+        // CP209: "Download anyway" after a failed push.
+        message = tr("This computer → box: %n edit(s) NOT sent, kept for the next sync "
+                     "(those songs keep your version).",
+                          "",
+                          m_pushUnsent) +
+                QChar('\n');
+    } else if (!m_pushQueue.isEmpty()) {
         message = tr("This computer → box: %n tag edit(s) sent.", "", m_push.confirmed.size()) +
                 QChar('\n');
     }
@@ -1994,6 +2033,14 @@ void BoxSync::applyBatch() {
 }
 
 void BoxSync::acceptDownloads() {
+    if (m_state == State::Failed && m_pushFailed) {
+        // CP209 "Download anyway": the edits stay in the outbox, the pull goes on.
+        m_pushFailed = false;
+        m_pullWithoutPush = true;
+        kLogger.info() << "push failed, Andy chose to download anyway";
+        fetchBoxBpms();
+        return;
+    }
     if (m_state == State::AwaitingPullChoice) {
         m_installController =
                 m_controllerOffer && m_pControllerCheck && m_pControllerCheck->isChecked();
@@ -2678,13 +2725,21 @@ void BoxSync::finish() {
     if (m_pushNoRelpath > 0) {
         toBox << tr("%n edit(s) not sent: the file is outside library_root", "", m_pushNoRelpath);
     }
+    if (m_pullWithoutPush) {
+        // CP209: downloaded anyway - say what did NOT go out, and why.
+        toBox << tr("%n edit(s) NOT sent (%1), kept for the next sync; those songs were "
+                    "not overwritten from the box",
+                         "",
+                         m_pushUnsent)
+                         .arg(m_pushError);
+    }
     // CP154: BPM/key ride in the same outbox (counted in the lines above as well).
-    if (m_bpmKeyAdjusted > 0) {
+    if (m_bpmKeyAdjusted > 0 && !m_pullWithoutPush) {
         toBox << tr("%n song(s) with a BPM/key you changed sent along (box: database + MP3)",
                 "",
                 m_bpmKeyAdjusted);
     }
-    if (m_bpmKeyQueued > m_bpmKeyAdjusted) {
+    if (m_bpmKeyQueued > m_bpmKeyAdjusted && !m_pullWithoutPush) {
         toBox << tr("%n Mixxx analysis value(s) sent along (box: database only, lower confidence)",
                 "",
                 m_bpmKeyQueued - m_bpmKeyAdjusted);
@@ -3050,10 +3105,15 @@ void BoxSync::updateUi() {
             m_pDetailLabel->clear(); // (upload question: the label lists the files)
         }
         m_pRetryButton->setVisible(m_state == State::Unreachable || m_state == State::Failed);
-        m_pDownloadButton->setVisible(awaiting);
-        m_pDownloadButton->setText(m_state == State::AwaitingUploadConsent
-                        ? tr("Upload")
-                        : (m_state == State::AwaitingPullChoice ? tr("Load") : tr("Download")));
+        const bool pushFailed = m_state == State::Failed && m_pushFailed;
+        m_pDownloadButton->setVisible(awaiting || pushFailed);
+        m_pDownloadButton->setText(pushFailed
+                        ? tr("Download anyway")
+                        : (m_state == State::AwaitingUploadConsent
+                                          ? tr("Upload")
+                                          : (m_state == State::AwaitingPullChoice
+                                                            ? tr("Load")
+                                                            : tr("Download"))));
         // CP196: a controller-only question shows just the controller tick box.
         const bool pullRows = m_state == State::AwaitingPullChoice &&
                 (m_pullTagSongs > 0 || !m_downloads.isEmpty());
