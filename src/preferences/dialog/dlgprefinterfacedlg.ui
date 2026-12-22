@@ -255,6 +255,19 @@
          </widget>
         </item>
         <item>
+         <widget class="QRadioButton" name="radioButtonTooltipsKeyOnly">
+          <property name="toolTip">
+           <string>Only the deck's key label and key up/down buttons. Hold Ctrl to see any other skin or library tool tip.</string>
+          </property>
+          <property name="text">
+           <string>Key only</string>
+          </property>
+          <attribute name="buttonGroup">
+           <string notr="true">buttonGroupTooltips</string>
+          </attribute>
+         </widget>
+        </item>
+        <item>
          <widget class="QRadioButton" name="radioButtonTooltipsLibrary">
           <property name="text">
            <string>Library only</string>
@@ -324,6 +337,7 @@
   <tabstop>checkBoxStartFullScreen</tabstop>
   <tabstop>checkBoxHideMenuBar</tabstop>
   <tabstop>radioButtonTooltipsOff</tabstop>
+  <tabstop>radioButtonTooltipsKeyOnly</tabstop>
   <tabstop>radioButtonTooltipsLibrary</tabstop>
   <tabstop>radioButtonTooltipsLibraryAndSkin</tabstop>
   <tabstop>multiSamplingComboBox</tabstop>

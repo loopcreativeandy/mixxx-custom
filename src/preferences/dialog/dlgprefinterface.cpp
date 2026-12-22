@@ -385,6 +385,8 @@ void DlgPrefInterface::slotSetTooltips() {
     m_tooltipMode = mixxx::preferences::Tooltips::On;
     if (radioButtonTooltipsOff->isChecked()) {
         m_tooltipMode = mixxx::preferences::Tooltips::Off;
+    } else if (radioButtonTooltipsKeyOnly->isChecked()) {
+        m_tooltipMode = mixxx::preferences::Tooltips::KeyOnly;
     } else if (radioButtonTooltipsLibrary->isChecked()) {
         m_tooltipMode = mixxx::preferences::Tooltips::OnlyInLibrary;
     }
@@ -540,6 +542,9 @@ void DlgPrefInterface::loadTooltipPreferenceFromConfig() {
     switch (tooltipMode) {
     case mixxx::preferences::Tooltips::Off:
         radioButtonTooltipsOff->setChecked(true);
+        break;
+    case mixxx::preferences::Tooltips::KeyOnly:
+        radioButtonTooltipsKeyOnly->setChecked(true);
         break;
     case mixxx::preferences::Tooltips::OnlyInLibrary:
         radioButtonTooltipsLibrary->setChecked(true);

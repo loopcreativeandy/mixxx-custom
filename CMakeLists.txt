@@ -1769,6 +1769,7 @@ add_library(
   src/widget/wfindonwebmenu.cpp
   src/widget/whotcuebutton.cpp
   src/widget/wimagestore.cpp
+  src/widget/tooltipmode.cpp
   src/widget/wkey.cpp
   src/widget/wknob.cpp
   src/widget/wknobcomposed.cpp
@@ -2891,6 +2892,7 @@ if(BUILD_TESTING)
     src/test/uuid_test.cpp
     src/test/wbatterytest.cpp
     src/test/wpushbutton_test.cpp
+    src/test/tooltipmode_test.cpp
     src/test/crowdratingsession_test.cpp
     src/test/trackeditlog_test.cpp
     src/test/tagedit_test.cpp

@@ -19,6 +19,9 @@ enum class Tooltips {
     Off = 0,
     On = 1,
     OnlyInLibrary = 2,
+    // andy-custom CP211. Official Mixxx shares the config file and treats an
+    // unknown value as Off.
+    KeyOnly = 3,
 };
 Q_ENUM_NS(Tooltips);
 

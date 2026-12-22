@@ -71,6 +71,7 @@
 #include "waveform/sharedglcontext.h"
 #include "waveform/visualsmanager.h"
 #include "waveform/waveformwidgetfactory.h"
+#include "widget/tooltipmode.h"
 #include "widget/wglwidget.h"
 #include "widget/wmainmenubar.h"
 
@@ -1737,18 +1738,7 @@ bool MixxxMainWindow::eventFilter(QObject* obj, QEvent* event) {
                 QLatin1String(activeWindow->metaObject()->className()) !=
                         "DlgPreferences") {
             // return true for no tool tips
-            switch (m_toolTipsCfg) {
-            case mixxx::preferences::Tooltips::OnlyInLibrary:
-                if (dynamic_cast<WBaseWidget*>(obj) != nullptr) {
-                    return true;
-                }
-                break;
-            case mixxx::preferences::Tooltips::On:
-                break;
-            case mixxx::preferences::Tooltips::Off:
-                return true;
-            default:
-                DEBUG_ASSERT(!"m_toolTipsCfg value unknown");
+            if (tooltipmode::isSuppressed(m_toolTipsCfg, obj)) {
                 return true;
             }
         }

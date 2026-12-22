@@ -6,6 +6,7 @@
 #include "moc_wkey.cpp"
 #include "skin/legacy/skincontext.h"
 #include "track/keyutils.h"
+#include "widget/tooltipmode.h"
 
 namespace {
 
@@ -93,6 +94,10 @@ void WKey::setup(const QDomNode& node, const SkinContext& context) {
     m_displayCents = context.selectBool(node, "DisplayCents", false);
     m_displayKey = context.selectBool(node, "DisplayKey", true);
     m_displayOffset = context.selectBool(node, "DisplayOffset", false);
+    if (m_displayOffset) {
+        // andy-custom CP211: this label has the live key tooltip (CP73)
+        tooltipmode::markAsKeyTooltip(this);
+    }
 }
 
 KeyUtils::KeyNotation WKey::compactNotation() const {

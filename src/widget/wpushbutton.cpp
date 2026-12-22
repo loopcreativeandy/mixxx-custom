@@ -16,6 +16,7 @@
 #include "skin/legacy/skincontext.h"
 #include "util/debug.h"
 #include "widget/controlwidgetconnection.h"
+#include "widget/tooltipmode.h"
 #include "widget/wpixmapstore.h"
 
 WPushButton::WPushButton(QWidget* pParent)
@@ -245,6 +246,7 @@ void WPushButton::setup(const QDomNode& node, const SkinContext& context) {
     const QString keyTooltipGroup = context.selectString(node, "KeyTooltipGroup");
     if (stepsOk && keyTooltipSteps != 0 && !keyTooltipGroup.isEmpty()) {
         m_keyTooltipSteps = keyTooltipSteps;
+        tooltipmode::markAsKeyTooltip(this); // andy-custom CP211
         // commonWidgetSetup already installed the static TooltipId text
         m_keyTooltipBase = baseTooltip();
         m_pKeyTooltipKey = std::make_unique<ControlProxy>(keyTooltipGroup,

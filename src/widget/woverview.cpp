@@ -28,6 +28,7 @@
 #include "waveform/waveform.h"
 #include "waveform/waveformwidgetfactory.h"
 #include "widget/controlwidgetconnection.h"
+#include "widget/tooltipmode.h"
 #include "wskincolor.h"
 #include "track/bargrid.h"
 #include "library/crowdrating/crowdratingstore.h"
@@ -577,7 +578,17 @@ void WOverview::mouseMoveEvent(QMouseEvent* e) {
     // andy-custom CP205: event + date of the crowd rating under the mouse.
     if (!m_pHoveredMark) {
         const QString tip = crowdRatingTooltipAt(e->pos());
-        if (!tip.isEmpty()) {
+        // CP211: this one doesn't come as a QEvent::ToolTip, so the filter in
+        // MixxxMainWindow can't stop it. Ctrl shows it anyway, like there.
+        const bool showTip = !tip.isEmpty() &&
+                (e->modifiers().testFlag(Qt::ControlModifier) ||
+                        !tooltipmode::isSuppressed(
+                                m_pConfig->getValue(
+                                        ConfigKey(QStringLiteral("[Controls]"),
+                                                QStringLiteral("Tooltips")),
+                                        mixxx::preferences::Tooltips::On),
+                                this));
+        if (showTip) {
             QToolTip::showText(e->globalPosition().toPoint(), tip, this);
         } else if (QToolTip::isVisible()) {
             QToolTip::hideText();
