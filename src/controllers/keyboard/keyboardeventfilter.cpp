@@ -4,6 +4,7 @@
 
 #include <QEvent>
 #include <QKeyEvent>
+#include <QRegularExpression>
 #include <QtDebug>
 
 #include "moc_keyboardeventfilter.cpp"
@@ -212,6 +213,18 @@ void KeyboardEventFilter::setKeyboardConfig(ConfigObject<ConfigValueKbd>* pKbdCo
     // ConfigKey. This allows a key sequence to trigger multiple controls in
     // Mixxx.
     m_keySequenceToControlHash = pKbdConfigObject->transpose();
+    // andy-custom CP212: the hotcue keys do the same as a mouse click on the
+    // hotcue button. Done here so custom keyboard mappings get it too.
+    static const QRegularExpression kHotcueActivate(
+            QStringLiteral("^hotcue_(\\d+)_activate$"));
+    for (auto it = m_keySequenceToControlHash.begin();
+            it != m_keySequenceToControlHash.end();
+            ++it) {
+        const QRegularExpressionMatch match = kHotcueActivate.match(it.value().item);
+        if (match.hasMatch()) {
+            it.value().item = QStringLiteral("hotcue_%1_andy_click").arg(match.captured(1));
+        }
+    }
     m_pKbdConfigObject = pKbdConfigObject;
 }
 

@@ -233,6 +233,27 @@ Off = stock Mixxx: pressing play or a hotcue with quantize on also matches the b
         </property>
        </widget>
       </item>
+      <item row="9" column="0">
+       <widget class="QLabel" name="labelHotcueClickPreview">
+        <property name="text">
+         <string>Hotcues</string>
+        </property>
+        <property name="buddy">
+         <cstring>checkBoxHotcueClickPreview</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="9" column="1" colspan="2">
+       <widget class="QCheckBox" name="checkBoxHotcueClickPreview">
+        <property name="toolTip">
+         <string>Off: on a stopped deck, clicking a hotcue or pressing its key only jumps there, nothing is heard.
+On = stock Mixxx: the hotcue plays as long as the mouse button or key is held, also into the main mix.</string>
+        </property>
+        <property name="text">
+         <string>Play hotcues while held when the deck is stopped (mouse and keyboard)</string>
+        </property>
+       </widget>
+      </item>
      </layout>
     </widget>
    </item>
@@ -712,6 +733,7 @@ Off = stock Mixxx: pressing play or a hotcue with quantize on also matches the b
   <tabstop>checkBoxCloneDeckOnLoadDoubleTap</tabstop>
   <tabstop>checkBoxZoukKeyMatchOnLoad</tabstop>
   <tabstop>checkBoxQuantizePhaseSyncOnly</tabstop>
+  <tabstop>checkBoxHotcueClickPreview</tabstop>
   <tabstop>ComboBoxRateRange</tabstop>
   <tabstop>checkBoxInvertSpeedSlider</tabstop>
   <tabstop>checkBoxResetPitch</tabstop>

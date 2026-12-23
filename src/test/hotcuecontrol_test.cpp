@@ -1,7 +1,15 @@
+#include <QDomDocument>
+#include <QKeyEvent>
+#include <QTest>
+
+#include "control/controlpushbutton.h"
+#include "controllers/keyboard/keyboardeventfilter.h"
 #include "engine/controls/cuecontrol.h"
+#include "skin/legacy/skincontext.h"
 #include "test/signalpathtest.h"
 #include "track/antiloop.h"
 #include "track/bargrid.h"
+#include "widget/whotcuebutton.h"
 
 namespace {
 mixxx::audio::FrameDiff_t getBeatLengthFrames(TrackPointer pTrack) {
@@ -1678,6 +1686,199 @@ TEST_F(HotcueControlTest, AntiLoopSkipsWhenArmed) {
         ProcessBuffer();
     }
     EXPECT_LT(currentFramePosition(), kEnd);
+}
+
+// andy-custom CP212. Andy's wish: clicking a hotcue button with the mouse jumps
+// there without being audible, like on the controller; holding the button must
+// never preview the hotcue into the main mix. A playing deck jumps right away.
+class HotcueMouseClickTest : public HotcueControlTest {
+  protected:
+    void SetUp() override {
+        HotcueControlTest::SetUp();
+        m_pQuantizeEnabled->set(0);
+        QDomDocument doc;
+        ASSERT_TRUE(doc.setContent(QStringLiteral(
+                "<HotcueButton><Hotcue>1</Hotcue>"
+                "<NumberStates>3</NumberStates></HotcueButton>")));
+        SkinContext context(config(), QStringLiteral("test"));
+        m_pButton = std::make_unique<WHotcueButton>(nullptr, m_sGroup1);
+        m_pButton->setup(doc.documentElement(), context);
+    }
+
+    void press() {
+        QTest::mousePress(m_pButton.get(), Qt::LeftButton);
+        ProcessBuffer();
+    }
+
+    void release() {
+        QTest::mouseRelease(m_pButton.get(), Qt::LeftButton);
+        ProcessBuffer();
+    }
+
+    // WWidget needs this control
+    ControlPushButton m_touchShift = ControlPushButton(ConfigKey(
+            QStringLiteral("[Controls]"), QStringLiteral("touch_shift")));
+    std::unique_ptr<WHotcueButton> m_pButton;
+};
+
+TEST_F(HotcueMouseClickTest, StoppedDeckJumpsAndStaysSilentWhileHeld) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    constexpr auto kCue = mixxx::audio::FramePos(100000);
+    pTrack->createAndAddCue(mixxx::CueType::HotCue, 0, kCue, mixxx::audio::kInvalidFramePos);
+    ProcessBuffer();
+    setCurrentFramePosition(mixxx::audio::FramePos(20000));
+
+    press();
+    EXPECT_FALSE(m_pPlay->toBool());
+    for (int i = 0; i < 10; ++i) {
+        ProcessBuffer(); // button held
+    }
+    EXPECT_FALSE(m_pPlay->toBool());
+    EXPECT_DOUBLE_EQ(kCue.value(), currentFramePosition().value());
+
+    release();
+    EXPECT_FALSE(m_pPlay->toBool());
+    EXPECT_DOUBLE_EQ(kCue.value(), currentFramePosition().value());
+}
+
+TEST_F(HotcueMouseClickTest, StoppedDeckLoopHotcueJumpsAndSwitchesLoopOn) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    constexpr auto kStart = mixxx::audio::FramePos(100000);
+    constexpr auto kEnd = mixxx::audio::FramePos(188200);
+    pTrack->createAndAddCue(mixxx::CueType::Loop, 0, kStart, kEnd);
+    ProcessBuffer();
+    setCurrentFramePosition(mixxx::audio::FramePos(250000)); // behind the loop
+
+    // The second click jumps again and must not switch the loop off.
+    for (int click = 0; click < 2; ++click) {
+        press();
+        EXPECT_FALSE(m_pPlay->toBool());
+        release();
+        EXPECT_FALSE(m_pPlay->toBool());
+        EXPECT_DOUBLE_EQ(kStart.value(), currentFramePosition().value());
+        EXPECT_TRUE(m_pLoopEnabled->toBool());
+        EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active),
+                m_pHotcue1Status->get());
+    }
+}
+
+// Andy's wish: the keyboard hotcue keys behave the same as the mouse, for consistency.
+TEST_F(HotcueMouseClickTest, KeyboardKeyJumpsAndStaysSilentWhileHeld) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    constexpr auto kCue = mixxx::audio::FramePos(100000);
+    pTrack->createAndAddCue(mixxx::CueType::HotCue, 0, kCue, mixxx::audio::kInvalidFramePos);
+    ProcessBuffer();
+    setCurrentFramePosition(mixxx::audio::FramePos(20000));
+
+    ConfigObject<ConfigValueKbd> kbdConfig(getTestDataDir().filePath(QStringLiteral("cp212.kbd.cfg")));
+    kbdConfig.set(ConfigKey(m_sGroup1, QStringLiteral("hotcue_1_activate")),
+            ConfigValueKbd(QKeySequence(Qt::Key_Y)));
+    KeyboardEventFilter filter(&kbdConfig);
+    QKeyEvent keyPress(QEvent::KeyPress, Qt::Key_Y, Qt::NoModifier, 29, 0, 0);
+    QKeyEvent keyRelease(QEvent::KeyRelease, Qt::Key_Y, Qt::NoModifier, 29, 0, 0);
+
+    EXPECT_TRUE(filter.eventFilter(nullptr, &keyPress));
+    for (int i = 0; i < 10; ++i) {
+        ProcessBuffer(); // key held
+    }
+    EXPECT_FALSE(m_pPlay->toBool());
+    EXPECT_DOUBLE_EQ(kCue.value(), currentFramePosition().value());
+    EXPECT_TRUE(filter.eventFilter(nullptr, &keyRelease));
+    ProcessBuffer();
+    EXPECT_FALSE(m_pPlay->toBool());
+
+    // The setting brings the stock behaviour back for the keys as well.
+    ControlObject::set(ConfigKey(QStringLiteral("[Controls]"),
+                               QStringLiteral("hotcue_click_preview")),
+            1.0);
+    EXPECT_TRUE(filter.eventFilter(nullptr, &keyPress));
+    ProcessBuffer();
+    EXPECT_TRUE(m_pPlay->toBool());
+    EXPECT_TRUE(filter.eventFilter(nullptr, &keyRelease));
+    ProcessBuffer();
+    EXPECT_FALSE(m_pPlay->toBool());
+}
+
+// Andy's wish: a setting to switch back to the regular behavior.
+TEST_F(HotcueMouseClickTest, SettingBringsStockPreviewBack) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    constexpr auto kCue = mixxx::audio::FramePos(100000);
+    pTrack->createAndAddCue(mixxx::CueType::HotCue, 0, kCue, mixxx::audio::kInvalidFramePos);
+    ProcessBuffer();
+    const ConfigKey setting(QStringLiteral("[Controls]"), QStringLiteral("hotcue_click_preview"));
+    EXPECT_DOUBLE_EQ(0.0, ControlObject::get(setting)); // off by default
+    ControlObject::set(setting, 1.0);
+
+    press();
+    for (int i = 0; i < 10; ++i) {
+        ProcessBuffer();
+    }
+    EXPECT_TRUE(m_pPlay->toBool());
+    EXPECT_GT(currentFramePosition(), kCue);
+    release();
+    EXPECT_FALSE(m_pPlay->toBool());
+    EXPECT_DOUBLE_EQ(kCue.value(), currentFramePosition().value());
+
+    // Switched off while the button is held: the release still ends the preview.
+    press();
+    EXPECT_TRUE(m_pPlay->toBool());
+    ControlObject::set(setting, 0.0);
+    release();
+    EXPECT_FALSE(m_pPlay->toBool());
+}
+
+TEST_F(HotcueMouseClickTest, PlayingDeckJumpsRightAwayAndKeepsPlaying) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    constexpr auto kCue = mixxx::audio::FramePos(200000);
+    pTrack->createAndAddCue(mixxx::CueType::HotCue, 0, kCue, mixxx::audio::kInvalidFramePos);
+    ProcessBuffer();
+    m_pPlay->set(1);
+    ProcessBuffer();
+
+    press();
+    ProcessBuffer();
+    EXPECT_TRUE(m_pPlay->toBool());
+    EXPECT_NEAR(kCue.value(), currentFramePosition().value(), 5000);
+    release();
+    EXPECT_TRUE(m_pPlay->toBool());
+    EXPECT_GE(currentFramePosition().value(), kCue.value());
+}
+
+TEST_F(HotcueMouseClickTest, EmptyButtonStillSetsAHotcue) {
+    loadTestTrackWithBpm(120.0);
+    constexpr auto kHere = mixxx::audio::FramePos(50000);
+    setCurrentFramePosition(kHere);
+    // Loading may already have put the start marker on hotcue 1.
+    m_pHotcue1Clear->set(1);
+    m_pHotcue1Clear->set(0);
+    ASSERT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Empty),
+            m_pHotcue1Status->get());
+
+    press();
+    release();
+    EXPECT_FALSE(m_pPlay->toBool());
+    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Set), m_pHotcue1Status->get());
+    EXPECT_FRAMEPOS_EQ_CONTROL(kHere, m_pHotcue1Position);
+}
+
+TEST_F(HotcueMouseClickTest, AntiLoopStillArmsAndDisarms) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::Loop,
+            0,
+            mixxx::audio::FramePos(100000),
+            mixxx::audio::FramePos(200000));
+    andyantiloop::setAntiLoop(pCue.get(), true);
+    ProcessBuffer();
+    ControlProxy antiLoopState(m_sGroup1, QStringLiteral("hotcue_1_antiloop"));
+
+    press();
+    release();
+    EXPECT_DOUBLE_EQ(2.0, antiLoopState.get());
+    EXPECT_FALSE(m_pPlay->toBool());
+    press();
+    release();
+    EXPECT_DOUBLE_EQ(1.0, antiLoopState.get());
+    EXPECT_FALSE(m_pPlay->toBool());
 }
 
 TEST(AntiLoopLabelTest, MarkerRoundTrip) {

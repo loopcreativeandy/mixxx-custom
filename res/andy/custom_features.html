@@ -188,6 +188,7 @@ page (Enter = next hit).</p>
 <li><b>Auto Headphones</b> (Preferences &rarr; Mixer &rarr; &ldquo;Auto Headphones: cue silent decks automatically&rdquo;, or <code>[Master],auto_headphones</code>): the quietest loaded deck is put on the headphones automatically. Pressing a headphone button yourself wins until you press again; while the preview deck plays, nothing is auto-cued. <span class="dim">CP89&ndash;CP89d</span></li>
 <li><b>Cue before EQ</b> (<code>[Master],headphone_pre_eq</code>, APC pad row 8 #3): hear a deck in the headphones without its EQ (killed bands audible). <b>Cue without filter</b> (<code>[Master],headphone_pre_filter</code>, pad #4). Per session, not saved. <span class="dim">CP79&ndash;CP82, CP109</span></li>
 <li><b>Stem cue</b> (<code>[Master],stem_cue_1..4</code>, APC pads row 8 #5&ndash;8 in stem mode while deck 4 is empty): e.g. hear all <i>vocal</i> stems raw in the headphones even with the vocal fader down; the other stems are heard as the crowd hears them. Only affects decks on headphones. <span class="dim">CP107, CP108</span></li>
+<li><b>Clicking a hotcue never plays it.</b> On a <b>stopped</b> deck a mouse click on a hotcue button only jumps there, the deck stays stopped and silent, also while you hold the button (official Mixxx plays the hotcue while it is held, straight into the mix). A loop hotcue jumps and switches its loop on. On a playing deck the click jumps at once, as before; empty buttons still set a hotcue, anti-loops still arm. The keyboard hotcue keys do the same. Back to the official behaviour: Preferences &rarr; Decks &rarr; <i>Hotcues: Play hotcues while held when the deck is stopped</i> (off by default; <code>[Controls],hotcue_click_preview</code>). <span class="dim">CP212</span></li>
 <li>Hotcue right-click popup now opens on the correct monitor (external screens). <span class="dim">CP92</span></li>
 </ul>
 
@@ -297,7 +298,7 @@ page (Enter = next hit).</p>
 <h2>Added preferences (where to find them)</h2>
 <table border="1" cellspacing="0">
 <tr><th>Page</th><th>Setting</th></tr>
-<tr><td>Decks</td><td>Zouk mode &mdash; match key automatically when loading &middot; Quantize: only line up with other decks when this deck is synced <span class="dim">CP159</span></td></tr>
+<tr><td>Decks</td><td>Zouk mode &mdash; match key automatically when loading &middot; Quantize: only line up with other decks when this deck is synced <span class="dim">CP159</span> &middot; Hotcues: play while held when the deck is stopped (mouse and keyboard, off by default) <span class="dim">CP212</span></td></tr>
 <tr><td>Interface</td><td>Tool tips: <b>Key only</b> &mdash; no hover tooltips except on the deck's key label (needs Key Offset on) and the key &uarr;/&darr; buttons; nothing covers the waveform, good for videos. Hold <code>Ctrl</code> while hovering a button, label or library row to see its tooltip anyway <span class="dim">CP211</span></td></tr>
 <tr><td>Mixer</td><td>Auto Headphones</td></tr>
 <tr><td>Waveforms</td><td>Show each stem in a separate lane &middot; Show killed EQ bands as a dimmed ghost</td></tr>

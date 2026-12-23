@@ -734,9 +734,7 @@ void Tooltips::addStandardTooltips() {
                   << tr("Drag this button onto another Hotcue button to move it "
                         "there (change its index). If the other hotcue is set, "
                         "the two are swapped.")
-                  << tr("Drag this button onto a Play button while previewing "
-                        "to continue playback after release.")
-                  << tr("Dragging with Shift key pressed will not start previewing "
+                  << tr("Dragging with Shift key pressed will not jump to "
                         "the hotcue.");
 
     // Status displays and toggle buttons

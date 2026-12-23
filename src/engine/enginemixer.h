@@ -344,6 +344,10 @@ class EngineMixer : public QObject, public AudioSource {
     // deck's beat on play / quantized seeks; it keeps its own phase.
     // Read in BpmControl::phaseMatchOtherDecksAllowed().
     std::unique_ptr<ControlPushButton> m_pQuantizePhaseSyncOnly;
+    // andy-custom CP212: [Controls],hotcue_click_preview (persistent, default
+    // off). On = stock Mixxx: a hotcue clicked with the mouse or pressed on the
+    // keyboard plays while held on a stopped deck. Read in CueControl.
+    std::unique_ptr<ControlPushButton> m_pHotcueClickPreview;
     std::unique_ptr<ControlObject> m_pKeylockEngine;
 
     PflGainCalculator m_headphoneGain;

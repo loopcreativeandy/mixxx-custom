@@ -19,6 +19,7 @@ namespace {
 constexpr bool kDefaultCloneDeckOnLoad = true;
 constexpr bool kDefaultZoukKeyMatchOnLoad = false;
 constexpr bool kDefaultQuantizePhaseSyncOnly = true; // andy-custom CP159
+constexpr bool kDefaultHotcueClickPreview = false;   // andy-custom CP212
 }
 
 namespace TrackTime {
@@ -116,6 +117,8 @@ class DlgPrefDeck : public DlgPreferencePage, public Ui::DlgPrefDeckDlg  {
     // andy-custom CP159: [Controls],quantize_phase_sync_only (persistent CO
     // owned by EngineMixer; the CO is the stored setting).
     const parented_ptr<ControlProxy> m_pQuantizePhaseSyncOnly;
+    // andy-custom CP212: [Controls],hotcue_click_preview, same pattern.
+    const parented_ptr<ControlProxy> m_pHotcueClickPreview;
 
     QList<ControlProxy*> m_cueControls;
     QList<ControlProxy*> m_rateControls;

@@ -48,6 +48,9 @@ DlgPrefDeck::DlgPrefDeck(QWidget* parent, UserSettingsPointer pConfig)
           m_pQuantizePhaseSyncOnly(make_parented<ControlProxy>(kControlsGroup,
                   QStringLiteral("quantize_phase_sync_only"),
                   this)),
+          m_pHotcueClickPreview(make_parented<ControlProxy>(kControlsGroup,
+                  QStringLiteral("hotcue_click_preview"),
+                  this)),
           m_iNumConfiguredDecks(0),
           m_iNumConfiguredSamplers(0) {
     setupUi(this);
@@ -256,6 +259,12 @@ DlgPrefDeck::DlgPrefDeck(QWidget* parent, UserSettingsPointer pConfig)
     checkBoxQuantizePhaseSyncOnly->setChecked(m_pQuantizePhaseSyncOnly->toBool());
     m_pQuantizePhaseSyncOnly->connectValueChanged(this, [this](double value) {
         checkBoxQuantizePhaseSyncOnly->setChecked(value > 0.0);
+    });
+
+    // andy-custom CP212: stock hotcue preview for mouse and keyboard, off.
+    checkBoxHotcueClickPreview->setChecked(m_pHotcueClickPreview->toBool());
+    m_pHotcueClickPreview->connectValueChanged(this, [this](double value) {
+        checkBoxHotcueClickPreview->setChecked(value > 0.0);
     });
 
     m_bRateDownIncreasesSpeed = m_pConfig->getValue(
@@ -486,6 +495,7 @@ void DlgPrefDeck::slotUpdate() {
             kDefaultZoukKeyMatchOnLoad));
 
     checkBoxQuantizePhaseSyncOnly->setChecked(m_pQuantizePhaseSyncOnly->toBool());
+    checkBoxHotcueClickPreview->setChecked(m_pHotcueClickPreview->toBool());
 
     double rateRange = m_rateRangeControls[0]->get();
     int index = ComboBoxRateRange->findData(static_cast<int>(rateRange * 100.0));
@@ -577,6 +587,7 @@ void DlgPrefDeck::slotResetToDefaults() {
     checkBoxZoukKeyMatchOnLoad->setChecked(kDefaultZoukKeyMatchOnLoad);
 
     checkBoxQuantizePhaseSyncOnly->setChecked(kDefaultQuantizePhaseSyncOnly);
+    checkBoxHotcueClickPreview->setChecked(kDefaultHotcueClickPreview);
 
     // Mixxx cue mode
     ComboBoxCueMode->setCurrentIndex(0);
@@ -778,6 +789,7 @@ void DlgPrefDeck::slotApply() {
     m_pControlZoukMode->set(m_bZoukKeyMatchOnLoad ? 1.0 : 0.0);
     m_pQuantizePhaseSyncOnly->set(
             checkBoxQuantizePhaseSyncOnly->isChecked() ? 1.0 : 0.0);
+    m_pHotcueClickPreview->set(checkBoxHotcueClickPreview->isChecked() ? 1.0 : 0.0);
 
     // Set rate range
     // Set the config value before setting the CO values in setRateRangeForAllDecks()

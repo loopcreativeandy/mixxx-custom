@@ -91,6 +91,9 @@ CueControl::CueControl(const QString& group,
           m_colorPaletteSettings(ColorPaletteSettings(pConfig)),
           m_currentlyPreviewingIndex(Cue::kNoHotCue),
           m_pPlay(ControlObject::getControl(ConfigKey(group, "play"))),
+          m_hotcueClickPreview(QStringLiteral("[Controls]"),
+                  QStringLiteral("hotcue_click_preview"),
+                  ControlFlag::AllowMissingOrInvalid),
           m_pStopButton(ControlObject::getControl(ConfigKey(group, "stop"))),
           m_bypassCueSetByPlay(false),
           m_pCurrentSavedLoopControl(nullptr),
@@ -401,6 +404,11 @@ void CueControl::connectControls() {
                 &HotcueControl::hotcueActivatePreview,
                 this,
                 &CueControl::hotcueActivatePreview,
+                Qt::DirectConnection);
+        connect(pControl,
+                &HotcueControl::hotcueAndyClick,
+                this,
+                &CueControl::hotcueAndyClick,
                 Qt::DirectConnection);
         connect(pControl,
                 &HotcueControl::hotcueClear,
@@ -1256,6 +1264,35 @@ void CueControl::hotcueActivatePreview(HotcueControl* pControl, double value) {
         }
     }
 
+    setHotcueFocusIndex(pControl->getHotcueIndex());
+}
+
+void CueControl::hotcueAndyClick(HotcueControl* pControl, double value) {
+    // andy-custom CP212: a click must never put audio into the mix. The press
+    // does everything, holding the button does nothing. The release is always
+    // passed on: it only ends a preview of this hotcue, so none can get stuck
+    // when the setting changes while the button is held.
+    if (value <= 0 || m_hotcueClickPreview.toBool()) {
+        hotcueActivate(pControl, value, HotcueSetMode::Auto);
+        return;
+    }
+    const CuePointer pCue = pControl->getCue();
+    const bool isSet = pCue && pCue->getPosition().isValid() &&
+            pCue->getType() != mixxx::CueType::Invalid;
+    const bool playing = m_pPlay->toBool() &&
+            m_currentlyPreviewingIndex == Cue::kNoHotCue;
+    if (!isSet || playing || isAntiLoopControl(pControl)) {
+        // These never preview: set an empty hotcue, jump / toggle the loop on
+        // a playing deck, arm an anti-loop.
+        hotcueActivate(pControl, value, HotcueSetMode::Auto);
+        return;
+    }
+    // Stopped (or something else is being previewed): only move the playhead.
+    // Seek before activating the loop, see hotcueActivatePreview().
+    hotcueGoto(pControl, value);
+    if (pCue->getType() == mixxx::CueType::Loop) {
+        setCurrentSavedLoopControlAndActivate(pControl);
+    }
     setHotcueFocusIndex(pControl->getHotcueIndex());
 }
 
@@ -2725,6 +2762,15 @@ HotcueControl::HotcueControl(const QString& group, int hotcueIndex)
             &HotcueControl::slotHotcueActivatePreview,
             Qt::DirectConnection);
 
+    // andy-custom CP212: mouse click on the hotcue button
+    m_hotcueAndyClick = std::make_unique<ControlPushButton>(
+            keyForControl(QStringLiteral("andy_click")));
+    connect(m_hotcueAndyClick.get(),
+            &ControlObject::valueChanged,
+            this,
+            &HotcueControl::slotHotcueAndyClick,
+            Qt::DirectConnection);
+
     m_hotcueClear = std::make_unique<ControlPushButton>(keyForControl(QStringLiteral("clear")));
     connect(m_hotcueClear.get(),
             &ControlObject::valueChanged,
@@ -2791,6 +2837,10 @@ void HotcueControl::slotHotcueActivateLoop(double v) {
 
 void HotcueControl::slotHotcueActivatePreview(double v) {
     emit hotcueActivatePreview(this, v);
+}
+
+void HotcueControl::slotHotcueAndyClick(double v) {
+    emit hotcueAndyClick(this, v);
 }
 
 void HotcueControl::slotHotcueClear(double v) {

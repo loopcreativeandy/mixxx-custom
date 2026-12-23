@@ -114,7 +114,8 @@ void WHotcueButton::setup(const QDomNode& node, const SkinContext& context) {
 
     addConnection(std::make_unique<ControlParameterWidgetConnection>(
                           this,
-                          getLeftClickConfigKey(), // "activate"
+                          // andy-custom CP212: jumps, no preview
+                          createConfigKey(QStringLiteral("andy_click")),
                           nullptr,
                           ControlParameterWidgetConnection::DIR_FROM_WIDGET,
                           ControlParameterWidgetConnection::EMIT_ON_PRESS_AND_RELEASE),
@@ -175,7 +176,7 @@ void WHotcueButton::mousePressEvent(QMouseEvent* pEvent) {
 
     // Pass all other press events to the base class.
     // Except when Shift is pressed which is used to swap hotcues without
-    // starting the preview.
+    // jumping to the hotcue.
     if (!pEvent->modifiers().testFlag(Qt::ShiftModifier)) {
         WPushButton::mousePressEvent(pEvent);
         DragAndDropHelper::mousePressed(pEvent);
@@ -228,7 +229,7 @@ void WHotcueButton::mouseMoveEvent(QMouseEvent* pEvent) {
         m_dragging = false;
 
         // Release this button afterwards.
-        // This prevents both the preview and the pressed state from getting stuck.
+        // This prevents the pressed state from getting stuck.
         QEvent leaveEv(QEvent::Leave);
         QApplication::sendEvent(this, &leaveEv);
     }

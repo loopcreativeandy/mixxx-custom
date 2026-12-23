@@ -10,6 +10,8 @@
 /// This button can be dropped onto other WHotcueButtons to swap their hotcues.
 /// Can also be dropped onto WPlayButton in order to easily switch from hotcue
 /// previewing to regular play.
+/// andy-custom CP212: a mouse click does not preview, a stopped deck stays stopped
+/// (unless [Controls],hotcue_click_preview is on).
 class WHotcueButton : public WPushButton {
     Q_OBJECT
   public:
@@ -17,6 +19,8 @@ class WHotcueButton : public WPushButton {
 
     void setup(const QDomNode& node, const SkinContext& context) override;
 
+    /// The control offered for keyboard shortcuts and controller learning. The
+    /// mouse click itself uses hotcue_X_andy_click (andy-custom CP212).
     ConfigKey getLeftClickConfigKey() {
         return createConfigKey(QStringLiteral("activate"));
     }

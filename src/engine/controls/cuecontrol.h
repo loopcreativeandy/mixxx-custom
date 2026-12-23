@@ -7,6 +7,7 @@
 #include <QList>
 #include <QSet>
 
+#include "control/pollingcontrolproxy.h"
 #include "engine/controls/enginecontrol.h"
 #include "preferences/colorpalettesettings.h"
 #include "preferences/usersettings.h"
@@ -142,6 +143,7 @@ class HotcueControl : public QObject {
     void slotHotcueActivateCue(double v);
     void slotHotcueActivateLoop(double v);
     void slotHotcueActivatePreview(double v);
+    void slotHotcueAndyClick(double v); // andy-custom CP212
     void slotHotcueClear(double v);
     void slotHotcueSwap(double v);
     void slotHotcueEndPositionChanged(double newPosition);
@@ -157,6 +159,7 @@ class HotcueControl : public QObject {
     void hotcueCueLoop(HotcueControl* pHotcue, double v);
     void hotcueActivate(HotcueControl* pHotcue, double v, HotcueSetMode mode);
     void hotcueActivatePreview(HotcueControl* pHotcue, double v);
+    void hotcueAndyClick(HotcueControl* pHotcue, double v); // andy-custom CP212
     void hotcueClear(HotcueControl* pHotcue, double v);
     void hotcueSwap(HotcueControl* pHotcue, double v);
     void hotcuePositionChanged(HotcueControl* pHotcue, double newPosition);
@@ -191,6 +194,7 @@ class HotcueControl : public QObject {
     std::unique_ptr<ControlPushButton> m_hotcueActivateCue;
     std::unique_ptr<ControlPushButton> m_hotcueActivateLoop;
     std::unique_ptr<ControlPushButton> m_hotcueActivatePreview;
+    std::unique_ptr<ControlPushButton> m_hotcueAndyClick; // andy-custom CP212
     std::unique_ptr<ControlPushButton> m_hotcueClear;
     std::unique_ptr<ControlPushButton> m_hotcueSwap;
 
@@ -242,6 +246,10 @@ class CueControl : public EngineControl {
     void hotcueCueLoop(HotcueControl* pControl, double v);
     void hotcueActivate(HotcueControl* pControl, double v, HotcueSetMode mode);
     void hotcueActivatePreview(HotcueControl* pControl, double v);
+    /// andy-custom CP212: hotcue_X_andy_click, the mouse click on a hotcue
+    /// button and the keyboard hotcue keys. Like hotcue_X_activate, but it
+    /// never starts the deck unless [Controls],hotcue_click_preview is on.
+    void hotcueAndyClick(HotcueControl* pControl, double v);
     void updateCurrentlyPreviewingIndex(int hotcueIndex);
     void hotcueClear(HotcueControl* pControl, double v);
     void hotcueSwap(HotcueControl* pHotcue, double v);
@@ -317,6 +325,7 @@ class CueControl : public EngineControl {
     ColorPaletteSettings m_colorPaletteSettings;
     QAtomicInt m_currentlyPreviewingIndex;
     ControlObject* m_pPlay;
+    PollingControlProxy m_hotcueClickPreview; // andy-custom CP212
     ControlObject* m_pStopButton;
     ControlObject* m_pQuantizeEnabled;
     ControlObject* m_pClosestBeat;
