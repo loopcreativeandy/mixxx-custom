@@ -123,7 +123,10 @@ WOverview::WOverview(
                 &mixxx::crowdrating::Store::changed,
                 this,
                 [this](TrackId trackId) {
-                    if (m_pCurrentTrack && m_pCurrentTrack->getId() == trackId) {
+                    if (m_pCurrentTrack &&
+                            (m_pCurrentTrack->getId() == trackId ||
+                                    (trackId.isValid() && m_crowdOtherHalf == trackId))) {
+                        updateCrowdMarks();
                         update();
                     }
                 });
@@ -430,6 +433,12 @@ void WOverview::slotLoadingTrack(TrackPointer pNewTrack, TrackPointer pOldTrack)
         m_pCurrentTrack.reset();
         m_pWaveform.clear();
     }
+    // andy-custom CP223: a rating on the stem shows on the original and back.
+    const auto* pCrowdRatings = mixxx::crowdrating::Store::instance();
+    m_crowdOtherHalf = m_pCurrentTrack && pCrowdRatings
+            ? pCrowdRatings->otherHalf(*m_pCurrentTrack)
+            : TrackId();
+    updateCrowdMarks();
     update();
 }
 
@@ -942,19 +951,25 @@ double WOverview::crowdRatingMarkPos(double posS) const {
     return std::clamp(posS / duration, 0.0, 1.0) * length();
 }
 
-void WOverview::drawCrowdRatingMarks(QPainter* pPainter) {
+void WOverview::updateCrowdMarks() {
+    m_crowdMarks.clear();
     auto* pStore = mixxx::crowdrating::Store::instance();
-    if (!pStore || !m_pCurrentTrack || !showCrowdRatingMarks()) {
+    if (pStore && m_pCurrentTrack) {
+        m_crowdMarks = pStore->songMarks(m_pCurrentTrack->getId(), m_crowdOtherHalf);
+    }
+}
+
+void WOverview::drawCrowdRatingMarks(QPainter* pPainter) {
+    if (!m_pCurrentTrack || !showCrowdRatingMarks()) {
         return;
     }
-    const QList<mixxx::crowdrating::Mark> marks = pStore->marks(m_pCurrentTrack->getId());
-    if (marks.isEmpty()) {
+    if (m_crowdMarks.isEmpty()) {
         return;
     }
     PainterScope painterScope(pPainter);
     pPainter->setRenderHint(QPainter::Antialiasing);
     const double across = breadth();
-    for (const auto& mark : marks) {
+    for (const auto& mark : std::as_const(m_crowdMarks)) {
         const double along = crowdRatingMarkPos(mark.posS);
         if (along < 0) {
             continue; // menu rating, no position
@@ -978,8 +993,7 @@ void WOverview::drawCrowdRatingMarks(QPainter* pPainter) {
 }
 
 QString WOverview::crowdRatingTooltipAt(const QPoint& pos) const {
-    auto* pStore = mixxx::crowdrating::Store::instance();
-    if (!pStore || !m_pCurrentTrack || !showCrowdRatingMarks()) {
+    if (!m_pCurrentTrack || !showCrowdRatingMarks()) {
         return QString();
     }
     const double along = m_orientation == Qt::Horizontal ? pos.x() : pos.y();
@@ -989,8 +1003,7 @@ QString WOverview::crowdRatingTooltipAt(const QPoint& pos) const {
         return QString();
     }
     QStringList lines;
-    const auto marks = pStore->marks(m_pCurrentTrack->getId());
-    for (const auto& mark : marks) {
+    for (const auto& mark : std::as_const(m_crowdMarks)) {
         const double markPos = crowdRatingMarkPos(mark.posS);
         if (markPos < 0 || std::abs(markPos - along) > kCrowdMarkHalfWidth * m_scaleFactor + 1) {
             continue;

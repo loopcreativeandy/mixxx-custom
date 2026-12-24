@@ -39,19 +39,13 @@ QString searchQueryForKeys(const QList<mixxx::track::io::key::ChromaticKey>& key
 struct DeckState {
     bool loaded = false;
     bool playing = false;
-    bool muted = false;       ///< CP221: the deck's mute button, counts as volume 0
-    double volume = 0.0;      ///< channel fader, 0..1
-    int orientation = 1;      ///< 0 left, 1 center, 2 right
+    double loudness = 0.0; ///< CP223: DeckLevels::level(), 0 = silent
     mixxx::track::io::key::ChromaticKey key = mixxx::track::io::key::INVALID;
 };
 
-/// Channel fader x crossfader side, both 0..1. Linear crossfader approximation
-/// (the configured curve is not needed to tell which deck is loudest).
-double deckLoudness(const DeckState& deck, double crossfader);
-
 /// Index of the reference deck, or -1: the loudest playing deck; if none
 /// plays, the loudest loaded deck. Ties go to the lower deck number.
-int pickReferenceDeck(const QList<DeckState>& decks, double crossfader);
+int pickReferenceDeck(const QList<DeckState>& decks);
 
 /// Sidebar base label for a lever, e.g. "Key: ±1".
 QString leverLabel(Lever lever);

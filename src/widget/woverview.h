@@ -5,6 +5,7 @@
 #include <QPixmap>
 
 #include "analyzer/analyzerprogress.h"
+#include "library/crowdrating/crowdratingstore.h"
 #include "track/track_decl.h"
 #include "track/trackid.h"
 #include "util/parented_ptr.h"
@@ -97,6 +98,8 @@ class WOverview : public WWidget, public TrackDropTarget {
     QString crowdRatingTooltipAt(const QPoint& pos) const;
     // x (or y when vertical) of a song position, -1 if unknown.
     double crowdRatingMarkPos(double posS) const;
+    // CP223: ratings of the track and its other half (stem / original).
+    void updateCrowdMarks();
     bool showCrowdRatingMarks() const;
     void drawPlayedOverlay(QPainter* pPainter);
     void drawPlayPosition(QPainter* pPainter);
@@ -206,6 +209,8 @@ class WOverview : public WWidget, public TrackDropTarget {
     parented_ptr<ControlProxy> m_pTypeControl;
     parented_ptr<ControlProxy> m_pMinuteMarkersControl;
     parented_ptr<ControlProxy> m_pShowCrowdMarksControl; // andy-custom CP205
+    QList<mixxx::crowdrating::Mark> m_crowdMarks;
+    TrackId m_crowdOtherHalf; // looked up once per load
     // Controls to trigger update of amplitude scaling
     parented_ptr<ControlProxy> m_pReplayGain;
     parented_ptr<ControlProxy> m_pReplayGainEnabled;

@@ -59,6 +59,10 @@ QString sidecarPath(const QString& audioLocation);
 /// (with them). Returns true if at least one of the two worked.
 bool write(const QString& audioLocation, const QList<Entry>& entries);
 
+/// Only the sidecar (CP223: while the recording is still running). An empty
+/// list writes nothing.
+bool writeSidecar(const QString& audioLocation, const QList<Entry>& entries);
+
 /// The sidecar first (it has the locations), then the tags. Empty for
 /// anything that isn't a set.
 QList<Entry> read(const QString& audioLocation);

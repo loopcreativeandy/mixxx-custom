@@ -171,3 +171,37 @@ TEST_F(RecordingManagerTest, TitleEditedWhilePlayingIsUsed) {
     ASSERT_TRUE(feedUntil([this] { return !m_pManager->isRecordingActive(); }));
     expectNamedWithTracklist(QStringLiteral("Paperweight"));
 }
+
+// CP223: a crash while recording
+// leaves the audio file - now also the tracklist of the songs so far.
+TEST_F(RecordingManagerTest, TracklistIsOnDiskWhileRecording) {
+    const auto sidecars = [this] {
+        return QDir(m_dir.path()).entryList({QStringLiteral("*.tracks.json")});
+    };
+    ASSERT_TRUE(startAndPlay(QStringLiteral("FirstSong")));
+    ASSERT_TRUE(feedUntil([&] { return !sidecars().isEmpty(); }));
+    ASSERT_TRUE(m_pManager->isRecordingActive());
+    // under the name the audio file has right now, songs found by read()
+    const QString location = m_pManager->getRecordingLocation();
+    auto entries = mixxx::settracklist::read(location);
+    ASSERT_EQ(1, entries.size());
+    EXPECT_QSTRING_EQ(QStringLiteral("FirstSong"), entries.first().title);
+
+    // the next song joins the list as soon as it has its 30 s
+    const TrackPointer pSecond = Track::newDummy(
+            m_dir.filePath(QStringLiteral("SecondSong.mp3")), TrackId(QVariant(12)));
+    pSecond->setTitle(QStringLiteral("SecondSong"));
+    accrue(pSecond, 20000);
+    accrue(pSecond, 11000);
+    EXPECT_TRUE(feedUntil([&] { return mixxx::settracklist::read(location).size() == 2; }));
+
+    // normal stop: one tracklist, under the final name
+    m_pManager->stopRecording();
+    ASSERT_TRUE(feedUntil([this] { return !m_pManager->isRecordingActive(); }));
+    const QStringList wavs = QDir(m_dir.path()).entryList({QStringLiteral("*.wav")});
+    ASSERT_EQ(1, wavs.size());
+    ASSERT_EQ(1, sidecars().size());
+    EXPECT_QSTRING_EQ(QFileInfo(wavs.first()).completeBaseName() +
+                    QStringLiteral(".tracks.json"),
+            sidecars().first());
+}

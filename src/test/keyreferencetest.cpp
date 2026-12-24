@@ -79,63 +79,43 @@ TEST(KeyReferenceTest, QueryTermsRoundTripThroughTheParser) {
             andykey::searchQueryForKeys({A_MINOR, E_MINOR}));
 }
 
-DeckState deck(bool loaded, bool playing, double volume, int orientation) {
+DeckState deck(bool loaded, bool playing, double loudness) {
     DeckState state;
     state.loaded = loaded;
     state.playing = playing;
-    state.volume = volume;
-    state.orientation = orientation;
+    state.loudness = loudness;
     return state;
 }
 
+// How loud a deck is comes from DeckLevels, see crowdratingsession_test.cpp and
+// LibrarySetTest.KeyPlaylistsFollowTheAudibleDeck.
 TEST(KeyReferenceTest, PicksLoudestPlayingDeck) {
-    const QList<DeckState> decks = {
-            deck(true, true, 0.5, 0),
-            deck(true, true, 0.9, 2),
-    };
-    EXPECT_EQ(1, andykey::pickReferenceDeck(decks, 0.0));
-    // Crossfader hard left silences the right deck.
-    EXPECT_EQ(0, andykey::pickReferenceDeck(decks, -1.0));
+    EXPECT_EQ(1, andykey::pickReferenceDeck({deck(true, true, 0.5), deck(true, true, 0.9)}));
+    EXPECT_EQ(0, andykey::pickReferenceDeck({deck(true, true, 0.5), deck(true, true, 0.0)}));
 }
 
 TEST(KeyReferenceTest, PlayingBeatsLouderPausedDeck) {
-    const QList<DeckState> decks = {
-            deck(true, false, 1.0, 1),
-            deck(true, true, 0.2, 1),
-    };
-    EXPECT_EQ(1, andykey::pickReferenceDeck(decks, 0.0));
+    EXPECT_EQ(1, andykey::pickReferenceDeck({deck(true, false, 1.0), deck(true, true, 0.2)}));
 }
 
 TEST(KeyReferenceTest, FallsBackToLoudestLoadedDeck) {
-    const QList<DeckState> decks = {
-            deck(false, false, 1.0, 1),
-            deck(true, false, 0.3, 1),
-            deck(true, false, 0.8, 1),
-    };
-    EXPECT_EQ(2, andykey::pickReferenceDeck(decks, 0.0));
-    EXPECT_EQ(-1, andykey::pickReferenceDeck({deck(false, false, 1.0, 1)}, 0.0));
-    EXPECT_EQ(-1, andykey::pickReferenceDeck({}, 0.0));
+    EXPECT_EQ(2,
+            andykey::pickReferenceDeck({deck(false, false, 1.0),
+                    deck(true, false, 0.3),
+                    deck(true, false, 0.8)}));
+    EXPECT_EQ(-1, andykey::pickReferenceDeck({deck(false, false, 1.0)}));
+    EXPECT_EQ(-1, andykey::pickReferenceDeck({}));
 }
 
-// andy-custom CP221: a muted deck is silent, whatever its fader says.
-TEST(KeyReferenceTest, MutedDeckIsNotTheLoudest) {
-    QList<DeckState> decks = {
-            deck(true, true, 1.0, 1),
-            deck(true, true, 0.4, 1),
-    };
-    decks[0].muted = true;
-    EXPECT_EQ(1, andykey::pickReferenceDeck(decks, 0.0));
-    // the only playing deck stays the reference, muted or not
-    decks[1].playing = false;
-    EXPECT_EQ(0, andykey::pickReferenceDeck(decks, 0.0));
+// andy-custom CP221: a muted deck is silent. If nothing else plays it stays the
+// reference.
+TEST(KeyReferenceTest, SilentDeckIsOnlyTheReferenceWhenItPlaysAlone) {
+    EXPECT_EQ(1, andykey::pickReferenceDeck({deck(true, true, 0.0), deck(true, true, 0.4)}));
+    EXPECT_EQ(0, andykey::pickReferenceDeck({deck(true, true, 0.0), deck(true, false, 0.4)}));
 }
 
 TEST(KeyReferenceTest, TieGoesToLowerDeck) {
-    const QList<DeckState> decks = {
-            deck(true, true, 1.0, 1),
-            deck(true, true, 1.0, 1),
-    };
-    EXPECT_EQ(0, andykey::pickReferenceDeck(decks, 0.0));
+    EXPECT_EQ(0, andykey::pickReferenceDeck({deck(true, true, 1.0), deck(true, true, 1.0)}));
 }
 
 } // namespace

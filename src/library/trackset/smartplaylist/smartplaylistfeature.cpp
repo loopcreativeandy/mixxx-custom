@@ -472,19 +472,14 @@ void SmartPlaylistFeature::activateKeyLever(int lever, const QModelIndex& index)
         const QString group = QStringLiteral("[Channel%1]").arg(i + 1);
         andykey::DeckState deck;
         deck.loaded = ControlObject::get(ConfigKey(group, QStringLiteral("track_loaded"))) > 0.0;
-        deck.playing = ControlObject::get(ConfigKey(group, QStringLiteral("play"))) > 0.0;
-        deck.volume = ControlObject::get(ConfigKey(group, QStringLiteral("volume")));
-        deck.muted = ControlObject::get(ConfigKey(group, QStringLiteral("mute"))) > 0.0;
-        deck.orientation = static_cast<int>(
-                ControlObject::get(ConfigKey(group, QStringLiteral("orientation"))));
+        deck.playing = m_deckLevels.isPlaying(i);
+        deck.loudness = m_deckLevels.level(i);
         // "key" is the current key, pitch and key shift included.
         deck.key = KeyUtils::keyFromNumericValue(
                 ControlObject::get(ConfigKey(group, QStringLiteral("key"))));
         decks.append(deck);
     }
-    const double crossfader =
-            ControlObject::get(ConfigKey(QStringLiteral("[Master]"), QStringLiteral("crossfader")));
-    const int deckIndex = andykey::pickReferenceDeck(decks, crossfader);
+    const int deckIndex = andykey::pickReferenceDeck(decks);
 
     QString label = andykey::leverLabel(keyLever);
     QString query = kNoReferenceQuery;

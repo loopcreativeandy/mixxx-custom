@@ -6,6 +6,8 @@
 #include <cmath>
 
 #include "moc_crowdratingstore.cpp"
+#include "library/stemoriginal.h"
+#include "track/track.h"
 #include "util/assert.h"
 #include "util/logger.h"
 
@@ -238,6 +240,49 @@ bool Store::remove(TrackId trackId, qint64 id) {
     m_cache.remove(trackId);
     emit changed(trackId);
     return true;
+}
+
+TrackId Store::otherHalf(const Track& track) const {
+    return stemoriginal::findCounterpartTrackId(m_db,
+            track,
+            stemoriginal::isStemFileLocation(track.getLocation())
+                    ? stemoriginal::Counterpart::Original
+                    : stemoriginal::Counterpart::Stem);
+}
+
+QList<Mark> Store::songMarks(TrackId trackId, TrackId otherHalf) {
+    QList<Mark> all = marks(trackId);
+    if (!otherHalf.isValid() || otherHalf == trackId) {
+        return all;
+    }
+    all.append(marks(otherHalf));
+    std::stable_sort(all.begin(), all.end(), [](const Mark& lhs, const Mark& rhs) {
+        return lhs.time < rhs.time;
+    });
+    return all;
+}
+
+int Store::moveAll(TrackId from, TrackId to) {
+    if (!from.isValid() || !to.isValid() || from == to) {
+        return 0;
+    }
+    QSqlQuery query(m_db);
+    query.prepare(QStringLiteral(
+            "UPDATE andy_crowd_ratings SET track_id = :to WHERE track_id = :from"));
+    query.bindValue(QStringLiteral(":to"), to.toVariant());
+    query.bindValue(QStringLiteral(":from"), from.toVariant());
+    if (!query.exec()) {
+        kLogger.warning() << "could not move crowd ratings:" << query.lastError().text();
+        return -1;
+    }
+    const int moved = query.numRowsAffected();
+    if (moved > 0) {
+        m_cache.remove(from);
+        m_cache.remove(to);
+        emit changed(from);
+        emit changed(to);
+    }
+    return moved;
 }
 
 } // namespace mixxx::crowdrating

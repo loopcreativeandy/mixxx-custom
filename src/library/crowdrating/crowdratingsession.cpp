@@ -18,8 +18,7 @@
 
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
-#include "engine/channels/enginechannel.h"
-#include "engine/enginexfader.h"
+#include "library/library_prefs.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "moc_crowdratingsession.cpp"
@@ -40,10 +39,6 @@ const ConfigKey kLastStyleKey(kConfigGroup, QStringLiteral("last_style"));
 
 // A track counts as played once it was audible on the main mix this long.
 constexpr qint64 kPlayedMillis = 30 * 1000;
-// Below this main-mix gain (volume fader x crossfader) a deck is not audible.
-constexpr double kAudibleGain = 0.1;
-// Same pregain cut-off PlayerInfo uses for the "currently playing" deck.
-constexpr double kMinPregain = 0.25;
 constexpr int kTickMillis = 1000;
 constexpr int kToastMillis = 2500;
 constexpr qint64 kResumeWindowSecs = 6 * 60 * 60;
@@ -91,6 +86,17 @@ QString ratedText(CrowdRatingSession::Kind kind) {
     return QString();
 }
 
+// CP223: a gig is not practice, its plays have to count. Library writes the
+// setting to the config when the control changes. True if it was on.
+bool switchPracticeOff() {
+    const ConfigKey& key = mixxx::library::prefs::kHistoryPracticeModeConfigKey;
+    if (!ControlObject::exists(key) || ControlObject::get(key) <= 0.0) {
+        return false;
+    }
+    ControlObject::set(key, 0.0);
+    return true;
+}
+
 QString trackLabel(const TrackPointer& pTrack) {
     const QString artist = pTrack->getArtist();
     const QString title = pTrack->getTitle();
@@ -115,7 +121,6 @@ CrowdRatingSession::CrowdRatingSession(UserSettingsPointer pConfig, QWidget* pMa
                   ConfigKey(kGroup, QStringLiteral("session_active")))),
           m_pShowOverviewMarks(std::make_unique<ControlPushButton>(
                   ConfigKey(kGroup, QStringLiteral("show_overview_marks")), true, 1.0)),
-          m_xfader(QStringLiteral("[Master]"), QStringLiteral("crossfader")),
           m_active(false),
           m_pToast(std::make_unique<AndyToast>(
                   pMainWindow, QStringLiteral("CrowdRatingToast"), kToastMillis)) {
@@ -306,7 +311,7 @@ bool CrowdRatingSession::startSession(const QString& eventName,
                 }
                 Kind level;
                 if (cr::levelFromKind(kind, &level)) {
-                    m_latestRating.insert(id, level);
+                    setLatestRating(id, level);
                 }
             }
         }
@@ -320,13 +325,11 @@ bool CrowdRatingSession::startSession(const QString& eventName,
     // A track that is already playing gets its 30 s counted from now.
     for (DeckState& deck : m_decks) {
         const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(deck.group);
-        deck.trackId = pTrack ? pTrack->getId() : TrackId();
+        setDeckTrack(&deck, pTrack);
         deck.audibleMillis = 0;
         deck.audibleSince = QDateTime();
         deck.playLogged = false;
-        deck.pRatingCO->forceSet(pTrack && m_latestRating.contains(deck.trackId)
-                        ? cr::tintValue(m_latestRating.value(deck.trackId))
-                        : 0);
+        deck.pRatingCO->forceSet(deckTint(deck));
         deck.lastPress = cr::PreviousPress();
         deck.lastRowId = -1;
         deck.lastPressT.clear();
@@ -336,9 +339,13 @@ bool CrowdRatingSession::startSession(const QString& eventName,
     m_pSessionActive->forceSet(1);
     emit activeChanged(true, m_eventName);
 
-    showToast(resumed ? tr("Live session \"%1\" (%2) continued").arg(eventName, style)
-                      : tr("Live session \"%1\" (%2) started").arg(eventName, style),
-            kColorInfo);
+    QString text = resumed
+            ? tr("Live session \"%1\" (%2) continued").arg(eventName, style)
+            : tr("Live session \"%1\" (%2) started").arg(eventName, style);
+    if (switchPracticeOff()) {
+        text += tr(" - Practice switched off, plays count now");
+    }
+    showToast(text, kColorInfo);
     return true;
 }
 
@@ -387,58 +394,45 @@ QJsonObject CrowdRatingSession::trackEntry(const QString& kind, const TrackPoint
 
 // static
 void CrowdRatingSession::ensureProxies(DeckState* pDeck) {
-    if (pDeck->pPlay) {
+    if (pDeck->pPlayPosition) {
         return;
     }
     const QString& group = pDeck->group;
-    pDeck->pPlay = std::make_unique<PollingControlProxy>(group, QStringLiteral("play"));
-    pDeck->pVolume = std::make_unique<PollingControlProxy>(group, QStringLiteral("volume"));
-    pDeck->pPregain = std::make_unique<PollingControlProxy>(group, QStringLiteral("pregain"));
-    pDeck->pMute = std::make_unique<PollingControlProxy>(group, QStringLiteral("mute"));
-    pDeck->pOrientation = std::make_unique<PollingControlProxy>(
-            group, QStringLiteral("orientation"));
     pDeck->pPlayPosition = std::make_unique<PollingControlProxy>(
             group, QStringLiteral("playposition"));
     pDeck->pDuration = std::make_unique<PollingControlProxy>(group, QStringLiteral("duration"));
 }
 
-double CrowdRatingSession::deckGain(DeckState* pDeck) {
-    ensureProxies(pDeck);
-    const DeckState& deck = *pDeck;
-    // CP221: a muted deck is silent, like in RecordingManager::isDeckAudible().
-    if (deck.pPlay->get() == 0.0 || deck.pPregain->get() <= kMinPregain ||
-            deck.pMute->get() > 0.0) {
-        return 0;
-    }
-    CSAMPLE_GAIN xfl, xfr;
-    // Same simplification as PlayerInfo::updateCurrentPlayingDeck().
-    EngineXfader::getXfadeGains(m_xfader.get(), 1.0, 0.0, MIXXX_XFADER_ADDITIVE, false, &xfl, &xfr);
-    const auto orient = static_cast<int>(deck.pOrientation->get());
-    double xfvol = 1.0;
-    if (orient == EngineChannel::LEFT) {
-        xfvol = xfl;
-    } else if (orient == EngineChannel::RIGHT) {
-        xfvol = xfr;
-    }
-    return deck.pVolume->get() * xfvol;
+int CrowdRatingSession::numDecks() const {
+    return std::min(PlayerInfo::instance().numDecks(), static_cast<int>(m_decks.size()));
 }
 
 int CrowdRatingSession::loudestDeck() {
-    const int numDecks = std::min(PlayerInfo::instance().numDecks(),
-            static_cast<int>(m_decks.size()));
-    int best = -1;
-    double bestGain = kAudibleGain;
-    for (int i = 0; i < numDecks; ++i) {
-        if (!PlayerInfo::instance().getTrackInfo(m_decks[i].group)) {
-            continue;
-        }
-        const double gain = deckGain(&m_decks[i]);
-        if (gain >= bestGain) {
-            best = i;
-            bestGain = gain;
-        }
+    return m_deckLevels.loudestAudible(numDecks(), [this](int i) {
+        return PlayerInfo::instance().getTrackInfo(m_decks[i].group) != nullptr;
+    });
+}
+
+void CrowdRatingSession::setDeckTrack(DeckState* pDeck, const TrackPointer& pTrack) {
+    pDeck->trackId = pTrack ? pTrack->getId() : TrackId();
+    // Only looked up while a session runs: it's a query over the library.
+    const cr::Store* pStore = cr::Store::instance();
+    pDeck->otherHalfId = pTrack && pStore ? pStore->otherHalf(*pTrack) : TrackId();
+}
+
+void CrowdRatingSession::setLatestRating(const TrackId& trackId, Kind kind) {
+    m_latestRating.insert(trackId, LatestRating{kind, ++m_ratingOrder});
+}
+
+double CrowdRatingSession::deckTint(const DeckState& deck) const {
+    const auto own = m_latestRating.constFind(deck.trackId);
+    const auto other = m_latestRating.constFind(deck.otherHalfId);
+    const bool hasOwn = deck.trackId.isValid() && own != m_latestRating.constEnd();
+    const bool hasOther = deck.otherHalfId.isValid() && other != m_latestRating.constEnd();
+    if (hasOther && (!hasOwn || other->order > own->order)) {
+        return cr::tintValue(other->kind);
     }
-    return best;
+    return hasOwn ? cr::tintValue(own->kind) : 0;
 }
 
 int CrowdRatingSession::pickPlayingDeck(const QList<DeckCandidate>& decks) {
@@ -458,16 +452,14 @@ int CrowdRatingSession::pickPlayingDeck(const QList<DeckCandidate>& decks) {
 }
 
 int CrowdRatingSession::playingDeckForShortcut() {
-    const int numDecks = std::min(PlayerInfo::instance().numDecks(),
-            static_cast<int>(m_decks.size()));
     QList<DeckCandidate> candidates;
-    for (int i = 0; i < numDecks; ++i) {
-        DeckState& deck = m_decks[i];
-        ensureProxies(&deck);
+    const int deckCount = numDecks();
+    for (int i = 0; i < deckCount; ++i) {
         DeckCandidate candidate;
-        candidate.loaded = PlayerInfo::instance().getTrackInfo(deck.group) != nullptr;
-        candidate.playing = deck.pPlay->get() != 0.0;
-        candidate.gain = candidate.playing ? deckGain(&deck) : 0;
+        candidate.loaded =
+                PlayerInfo::instance().getTrackInfo(m_decks[i].group) != nullptr;
+        candidate.playing = m_deckLevels.isPlaying(i);
+        candidate.gain = candidate.playing ? m_deckLevels.level(i) : 0;
         candidates.append(candidate);
     }
     return pickPlayingDeck(candidates);
@@ -494,11 +486,10 @@ void CrowdRatingSession::advance(qint64 elapsed) {
     }
     const QDateTime now = QDateTime::currentDateTime();
 
-    const int numDecks = std::min(PlayerInfo::instance().numDecks(),
-            static_cast<int>(m_decks.size()));
-    for (int i = 0; i < numDecks; ++i) {
+    const int deckCount = numDecks();
+    for (int i = 0; i < deckCount; ++i) {
         DeckState& deck = m_decks[i];
-        if (deck.playLogged || deckGain(&deck) < kAudibleGain) {
+        if (deck.playLogged || !m_deckLevels.isAudible(i)) {
             continue;
         }
         const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(deck.group);
@@ -507,7 +498,7 @@ void CrowdRatingSession::advance(qint64 elapsed) {
         }
         if (pTrack->getId() != deck.trackId) {
             // Missed a trackChanged (should not happen), start over.
-            deck.trackId = pTrack->getId();
+            setDeckTrack(&deck, pTrack);
             deck.audibleMillis = 0;
             deck.audibleSince = QDateTime();
         }
@@ -535,18 +526,19 @@ void CrowdRatingSession::slotTrackChanged(
     }
     DeckState& deck = m_decks[deckNumber - 1];
     // Every load starts a new "played" count, also a reload of the same track.
-    deck.trackId = pNewTrack ? pNewTrack->getId() : TrackId();
+    if (m_active) {
+        setDeckTrack(&deck, pNewTrack);
+    } else {
+        deck.trackId = pNewTrack ? pNewTrack->getId() : TrackId();
+        deck.otherHalfId = TrackId();
+    }
     deck.audibleMillis = 0;
     deck.audibleSince = QDateTime();
     deck.playLogged = false;
     deck.lastPress = cr::PreviousPress();
     deck.lastRowId = -1;
     deck.lastPressT.clear();
-    double tint = 0;
-    if (m_active && pNewTrack && m_latestRating.contains(deck.trackId)) {
-        tint = cr::tintValue(m_latestRating.value(deck.trackId));
-    }
-    deck.pRatingCO->forceSet(tint);
+    deck.pRatingCO->forceSet(m_active ? deckTint(deck) : 0);
 }
 
 void CrowdRatingSession::slotRateAudible(int kind) {
@@ -606,7 +598,9 @@ void CrowdRatingSession::rateAudible(Kind kind) {
                 m_style,
                 QDateTime::currentDateTime());
     }
-    deck.trackId = pTrack->getId();
+    if (deck.trackId != pTrack->getId()) {
+        setDeckTrack(&deck, pTrack);
+    }
     deck.lastPress.valid = true;
     deck.lastPress.level = level;
     deck.lastPress.pressed = kind;
@@ -614,7 +608,7 @@ void CrowdRatingSession::rateAudible(Kind kind) {
     deck.lastPress.wallMs = wallMs;
     deck.lastPressT = t;
 
-    m_latestRating.insert(pTrack->getId(), level);
+    setLatestRating(pTrack->getId(), level);
     updateDeckTints(pTrack->getId());
 
     QString text = QStringLiteral("Deck %1: ").arg(deckIndex + 1) +
@@ -641,7 +635,7 @@ void CrowdRatingSession::rateTracks(const TrackPointerList& tracks, Kind kind) {
             pStore->add(pTrack->getId(), -1, kind, m_eventName, m_style,
                     QDateTime::currentDateTime());
         }
-        m_latestRating.insert(pTrack->getId(), kind);
+        setLatestRating(pTrack->getId(), kind);
         updateDeckTints(pTrack->getId());
     }
 
@@ -652,13 +646,10 @@ void CrowdRatingSession::rateTracks(const TrackPointerList& tracks, Kind kind) {
 }
 
 void CrowdRatingSession::updateDeckTints(const TrackId& trackId) {
-    const double tint = m_latestRating.contains(trackId)
-            ? cr::tintValue(m_latestRating.value(trackId))
-            : 0;
     for (DeckState& deck : m_decks) {
-        const TrackPointer pTrack = PlayerInfo::instance().getTrackInfo(deck.group);
-        if (pTrack && pTrack->getId() == trackId) {
-            deck.pRatingCO->forceSet(tint);
+        if (PlayerInfo::instance().getTrackInfo(deck.group) &&
+                (deck.trackId == trackId || deck.otherHalfId == trackId)) {
+            deck.pRatingCO->forceSet(deckTint(deck));
         }
     }
 }

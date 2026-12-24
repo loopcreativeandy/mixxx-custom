@@ -10,6 +10,7 @@
 #include "library/trackset/basetracksetfeature.h"
 #include "library/trackset/smartplaylist/smartplayliststorage.h"
 #include "library/trackset/smartplaylist/smartplaylisttablemodel.h"
+#include "mixer/decklevels.h"
 #include "preferences/usersettings.h"
 #include "util/parented_ptr.h"
 
@@ -96,5 +97,6 @@ class SmartPlaylistFeature : public BaseTrackSetFeature {
     /// CP133: [ChannelN],andy_key_reference - the skin binds it to the key
     /// display's "highlight" property (yellow ring).
     std::vector<std::unique_ptr<ControlObject>> m_keyReferenceControls;
+    DeckLevels m_deckLevels; // CP223: the shared "loudest deck" rule
     QPointer<WLibrary> m_pLibraryWidget;
 };

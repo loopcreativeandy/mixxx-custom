@@ -1486,6 +1486,7 @@ add_library(
   src/mixer/baseplayer.cpp
   src/mixer/basetrackplayer.cpp
   src/mixer/deck.cpp
+  src/mixer/decklevels.cpp
   src/mixer/loopundo.cpp
   src/mixer/controllermodetoast.cpp
   src/widget/andytoast.cpp
@@ -2894,6 +2895,7 @@ if(BUILD_TESTING)
     src/test/wbatterytest.cpp
     src/test/wpushbutton_test.cpp
     src/test/tooltipmode_test.cpp
+    src/test/crowdratinghalves_test.cpp
     src/test/crowdratingsession_test.cpp
     src/test/trackeditlog_test.cpp
     src/test/tagedit_test.cpp

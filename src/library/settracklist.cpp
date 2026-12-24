@@ -260,6 +260,22 @@ QString sidecarPath(const QString& audioLocation) {
     return info.dir().filePath(info.completeBaseName() + QString::fromLatin1(kSidecarSuffix));
 }
 
+bool writeSidecar(const QString& audioLocation, const QList<Entry>& entries) {
+    if (entries.isEmpty()) {
+        return false;
+    }
+    QSaveFile sidecar(sidecarPath(audioLocation));
+    bool written = false;
+    if (sidecar.open(QIODevice::WriteOnly)) {
+        sidecar.write(QJsonDocument::fromJson(toJson(entries)).toJson(QJsonDocument::Indented));
+        written = sidecar.commit();
+    }
+    if (!written) {
+        kLogger.warning() << "Could not write" << sidecarPath(audioLocation);
+    }
+    return written;
+}
+
 bool write(const QString& audioLocation, const QList<Entry>& entries) {
     if (entries.isEmpty()) {
         return false;
@@ -269,15 +285,7 @@ bool write(const QString& audioLocation, const QList<Entry>& entries) {
     if (!tagWritten) {
         kLogger.info() << "Tracklist not stored in the tags of" << audioLocation;
     }
-    QSaveFile sidecar(sidecarPath(audioLocation));
-    bool sidecarWritten = false;
-    if (sidecar.open(QIODevice::WriteOnly)) {
-        sidecar.write(QJsonDocument::fromJson(toJson(entries)).toJson(QJsonDocument::Indented));
-        sidecarWritten = sidecar.commit();
-    }
-    if (!sidecarWritten) {
-        kLogger.warning() << "Could not write" << sidecarPath(audioLocation);
-    }
+    const bool sidecarWritten = writeSidecar(audioLocation, entries);
     return tagWritten || sidecarWritten;
 }
 

@@ -732,6 +732,11 @@ void SetlogFeature::slotPlayingTrackChanged(TrackPointer currentPlayingTrack) {
                 currentPlayingTrackId, m_currentPlaylistId);
     }
 
+    // andy-custom CP223: save the song now. Mixxx itself saves it when it leaves
+    // the deck, so a crash would lose its play count and the edits made so far.
+    // (Database only, the tags of a loaded file are never written here.)
+    m_pLibrary->trackCollectionManager()->saveTrack(currentPlayingTrack);
+
     if (practice) {
         mixxx::practiceplays::markNewestEntryAsPractice(
                 m_pLibrary->trackCollectionManager()->internalCollection()->database(),

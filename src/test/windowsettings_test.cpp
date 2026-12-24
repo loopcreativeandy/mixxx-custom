@@ -3,6 +3,8 @@
 #include <QDomDocument>
 #include <QFile>
 #include <QImage>
+#include <QSqlError>
+#include <QSqlQuery>
 #include <QVBoxLayout>
 #include <gsl/pointers>
 #include <memory>
@@ -13,9 +15,14 @@
 #include "effects/effectsmanager.h"
 #include "engine/enginemixer.h"
 #include "library/coverartcache.h"
+#include "library/crowdrating/crowdratingsession.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
+#include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
+#include "library/trackset/setlogfeature.h"
+#include "library/trackset/smartplaylist/smartplaylistfeature.h"
+#include "library/treeitemmodel.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
 #include "preferences/dialog/dlgpreflibrary.h"
@@ -178,4 +185,110 @@ TEST_F(LibraryPreferencesTest, ApplyKeepsPracticeSwitchedMeanwhile) {
     ControlObject::set(kHistoryPracticeModeConfigKey, 1.0);
     page.slotApply();
     EXPECT_TRUE(practiceModeSaved());
+}
+
+// andy-custom CP223: the live set rules with the real library behind them.
+class LibrarySetTest : public LibraryPreferencesTest {
+  protected:
+    /// A library row; the file doesn't have to exist.
+    TrackPointer addTrack(const QString& fileName) {
+        const QString directory = getTestDataDir().path();
+        const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
+        QSqlQuery location(db);
+        location.prepare(QStringLiteral(
+                "INSERT INTO track_locations "
+                "(location, filename, directory, filesize, fs_deleted, needs_verification) "
+                "VALUES (:location, :filename, :directory, 1, 0, 0)"));
+        location.bindValue(":location", QString(directory + QChar('/') + fileName));
+        location.bindValue(":filename", fileName);
+        location.bindValue(":directory", directory);
+        EXPECT_TRUE(location.exec()) << qPrintable(location.lastError().text());
+        QSqlQuery library(db);
+        library.prepare(QStringLiteral(
+                "INSERT INTO library (artist, title, location, duration, mixxx_deleted, "
+                "datetime_added, timesplayed, played) "
+                "VALUES ('Artist', :title, :location, 180, 0, '2026-01-01T00:00:00', 0, 0)"));
+        library.bindValue(":title", fileName);
+        library.bindValue(":location", location.lastInsertId());
+        EXPECT_TRUE(library.exec()) << qPrintable(library.lastError().text());
+        return m_pTrackCollectionManager->getTrackById(TrackId(library.lastInsertId()));
+    }
+
+    static void force(const QString& group, const char* item, double value) {
+        const ConfigKey key(group, QString::fromLatin1(item));
+        ControlObject* pControl = ControlObject::getControl(key);
+        ASSERT_NE(nullptr, pControl) << qPrintable(key.group + key.item);
+        pControl->forceSet(value);
+    }
+};
+
+// The key smart playlists use the deck people hear: with both faders up, the
+// one whose bass is killed is not it.
+TEST_F(LibrarySetTest, KeyPlaylistsFollowTheAudibleDeck) {
+    auto* pFeature = m_pLibrary->findChild<SmartPlaylistFeature*>();
+    ASSERT_NE(nullptr, pFeature);
+    for (const char* group : {"[Channel1]", "[Channel2]"}) {
+        const QString deck = QString::fromLatin1(group);
+        force(deck, "track_loaded", 1.0);
+        force(deck, "play", 1.0);
+        force(deck, "volume", 1.0);
+    }
+    const auto reference = [](const char* group) {
+        return ControlObject::get(ConfigKey(group, "andy_key_reference"));
+    };
+    const QModelIndex keyExact = pFeature->sidebarModel()->index(0, 0);
+    pFeature->activateChild(keyExact);
+    EXPECT_EQ(1.0, reference("[Channel1]"));
+
+    force(QStringLiteral("[EqualizerRack1_[Channel1]_Effect1]"), "button_parameter1", 1.0);
+    pFeature->activateChild(keyExact);
+    EXPECT_EQ(0.0, reference("[Channel1]"));
+    EXPECT_EQ(1.0, reference("[Channel2]"));
+}
+
+// A crash must not lose the play count and the edits of the song on the deck:
+// it is saved when it enters the History, not only when it leaves the deck.
+TEST_F(LibrarySetTest, SongIsSavedWhenItEntersTheHistory) {
+    const TrackPointer pTrack = addTrack(QStringLiteral("Song.mp3"));
+    ASSERT_NE(nullptr, pTrack);
+    pTrack->setRating(4);
+    auto* pHistory = m_pLibrary->findChild<SetlogFeature*>();
+    ASSERT_NE(nullptr, pHistory);
+    ASSERT_TRUE(QMetaObject::invokeMethod(
+            pHistory, "slotPlayingTrackChanged", Q_ARG(TrackPointer, pTrack)));
+
+    QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
+    query.prepare(QStringLiteral("SELECT timesplayed, rating FROM library WHERE id = :id"));
+    query.bindValue(":id", pTrack->getId().toVariant());
+    ASSERT_TRUE(query.exec() && query.next());
+    EXPECT_EQ(1, query.value(0).toInt());
+    EXPECT_EQ(4, query.value(1).toInt());
+}
+
+// A stem file and its original are one song: rated on one, the deck with the
+// other is tinted too, the later rating wins.
+TEST_F(LibrarySetTest, RatingShowsOnStemAndOriginal) {
+    const TrackPointer pOriginal = addTrack(QStringLiteral("Artist - Song.mp3"));
+    const TrackPointer pStem = addTrack(QStringLiteral("Artist - Song.stem.m4a"));
+    ASSERT_TRUE(pOriginal && pStem);
+    CrowdRatingSession session(m_pConfig, nullptr);
+    ASSERT_TRUE(session.startSession(QStringLiteral("Harbour"),
+            QStringLiteral("Zouk"),
+            getTestDataDir().filePath(QStringLiteral("halves.jsonl")),
+            false));
+    const auto tint = [] {
+        return ControlObject::get(ConfigKey("[Channel1]", "crowd_rating"));
+    };
+    PlayerInfo::instance().setTrackInfo(QStringLiteral("[Channel1]"), pOriginal);
+    EXPECT_EQ(0.0, tint());
+    session.rateTracks({pStem}, CrowdRatingSession::Kind::Plus);
+    EXPECT_EQ(1.0, tint());
+    session.rateTracks({pOriginal}, CrowdRatingSession::Kind::Minus);
+    EXPECT_EQ(2.0, tint());
+    // loaded after the rating
+    PlayerInfo::instance().setTrackInfo(QStringLiteral("[Channel1]"), nullptr);
+    EXPECT_EQ(0.0, tint());
+    PlayerInfo::instance().setTrackInfo(QStringLiteral("[Channel1]"), pStem);
+    EXPECT_EQ(2.0, tint());
+    PlayerInfo::instance().setTrackInfo(QStringLiteral("[Channel1]"), nullptr);
 }

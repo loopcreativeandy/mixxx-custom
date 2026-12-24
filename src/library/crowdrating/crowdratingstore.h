@@ -9,6 +9,8 @@
 
 #include "track/trackid.h"
 
+class Track;
+
 /// andy-custom CP205 (IDEA-30/31): crowd ratings readable by Mixxx itself.
 ///
 /// The live-session JSONL stays the full log. Next to it every rating also goes
@@ -108,6 +110,17 @@ class Store : public QObject {
             const QDateTime& time);
     /// Deletes one rating (a replaced press).
     bool remove(TrackId trackId, qint64 id);
+
+    /// CP223: a stem file and its original are one song, so a rating on one
+    /// half shows on both. The other half's id, invalid if there is none.
+    /// A query over the library: ask once per load, not while painting.
+    TrackId otherHalf(const Track& track) const;
+    /// The ratings of both tracks in order of time; `otherHalf` may be invalid.
+    /// (The halves are offset by 24-120 ms: not visible, positions stay as is.)
+    QList<Mark> songMarks(TrackId trackId, TrackId otherHalf);
+    /// All ratings of `from` now belong to `to` (a retired duplicate stem).
+    /// Returns their number, -1 on error.
+    int moveAll(TrackId from, TrackId to);
 
   signals:
     void changed(TrackId trackId);

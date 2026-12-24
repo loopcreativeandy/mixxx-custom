@@ -10,9 +10,7 @@
 #include <QStorageInfo>
 
 #include "control/controlpushbutton.h"
-#include "engine/channels/enginechannel.h"
 #include "engine/enginemixer.h"
-#include "engine/enginexfader.h"
 #include "engine/sidechain/enginerecord.h"
 #include "engine/sidechain/enginesidechain.h"
 #include "errordialoghandler.h"
@@ -22,7 +20,6 @@
 #include "moc_recordingmanager.cpp"
 #include "recording/defs_recording.h"
 #include "recording/recordingname.h"
-#include "waveform/renderers/waveformrenderersignalbase.h"
 #include "track/track.h"
 
 #define MIN_DISK_FREE 1024 * 1024 * 1024ll // one gibibyte
@@ -32,10 +29,6 @@ namespace {
 // this long in total (same rule as the live crowd-rating session) — skips
 // tracks that only flashed up or were only cued in the headphones.
 constexpr qint64 kMinPlayedMillisForName = 30 * 1000;
-// Below this main-mix gain (volume fader x crossfader) a deck is not audible.
-constexpr double kAudibleGain = 0.1;
-// Same pregain cut-off PlayerInfo uses for the "currently playing" deck.
-constexpr double kMinPregain = 0.25;
 constexpr int kPlayedTickMillis = 1000;
 } // namespace
 
@@ -161,6 +154,7 @@ void RecordingManager::startRecording() {
     m_dateTimeBase = date_time_str;
     m_playedTracks.clear();
     m_mainTracker.clear();
+    m_sidecarDue = false;
     m_pendingRename = PendingRename();
     m_recordingFileBases = QStringList{m_recording_base_file};
     m_recordingFileExtension = fileExtension;
@@ -176,6 +170,11 @@ void RecordingManager::startRecording() {
 
 void RecordingManager::splitContinueRecording()
 {
+    if (m_iNumberSplits == 1) {
+        // Split recordings have no tracklist: the one so far would stay behind
+        // under the old name.
+        QFile::remove(mixxx::settracklist::sidecarPath(m_recordingLocation));
+    }
     ++m_iNumberSplits;
     m_secondsRecorded+=m_secondsRecordedSplit;
 
@@ -347,90 +346,6 @@ void RecordingManager::slotIsRecording(bool isRecordingActive, bool error) {
     }
 }
 
-const RecordingManager::DeckProxies& RecordingManager::deckProxies(int deckIndex) {
-    while (static_cast<int>(m_deckProxies.size()) <= deckIndex) {
-        const QString group = PlayerManager::groupForDeck(
-                static_cast<int>(m_deckProxies.size()));
-        DeckProxies deck;
-        deck.pPlay = std::make_unique<PollingControlProxy>(group, QStringLiteral("play"));
-        deck.pVolume = std::make_unique<PollingControlProxy>(group, QStringLiteral("volume"));
-        deck.pPregain = std::make_unique<PollingControlProxy>(group, QStringLiteral("pregain"));
-        deck.pOrientation = std::make_unique<PollingControlProxy>(
-                group, QStringLiteral("orientation"));
-        deck.pMute = std::make_unique<PollingControlProxy>(group, QStringLiteral("mute"));
-        const QString eqGroup = QStringLiteral("[EqualizerRack1_%1_Effect1]").arg(group);
-        const auto eqProxy = [&eqGroup](const QString& item) {
-            return std::make_unique<PollingControlProxy>(eqGroup,
-                    item,
-                    ControlFlag::AllowMissingOrInvalid | ControlFlag::NoWarnIfMissing);
-        };
-        deck.pEqEnabled = eqProxy(QStringLiteral("enabled"));
-        deck.pEqLow = eqProxy(QStringLiteral("parameter1"));
-        deck.pEqMid = eqProxy(QStringLiteral("parameter2"));
-        deck.pEqHigh = eqProxy(QStringLiteral("parameter3"));
-        deck.pKillLow = eqProxy(QStringLiteral("button_parameter1"));
-        deck.pKillMid = eqProxy(QStringLiteral("button_parameter2"));
-        deck.pKillHigh = eqProxy(QStringLiteral("button_parameter3"));
-        deck.pFilter = std::make_shared<QuickFilterControls>(group);
-        m_deckProxies.push_back(std::move(deck));
-    }
-    if (!m_pXfader) {
-        m_pXfader = std::make_unique<PollingControlProxy>(
-                QStringLiteral("[Master]"), QStringLiteral("crossfader"));
-    }
-    return m_deckProxies[deckIndex];
-}
-
-double RecordingManager::mainMixGain(const DeckProxies& deck) {
-    CSAMPLE_GAIN xfl, xfr;
-    // Same simplification as PlayerInfo::updateCurrentPlayingDeck().
-    EngineXfader::getXfadeGains(m_pXfader->get(), 1.0, 0.0, MIXXX_XFADER_ADDITIVE, false, &xfl, &xfr);
-    const auto orient = static_cast<int>(deck.pOrientation->get());
-    double xfvol = 1.0;
-    if (orient == EngineChannel::LEFT) {
-        xfvol = xfl;
-    } else if (orient == EngineChannel::RIGHT) {
-        xfvol = xfr;
-    }
-    return deck.pVolume->get() * xfvol;
-}
-
-bool RecordingManager::isDeckAudible(int deckIndex) {
-    const DeckProxies& deck = deckProxies(deckIndex);
-    if (deck.pPlay->get() == 0.0 || deck.pPregain->get() <= kMinPregain ||
-            deck.pMute->get() > 0.0) {
-        return false;
-    }
-    return mainMixGain(deck) >= kAudibleGain;
-}
-
-double RecordingManager::deckLevel(int deckIndex) {
-    if (!isDeckAudible(deckIndex)) {
-        return 0.0;
-    }
-    const DeckProxies& deck = deckProxies(deckIndex);
-    double low = 1.0;
-    double mid = 1.0;
-    double high = 1.0;
-    // A missing enabled control (other EQ setups) counts as on.
-    const bool eqOn = !deck.pEqEnabled->valid() || deck.pEqEnabled->get() > 0.0;
-    if (eqOn) {
-        const auto band = [](const PollingControlProxy& gain,
-                                  const PollingControlProxy& kill) {
-            if (kill.valid() && kill.get() > 0.0) {
-                return 0.0;
-            }
-            return gain.valid() ? gain.get() : 1.0;
-        };
-        low = band(*deck.pEqLow, *deck.pKillLow);
-        mid = band(*deck.pEqMid, *deck.pKillMid);
-        high = band(*deck.pEqHigh, *deck.pKillHigh);
-    }
-    const auto filter = deck.pFilter->gains();
-    return mainMixGain(deck) * deck.pPregain->get() *
-            maindeck::bandWeightedGain(low * filter.low, mid * filter.mid, high * filter.high);
-}
-
 int RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMillis) {
     const TrackId id = pTrack->getId();
     const QString location = pTrack->getLocation();
@@ -444,6 +359,10 @@ int RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMill
             played.location = location;
             played.artist = pTrack->getArtist();
             played.title = pTrack->getTitle();
+            if (played.playedMillis < kMinPlayedMillisForName &&
+                    played.playedMillis + elapsedMillis >= kMinPlayedMillisForName) {
+                m_sidecarDue = true;
+            }
             played.playedMillis += elapsedMillis;
             return i;
         }
@@ -458,6 +377,9 @@ int RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMill
             pTrack->getTitle(),
             elapsedMillis,
             firstAudible});
+    if (elapsedMillis >= kMinPlayedMillisForName) {
+        m_sidecarDue = true;
+    }
     return static_cast<int>(m_playedTracks.size()) - 1;
 }
 
@@ -472,18 +394,61 @@ void RecordingManager::slotPlayedTick() {
     const int numDecks = PlayerInfo::instance().numDecks();
     QList<maindeck::Level> levels;
     for (int i = 0; i < numDecks; ++i) {
-        if (!isDeckAudible(i)) {
+        if (!m_deckLevels.isAudible(i)) {
             continue;
         }
         const TrackPointer pTrack =
                 PlayerInfo::instance().getTrackInfo(PlayerManager::groupForDeck(i));
         if (pTrack) {
-            levels.append(maindeck::Level{accrueTrack(pTrack, elapsed), deckLevel(i)});
+            levels.append(maindeck::Level{accrueTrack(pTrack, elapsed), m_deckLevels.level(i)});
         }
     }
     if (m_recordingClock.isValid()) {
         const qint64 now = m_recordingClock.elapsed();
         m_mainTracker.tick(levels, std::max<qint64>(0, now - elapsed), now);
+    }
+    if (m_sidecarDue) {
+        m_sidecarDue = false;
+        writeInterimSidecar();
+    }
+}
+
+QList<mixxx::settracklist::Entry> RecordingManager::currentTracklist() const {
+    QList<mixxx::settracklist::Entry> tracklist;
+    for (int i = 0; i < m_playedTracks.size(); ++i) {
+        const PlayedTrack& played = m_playedTracks[i];
+        if (played.playedMillis < kMinPlayedMillisForName) {
+            continue;
+        }
+        tracklist.append(mixxx::settracklist::Entry{played.location,
+                played.artist,
+                played.title,
+                played.firstAudibleMillis,
+                played.playedMillis,
+                m_mainTracker.mainSince(i)});
+    }
+    return tracklist;
+}
+
+void RecordingManager::writeInterimSidecar() {
+    // Split recordings have no tracklist, see prepareAutoRename().
+    if (m_iNumberSplits > 1 || m_recordingLocation.isEmpty()) {
+        return;
+    }
+    mixxx::settracklist::writeSidecar(m_recordingLocation, currentTracklist());
+}
+
+void RecordingManager::storeTracklist(const QString& finalLocation) {
+    if (m_pendingRename.tracklist.isEmpty() ||
+            !mixxx::settracklist::write(finalLocation, m_pendingRename.tracklist)) {
+        return;
+    }
+    qInfo() << "Recording: tracklist of" << m_pendingRename.tracklist.size()
+            << "tracks stored with" << QFileInfo(finalLocation).fileName();
+    const QFileInfo interim(mixxx::settracklist::sidecarPath(m_pendingRename.location));
+    const QFileInfo stored(mixxx::settracklist::sidecarPath(finalLocation));
+    if (interim.exists() && stored.exists() && interim != stored) {
+        QFile::remove(interim.filePath());
     }
 }
 
@@ -513,21 +478,11 @@ void RecordingManager::prepareAutoRename() {
         return;
     }
     QStringList titles;
-    QList<mixxx::settracklist::Entry> tracklist;
-    for (int i = 0; i < m_playedTracks.size(); ++i) {
-        const PlayedTrack& played = m_playedTracks[i];
-        if (played.playedMillis < kMinPlayedMillisForName) {
-            continue;
-        }
-        tracklist.append(mixxx::settracklist::Entry{played.location,
-                played.artist,
-                played.title,
-                played.firstAudibleMillis,
-                played.playedMillis,
-                m_mainTracker.mainSince(i)});
-        const QString title = played.title.trimmed().isEmpty()
-                ? QFileInfo(played.location).completeBaseName()
-                : played.title;
+    const QList<mixxx::settracklist::Entry> tracklist = currentTracklist();
+    for (const auto& entry : tracklist) {
+        const QString title = entry.title.trimmed().isEmpty()
+                ? QFileInfo(entry.location).completeBaseName()
+                : entry.title;
         if (!recordingname::camelCaseTitle(title).isEmpty()) {
             titles.append(title);
         }
@@ -569,12 +524,7 @@ void RecordingManager::finishForQuit() {
 
 void RecordingManager::performAutoRename() {
     if (!m_pendingRename.liveBase.isEmpty()) {
-        const QString finalLocation = renameLiveRecording();
-        if (!m_pendingRename.tracklist.isEmpty() &&
-                mixxx::settracklist::write(finalLocation, m_pendingRename.tracklist)) {
-            qInfo() << "Recording: tracklist of" << m_pendingRename.tracklist.size()
-                    << "tracks stored with" << QFileInfo(finalLocation).fileName();
-        }
+        storeTracklist(renameLiveRecording());
         return;
     }
     const QFileInfo oldInfo(m_pendingRename.location);
@@ -584,12 +534,7 @@ void RecordingManager::performAutoRename() {
         return;
     }
     // CP130: the tracklist goes with the file under its final name.
-    QString finalLocation = renameRecording(oldInfo);
-    if (!m_pendingRename.tracklist.isEmpty() &&
-            mixxx::settracklist::write(finalLocation, m_pendingRename.tracklist)) {
-        qInfo() << "Recording: tracklist of" << m_pendingRename.tracklist.size()
-                << "tracks stored with" << QFileInfo(finalLocation).fileName();
-    }
+    storeTracklist(renameRecording(oldInfo));
 }
 
 QString RecordingManager::renameRecording(const QFileInfo& oldInfo) {

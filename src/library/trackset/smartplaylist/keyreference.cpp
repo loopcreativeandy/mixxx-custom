@@ -65,23 +65,7 @@ QString searchQueryForKeys(const QList<ChromaticKey>& keys) {
     return terms.join(QStringLiteral(" | "));
 }
 
-double deckLoudness(const DeckState& deck, double crossfader) {
-    if (deck.muted) {
-        return 0.0;
-    }
-    double side = 1.0;
-    if (deck.orientation == 0) { // left
-        side = crossfader <= 0.0 ? 1.0 : 1.0 - crossfader;
-    } else if (deck.orientation == 2) { // right
-        side = crossfader >= 0.0 ? 1.0 : 1.0 + crossfader;
-    }
-    if (side < 0.0) {
-        side = 0.0;
-    }
-    return deck.volume * side;
-}
-
-int pickReferenceDeck(const QList<DeckState>& decks, double crossfader) {
+int pickReferenceDeck(const QList<DeckState>& decks) {
     for (const bool needPlaying : {true, false}) {
         int best = -1;
         double bestLoudness = -1.0;
@@ -90,10 +74,9 @@ int pickReferenceDeck(const QList<DeckState>& decks, double crossfader) {
             if (!deck.loaded || (needPlaying && !deck.playing)) {
                 continue;
             }
-            const double loudness = deckLoudness(deck, crossfader);
-            if (loudness > bestLoudness) {
+            if (deck.loudness > bestLoudness) {
                 best = i;
-                bestLoudness = loudness;
+                bestLoudness = deck.loudness;
             }
         }
         if (best >= 0) {

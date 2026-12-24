@@ -12,6 +12,7 @@
 
 #include "control/controlobject.h"
 #include "library/crowdrating/crowdratingstore.h"
+#include "library/library_prefs.h"
 #include "mixer/playerinfo.h"
 #include "test/mixxxtest.h"
 #include "track/track.h"
@@ -49,6 +50,9 @@ class CrowdRatingSessionTest : public MixxxTest {
             ControlObject::set(ConfigKey(group, "orientation"), 1.0); // centre
             ControlObject::set(ConfigKey(group, "duration"), 200.0);
         }
+        // Another suite may have left one behind that was made on first use,
+        // without these controls: it would see 0 decks.
+        PlayerInfo::destroy();
         PlayerInfo::create();
         m_pSession = std::make_unique<CrowdRatingSession>(config(), nullptr);
 
@@ -91,6 +95,37 @@ class CrowdRatingSessionTest : public MixxxTest {
             result.append(QJsonDocument::fromJson(file.readLine()).object());
         }
         return result;
+    }
+
+    static QString eqGroup(const QString& group) {
+        return QStringLiteral("[EqualizerRack1_%1_Effect1]").arg(group);
+    }
+
+    void addEqControls() {
+        for (const QString& group : {kDeck1, kDeck2}) {
+            for (const char* item : {"enabled",
+                         "parameter1",
+                         "parameter2",
+                         "parameter3",
+                         "button_parameter1",
+                         "button_parameter2",
+                         "button_parameter3"}) {
+                const ConfigKey key(eqGroup(group), QString::fromLatin1(item));
+                m_controls.push_back(std::make_unique<ControlObject>(key));
+                ControlObject::set(key, key.item.startsWith(QStringLiteral("button")) ? 0.0 : 1.0);
+            }
+        }
+    }
+
+    void startWithBothDecksUp() {
+        ASSERT_TRUE(m_pSession->startSession(QStringLiteral("Fusion Waves"),
+                QStringLiteral("Fusion"),
+                m_filePath,
+                false));
+        PlayerInfo::instance().setTrackInfo(kDeck1, m_pTrackA);
+        PlayerInfo::instance().setTrackInfo(kDeck2, m_pTrackB);
+        play(kDeck1, 1.0);
+        play(kDeck2, 1.0);
     }
 
     std::vector<std::unique_ptr<ControlObject>> m_controls;
@@ -245,6 +280,76 @@ TEST_F(CrowdRatingSessionTest, MutedDeckIsNotRated) {
     EXPECT_EQ(0, playedB);
     // the grid approval follows the same rule
     EXPECT_EQ(0, m_pSession->playingDeckForShortcut());
+}
+
+// andy-custom CP223: in a blend with both faders up, the deck with its bass
+// killed is not the one that gets the rating. Same for Ctrl+Shift+K.
+TEST_F(CrowdRatingSessionTest, KilledBassIsQuieterInABlend) {
+    addEqControls();
+    startWithBothDecksUp();
+    // equally loud: the lower deck, like everywhere else
+    press("rate_plus");
+    EXPECT_EQ(1.0, tint(kDeck1));
+    EXPECT_EQ(0.0, tint(kDeck2));
+    EXPECT_EQ(0, m_pSession->playingDeckForShortcut());
+
+    ControlObject::set(ConfigKey(eqGroup(kDeck1), "button_parameter1"), 1.0);
+    press("rate_minus");
+    EXPECT_EQ(1.0, tint(kDeck1));
+    EXPECT_EQ(2.0, tint(kDeck2));
+    EXPECT_EQ(1, m_pSession->playingDeckForShortcut());
+
+    // the other way round
+    ControlObject::set(ConfigKey(eqGroup(kDeck1), "button_parameter1"), 0.0);
+    ControlObject::set(ConfigKey(eqGroup(kDeck2), "parameter1"), 0.1);
+    EXPECT_EQ(0, m_pSession->playingDeckForShortcut());
+}
+
+// CP223: the stem faders count too, and a stem file with all stems down is
+// silent: no rating, not logged as played.
+TEST_F(CrowdRatingSessionTest, StemsDownIsSilent) {
+    m_controls.push_back(std::make_unique<ControlObject>(
+            ConfigKey(kDeck2, QStringLiteral("stem_count"))));
+    const auto stemGroup = [](int stem) {
+        return QStringLiteral("[Channel2_Stem%1]").arg(stem);
+    };
+    for (int stem = 1; stem <= 4; ++stem) {
+        for (const char* item : {"volume", "mute"}) {
+            m_controls.push_back(std::make_unique<ControlObject>(
+                    ConfigKey(stemGroup(stem), QString::fromLatin1(item))));
+        }
+        ControlObject::set(ConfigKey(stemGroup(stem), "volume"), 1.0);
+    }
+    ControlObject::set(ConfigKey(kDeck2, "stem_count"), 4);
+    startWithBothDecksUp();
+    ControlObject::set(ConfigKey(kDeck1, "volume"), 0.5);
+    EXPECT_EQ(1, m_pSession->playingDeckForShortcut());
+
+    // only the vocals left: quieter than the other deck at half volume
+    for (int stem = 1; stem <= 3; ++stem) {
+        ControlObject::set(ConfigKey(stemGroup(stem), "volume"), 0.0);
+    }
+    press("rate_plus");
+    EXPECT_EQ(1.0, tint(kDeck1));
+    EXPECT_EQ(0.0, tint(kDeck2));
+
+    ControlObject::set(ConfigKey(stemGroup(4), "mute"), 1.0);
+    m_pSession->advance(40 * 1000);
+    for (const auto& entry : entries()) {
+        EXPECT_NE(22, entry["track_id"].toInt());
+    }
+}
+
+// CP223: a gig started with Practice still on would count no plays at all.
+TEST_F(CrowdRatingSessionTest, StartingALiveSessionSwitchesPracticeOff) {
+    const ConfigKey& practice = mixxx::library::prefs::kHistoryPracticeModeConfigKey;
+    m_controls.push_back(std::make_unique<ControlObject>(practice));
+    ControlObject::set(practice, 1.0);
+    ASSERT_TRUE(m_pSession->startSession(QStringLiteral("Fusion Waves"),
+            QStringLiteral("Fusion"),
+            m_filePath,
+            false));
+    EXPECT_EQ(0.0, ControlObject::get(practice));
 }
 
 // andy-custom IDEA-29 step 4: Ctrl+Shift+K picks the playing deck, loudest if several.

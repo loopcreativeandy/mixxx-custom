@@ -1689,6 +1689,14 @@ void Library::slotRetireDuplicateStems() {
             pKeep->setRating(pOld->getRating());
             write(QStringLiteral("  rating %1").arg(pOld->getRating()));
         }
+        if (m_pCrowdRatings) {
+            const int ratings = m_pCrowdRatings->moveAll(plan.retire, plan.keep);
+            if (ratings != 0) {
+                write(ratings > 0
+                                ? QStringLiteral("  crowd ratings +%1").arg(ratings)
+                                : QStringLiteral("  NOTE: crowd ratings could not be moved"));
+            }
+        }
         const QString oldLocation = pOld->getLocation();
         pOld.reset();
         pKeep.reset();

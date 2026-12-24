@@ -16,6 +16,7 @@
 
 #include "control/pollingcontrolproxy.h"
 #include "library/crowdrating/crowdratingstore.h"
+#include "mixer/decklevels.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 #include "track/trackid.h"
@@ -95,7 +96,7 @@ class CrowdRatingSession : public QObject {
     struct DeckCandidate {
         bool loaded = false;
         bool playing = false;
-        double gain = 0; // volume x crossfader, 0 when not audible
+        double gain = 0; // DeckLevels::level(), 0 when silent
     };
     // Index into `decks`, -1 = none playing. Ties: the lower deck.
     static int pickPlayingDeck(const QList<DeckCandidate>& decks);
@@ -124,15 +125,12 @@ class CrowdRatingSession : public QObject {
     struct DeckState {
         QString group;
         std::unique_ptr<ControlObject> pRatingCO;
-        std::unique_ptr<PollingControlProxy> pPlay;
-        std::unique_ptr<PollingControlProxy> pVolume;
-        std::unique_ptr<PollingControlProxy> pPregain;
-        std::unique_ptr<PollingControlProxy> pMute;
-        std::unique_ptr<PollingControlProxy> pOrientation;
         std::unique_ptr<PollingControlProxy> pPlayPosition;
         std::unique_ptr<PollingControlProxy> pDuration;
         // "Played" accounting for the track currently loaded
         TrackId trackId;
+        // CP223: the other half of the song (stem / original), if any
+        TrackId otherHalfId;
         qint64 audibleMillis = 0;
         QDateTime audibleSince;
         bool playLogged = false;
@@ -148,9 +146,14 @@ class CrowdRatingSession : public QObject {
     QJsonObject trackEntry(const QString& kind, const TrackPointer& pTrack) const;
     // The deck's controls only exist once the deck does (4 decks enabled).
     static void ensureProxies(DeckState* pDeck);
-    // Gain of the deck on the main mix (volume x crossfader), 0 if not playing.
-    double deckGain(DeckState* pDeck);
+    int numDecks() const;
     int loudestDeck();
+    // Which track is on the deck now (nullptr = none), incl. its other half.
+    void setDeckTrack(DeckState* pDeck, const TrackPointer& pTrack);
+    // Remembers the latest rating of a track in this session.
+    void setLatestRating(const TrackId& trackId, Kind kind);
+    // Latest rating of the song on the deck: a stem and its original share it.
+    double deckTint(const DeckState& deck) const;
     void updateDeckTints(const TrackId& trackId);
     void clearDeckTints();
     void showToast(const QString& text, Kind kind);
@@ -165,7 +168,7 @@ class CrowdRatingSession : public QObject {
     std::unique_ptr<ControlPushButton> m_pRateNeutral;
     std::unique_ptr<ControlObject> m_pSessionActive;
     std::unique_ptr<ControlPushButton> m_pShowOverviewMarks; // CP205, persisted
-    PollingControlProxy m_xfader;
+    DeckLevels m_deckLevels; // CP223: the shared "loudest deck" rule
     std::vector<DeckState> m_decks;
 
     bool m_active;
@@ -175,7 +178,12 @@ class CrowdRatingSession : public QObject {
     QTimer m_tickTimer;
     QDateTime m_lastTick;
     // Latest rating per track in this session; drives the deck tint.
-    QHash<TrackId, Kind> m_latestRating;
+    struct LatestRating {
+        Kind kind;
+        int order; // higher = later
+    };
+    QHash<TrackId, LatestRating> m_latestRating;
+    int m_ratingOrder = 0;
 
     std::unique_ptr<AndyToast> m_pToast; // andy-custom A4: shared toast
 };
