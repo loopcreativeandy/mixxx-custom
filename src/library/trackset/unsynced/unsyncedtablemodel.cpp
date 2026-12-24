@@ -41,6 +41,14 @@ QString UnsyncedTableModel::describeEdits(const QList<QJsonObject>& entries) {
         if (!energy.isEmpty()) {
             parts << energy.repeated(5);
         }
+        // BPM / key changes and approvals (boxsync::makeBpmKeyEntry)
+        if (const QJsonValue bpm = entry.value(QStringLiteral("bpm")); bpm.isDouble()) {
+            parts << QString::number(bpm.toDouble(), 'g', 5) + QStringLiteral(" BPM");
+        }
+        const QString key = entry.value(QStringLiteral("key")).toString();
+        if (!key.isEmpty()) {
+            parts << QStringLiteral("key ") + key;
+        }
     }
     const QDateTime time = QDateTime::fromString(newest, QStringLiteral("yyyy-MM-ddTHH:mm:ss"));
     const QString when = time.isValid() ? time.toString(QStringLiteral("yy-MM-dd HH:mm")) : newest;

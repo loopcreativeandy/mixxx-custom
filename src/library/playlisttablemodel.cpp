@@ -263,7 +263,9 @@ QVariant PlaylistTableModel::andyDataOverride(const QModelIndex& index, int role
 int PlaylistTableModel::addTracksWithTrackIds(const QModelIndex& insertionIndex,
         const QList<TrackId>& trackIds,
         int* pOutInsertionPos) {
-    if (trackIds.isEmpty()) {
+    if (trackIds.isEmpty() || m_iPlaylistId <= 0) {
+        // andy-custom: no playlist is shown (side pane after its x) - the rows
+        // would belong to a playlist that does not exist.
         return 0;
     }
 
@@ -419,6 +421,11 @@ void PlaylistTableModel::moveTrack(const QModelIndex& sourceIndex,
 }
 
 bool PlaylistTableModel::isLocked() {
+    if (m_iPlaylistId <= 0) {
+        // andy-custom: no playlist shown, see addTracksWithTrackIds(). The view
+        // refuses drops and Ctrl+V for a locked model.
+        return true;
+    }
     return m_pTrackCollectionManager->internalCollection()->getPlaylistDAO().isPlaylistLocked(m_iPlaylistId);
 }
 

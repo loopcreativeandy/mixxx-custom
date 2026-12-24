@@ -2897,6 +2897,7 @@ if(BUILD_TESTING)
     src/test/crowdratingsession_test.cpp
     src/test/trackeditlog_test.cpp
     src/test/tagedit_test.cpp
+    src/test/librarylists_test.cpp
     src/test/practiceplays_test.cpp
     src/test/bpmapproval_test.cpp
     src/test/bargrid_test.cpp

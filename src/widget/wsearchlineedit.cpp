@@ -555,6 +555,13 @@ void WSearchLineEdit::keyPressEvent(QKeyEvent* keyEvent) {
         if (slotClearSearchIfClearButtonHasFocus()) {
             return;
         }
+        if (hasPendingTagCompletion()) {
+            // andy-custom: search for the typed text (Right accepts the tag). The
+            // line edit must not see this Enter: it would replace the suggested
+            // tag with a saved search that starts with the same letters.
+            slotTriggerSearch();
+            return;
+        }
         if (hasSelectedText()) {
             QComboBox::keyPressEvent(keyEvent);
             slotTriggerSearch();

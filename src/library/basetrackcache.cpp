@@ -1,6 +1,7 @@
 #include "library/basetrackcache.h"
 
 #include "control/controlobject.h"
+#include "library/practiceplays.h"
 #include "library/queryutil.h"
 #include "library/searchquery.h"
 #include "library/searchqueryparser.h"
@@ -364,6 +365,12 @@ QVariant BaseTrackCache::getTrackValueForColumn(TrackPointer pTrack,
     if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED) == column) {
         return QVariant{pTrack->getPlayCounter().getTimesPlayed()};
     }
+    if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYS_THIS_YEAR) == column) {
+        // andy-custom: not a property of the track, but a track with unsaved
+        // changes is sorted by this value - without it, it counts as 0 plays.
+        return QVariant{mixxx::practiceplays::PlaysThisYear::playsFor(
+                m_database, pTrack->getLocation())};
+    }
     if (fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_RATING) == column) {
         return QVariant{pTrack->getRating()};
     }
@@ -719,6 +726,7 @@ int BaseTrackCache::compareColumnValues(int sortColumn,
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_SAMPLERATE) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_CHANNELS) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED) ||
+            sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_PLAYS_THIS_YEAR) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_RATING) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_COLOR) ||
             sortColumn == fieldIndex(ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION)) {

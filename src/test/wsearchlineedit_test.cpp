@@ -73,3 +73,18 @@ TEST_F(WSearchLineEditTagTest, NoSuggestionForOneCharOrUnknownWord) {
     type("xyz");
     EXPECT_EQ(QStringLiteral("xyz"), m_pEdit->lineEdit()->text());
 }
+
+// Enter means what the box shows: with a tag suggested it must not jump to an
+// older search that starts with the same letters.
+TEST_F(WSearchLineEditTagTest, EnterDoesNotSwapTheTagForAnOlderSearch) {
+    // Saved in the history
+    type("zouk bpm:80");
+    QTest::keyClick(m_pEdit.get(), Qt::Key_Return);
+    m_pEdit->slotClearSearch();
+
+    QSignalSpy spy(m_pEdit.get(), &WSearchLineEdit::search);
+    type("zou");
+    ASSERT_EQ(QStringLiteral("Zoukable!"), m_pEdit->lineEdit()->text());
+    QTest::keyClick(m_pEdit.get(), Qt::Key_Return);
+    EXPECT_EQ(QStringLiteral("zou"), lastSearch(spy).toLower());
+}
