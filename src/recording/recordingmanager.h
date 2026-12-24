@@ -17,6 +17,7 @@
 #include "recording/maindeck.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
+#include "track/trackid.h"
 
 class EngineMixer;
 class QuickFilterControls;
@@ -63,17 +64,33 @@ class RecordingManager : public QObject {
     void slotSetRecording(bool recording);
     void slotToggleRecording(double value);
 
+  public:
+    /// andy-custom CP218: Mixxx is closed while recording. The engine closes
+    /// the file when it is destroyed, too late for isRecording(false) to get
+    /// here - so the name and tracklist are collected first (controls, decks
+    /// and live session still exist) and applied once the engine is gone.
+    void prepareForQuit();
+    void finishForQuit();
+
   private slots:
     void slotPlayedTick();
 
   private:
+    friend class RecordingManagerTest;
+
     // CP124/CP128: short recordings (<= 10 tracks) are renamed on stop to Andy's set
     // naming convention, see recording/recordingname.h.
     struct PlayedTrack {
-        TrackPointer pTrack;
-        qint64 playedMillis;
+        // CP218: a copy, no TrackPointer. Mixxx saves a track's edits (hotcues,
+        // play count, BPM ...) when its last pointer goes away; holding every
+        // song until the recording stops would lose them all in a crash.
+        TrackId id;
+        QString location;
+        QString artist;
+        QString title;
+        qint64 playedMillis = 0;
         // CP130: offset of the first audible moment within the recording.
-        qint64 firstAudibleMillis;
+        qint64 firstAudibleMillis = 0;
     };
     struct PendingRename {
         QString location;

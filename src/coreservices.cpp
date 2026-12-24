@@ -975,10 +975,6 @@ void CoreServices::finalize() {
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting Library";
     CLEAR_AND_CHECK_DELETED(m_pLibrary);
 
-    // RecordingManager depends on config, engine
-    qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting RecordingManager";
-    CLEAR_AND_CHECK_DELETED(m_pRecordingManager);
-
 #ifdef __BROADCAST__
     // BroadcastManager depends on config, engine
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting BroadcastManager";
@@ -988,6 +984,15 @@ void CoreServices::finalize() {
     // EngineMixer depends on Config and m_pEffectsManager.
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting EngineMixer";
     CLEAR_AND_CHECK_DELETED(m_pEngine);
+
+    // andy-custom CP218: after the engine, which closes a running recording's
+    // file when it is destroyed (EngineRecord uses the manager's status
+    // control until then). Now the file can get its name and tracklist.
+    qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting RecordingManager";
+    if (m_pRecordingManager) {
+        m_pRecordingManager->finishForQuit();
+    }
+    CLEAR_AND_CHECK_DELETED(m_pRecordingManager);
 #ifdef __RUBBERBAND__
     RubberBandWorkerPool::destroy();
 #endif

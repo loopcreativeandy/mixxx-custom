@@ -37,19 +37,6 @@ constexpr double kAudibleGain = 0.1;
 // Same pregain cut-off PlayerInfo uses for the "currently playing" deck.
 constexpr double kMinPregain = 0.25;
 constexpr int kPlayedTickMillis = 1000;
-
-bool isSameTrack(const TrackPointer& a, const TrackPointer& b) {
-    if (a == b) {
-        return true;
-    }
-    if (!a || !b) {
-        return false;
-    }
-    if (a->getId().isValid() && b->getId().isValid()) {
-        return a->getId() == b->getId();
-    }
-    return a->getLocation() == b->getLocation();
-}
 } // namespace
 
 RecordingManager::RecordingManager(UserSettingsPointer pConfig, EngineMixer* pEngine)
@@ -212,6 +199,12 @@ void RecordingManager::splitContinueRecording()
 }
 
 void RecordingManager::stopRecording() {
+    if (m_pCoRecStatus->get() == RECORD_OFF) {
+        // CP218: stopped already, the engine just hasn't closed the file yet
+        // (up to a second). A second press must not throw away the name and
+        // tracklist collected by the first.
+        return;
+    }
     qDebug() << "Recording stopped";
     if (m_bRecording) {
         prepareAutoRename();
@@ -439,9 +432,19 @@ double RecordingManager::deckLevel(int deckIndex) {
 }
 
 int RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMillis) {
+    const TrackId id = pTrack->getId();
+    const QString location = pTrack->getLocation();
     for (int i = 0; i < m_playedTracks.size(); ++i) {
-        if (isSameTrack(m_playedTracks[i].pTrack, pTrack)) {
-            m_playedTracks[i].playedMillis += elapsedMillis;
+        PlayedTrack& played = m_playedTracks[i];
+        const bool sameTrack = played.id.isValid() && id.isValid()
+                ? played.id == id
+                : played.location == location;
+        if (sameTrack) {
+            // Tags may have been edited since.
+            played.location = location;
+            played.artist = pTrack->getArtist();
+            played.title = pTrack->getTitle();
+            played.playedMillis += elapsedMillis;
             return i;
         }
     }
@@ -449,7 +452,12 @@ int RecordingManager::accrueTrack(const TrackPointer& pTrack, qint64 elapsedMill
     const qint64 firstAudible = m_recordingClock.isValid()
             ? std::max<qint64>(0, m_recordingClock.elapsed() - elapsedMillis)
             : 0;
-    m_playedTracks.append(PlayedTrack{pTrack, elapsedMillis, firstAudible});
+    m_playedTracks.append(PlayedTrack{id,
+            location,
+            pTrack->getArtist(),
+            pTrack->getTitle(),
+            elapsedMillis,
+            firstAudible});
     return static_cast<int>(m_playedTracks.size()) - 1;
 }
 
@@ -511,15 +519,15 @@ void RecordingManager::prepareAutoRename() {
         if (played.playedMillis < kMinPlayedMillisForName) {
             continue;
         }
-        tracklist.append(mixxx::settracklist::Entry{played.pTrack->getLocation(),
-                played.pTrack->getArtist(),
-                played.pTrack->getTitle(),
+        tracklist.append(mixxx::settracklist::Entry{played.location,
+                played.artist,
+                played.title,
                 played.firstAudibleMillis,
                 played.playedMillis,
                 m_mainTracker.mainSince(i)});
-        const QString title = played.pTrack->getTitle().trimmed().isEmpty()
-                ? QFileInfo(played.pTrack->getLocation()).completeBaseName()
-                : played.pTrack->getTitle();
+        const QString title = played.title.trimmed().isEmpty()
+                ? QFileInfo(played.location).completeBaseName()
+                : played.title;
         if (!recordingname::camelCaseTitle(title).isEmpty()) {
             titles.append(title);
         }
@@ -541,6 +549,22 @@ void RecordingManager::prepareAutoRename() {
     m_pendingRename.zoukMode =
             ControlObject::get(ConfigKey(QStringLiteral("[Controls]"),
                     QStringLiteral("zouk_mode"))) > 0.0;
+}
+
+void RecordingManager::prepareForQuit() {
+    // Status OFF = stopped a moment ago, m_pendingRename is waiting already.
+    if (m_bRecording && m_pCoRecStatus->get() != RECORD_OFF) {
+        prepareAutoRename();
+        // The engine still writes the last bytes; no dialog while closing.
+        m_dfSilence = true;
+    }
+}
+
+void RecordingManager::finishForQuit() {
+    if (!m_pendingRename.location.isEmpty()) {
+        performAutoRename();
+        m_pendingRename = PendingRename();
+    }
 }
 
 void RecordingManager::performAutoRename() {

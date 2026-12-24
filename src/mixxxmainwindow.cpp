@@ -627,6 +627,12 @@ MixxxMainWindow::~MixxxMainWindow() {
     Timer t("~MixxxMainWindow");
     t.start();
 
+    // andy-custom CP218: closed while recording - collect the recording's name
+    // and tracklist while the decks and the live session still exist.
+    if (m_pCoreServices->getRecordingManager()) {
+        m_pCoreServices->getRecordingManager()->prepareForQuit();
+    }
+
     // Save the current window state (position, maximized, etc)
     // Note(ronso0): Unfortunately saveGeometry() also stores the fullscreen state.
     // On next start restoreGeometry would enable fullscreen mode even though that

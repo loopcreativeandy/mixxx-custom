@@ -2855,6 +2855,7 @@ if(BUILD_TESTING)
     src/test/rotary_test.cpp
     src/test/samplebuffertest.cpp
     src/test/schemamanager_test.cpp
+    src/test/recordingmanager_test.cpp
     src/test/recordingname_test.cpp
     src/test/maindeck_test.cpp
     src/test/searchqueryparsertest.cpp
