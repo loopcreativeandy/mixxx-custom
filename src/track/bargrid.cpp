@@ -789,6 +789,10 @@ audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues
             continue;
         }
         const QString label = pCue->getLabel();
+        if (label.startsWith(kUncheckedMark)) {
+            // IDEA-43 / CP216: an unchecked marker (the auto start marker) is no ONE.
+            continue;
+        }
         const bool phrase = marksPhrase(label);
         if (!phrase && !marksOne(label)) {
             continue;

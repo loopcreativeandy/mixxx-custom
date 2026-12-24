@@ -818,6 +818,18 @@ TEST(BarGridTest, A4LoopEntryIsTheOneInside) {
     EXPECT_EQ(audio::FramePos(beatPos(30)), loopEntryPosition(*pPlain, cues));
 }
 
+// ANDY'S WISH (2026-12-16): "An unapproved marker should not set a one." The auto
+// start marker (unchecked) on pad 1 inside a loop must not move where the loop's
+// pad starts; once he checks it, it is a ONE like any other.
+TEST(BarGridTest, UncheckedStartMarkerIsNotTheOneOfALoop) {
+    CuePointer pLoop = cue(3, beatPos(8), QString(), CueType::Loop);
+    pLoop->setStartAndEndPosition(audio::FramePos(beatPos(8)), audio::FramePos(beatPos(40)));
+    const CuePointer start = cue(1, beatPos(11), uncheckedLabel(kStartMarker));
+    EXPECT_EQ(audio::FramePos(beatPos(8)), loopEntryPosition(*pLoop, {pLoop, start}));
+    ASSERT_TRUE(setUnchecked(start.get(), false));
+    EXPECT_EQ(audio::FramePos(beatPos(11)), loopEntryPosition(*pLoop, {pLoop, start}));
+}
+
 TEST(BarGridTest, M1LoopEntryPrefersPhraseLevelMarkers) {
     // Andy 2026-12-09: a ONE / chorus / start inside the loop beats a plain
     // downbeat even when the downbeat comes first; among them the earliest wins.

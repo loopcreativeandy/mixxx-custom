@@ -124,6 +124,15 @@ std::optional<HotcueLink> planHotcueLink(const stemoriginal::HotcueBank& origina
 /// Bank 1 of every given track, read straight from the cues table (no track loads).
 QHash<TrackId, stemoriginal::HotcueBank> loadHotcueBanks(const QSqlDatabase& db);
 
+/// An analysis writes a cue by itself (the unchecked start marker on hotcue 1,
+/// moving pads 1-7 up when needed). True when giving `indices` of `source` to
+/// `target` would take a cue away that `target` has no other copy of afterwards.
+/// `offsetSeconds` = how much later the target's audio is.
+bool wouldLoseCue(const stemoriginal::HotcueBank& target,
+        const stemoriginal::HotcueBank& source,
+        const QList<int>& indices,
+        double offsetSeconds);
+
 /// Every pair that needs a change, with label/ids filled in, sorted by song.
 QList<HotcueLink> planHotcueLinks(const QList<Pair>& pairs,
         const QHash<TrackId, stemoriginal::HotcueBank>& banks);
@@ -178,7 +187,11 @@ class Follower : public QObject {
     bool applyHotcueLink(const HotcueLink& link);
 
     /// B3: hotcue indices `indices` (0-15) of `pSource` onto its counterpart now.
-    void shareHotcues(const TrackPointer& pSource, const QList<int>& indices, bool async);
+    /// `fromAnalyzer`: not his edit - only when no cue of the counterpart gets lost.
+    void shareHotcues(const TrackPointer& pSource,
+            const QList<int>& indices,
+            bool async,
+            bool fromAnalyzer = false);
 
   signals:
     /// One line for the deck notice (e.g. "Stem follows: 97.00 BPM - Artist - Title").
@@ -201,11 +214,14 @@ class Follower : public QObject {
     };
     struct PendingCues {
         TrackPointer pTrack;
-        QList<int> indices;
+        QList<int> indices;         // his own edits
+        QList<int> analyzerIndices; // written by an analysis
     };
 
     void onChanged(TrackId id, bool fromAnalyzer);
-    void onCuesChanged(TrackId id);
+    /// `analysed` = the hotcues right after an analysis wrote one (nullopt: his
+    /// edit, read live) - so an edit he makes at the same time still counts as his.
+    void onCuesChanged(TrackId id, const std::optional<stemoriginal::HotcueBank>& analysed);
     void flushPendingCues();
     /// The other half of `pSource` (loaded), or nullptr.
     TrackPointer counterpartOf(const TrackPointer& pSource) const;

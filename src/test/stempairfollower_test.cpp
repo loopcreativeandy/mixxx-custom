@@ -2,7 +2,17 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTest>
+#include <functional>
+
+#include "analyzer/analyzerthread.h"
+#include "library/startcue.h"
 #include "test/librarytest.h"
+#include "track/bargrid.h"
 #include "track/beats.h"
 #include "track/keyfactory.h"
 #include "track/track.h"
@@ -185,4 +195,156 @@ TEST(StemPairFollowerTest, firstLinkLeavesMatchingPairsAlone) {
     ASSERT_TRUE(link.has_value());
     EXPECT_FALSE(link->conflict);
     EXPECT_TRUE(hotcueLinkReport({*link}).contains(QStringLiteral("hotcue 6 at 0:14.000")));
+}
+
+// ---- CP216: an analysis on one half never takes a cue away from the other one.
+
+namespace {
+
+/// The follower tells an analysis from his own edit by the thread it runs on.
+class FakeAnalysis : public AnalyzerThread {
+  public:
+    FakeAnalysis(mixxx::DbConnectionPoolPtr pPool,
+            UserSettingsPointer pConfig,
+            std::function<void()> work)
+            : AnalyzerThread(99, std::move(pPool), std::move(pConfig), AnalyzerModeFlags::All),
+              m_work(std::move(work)) {
+    }
+
+  protected:
+    void doRun() override {
+        m_work();
+    }
+
+  private:
+    const std::function<void()> m_work;
+};
+
+class StemPairCueFollowTest : public LibraryTest {
+  protected:
+    void SetUp() override {
+        m_pFollower = std::make_unique<Follower>(dbConnection(), trackCollectionManager());
+        m_original = addTrack(QStringLiteral("Artist - Title.mp3"));
+        m_stem = addTrack(QStringLiteral("Artist - Title.stem.m4a"));
+        ASSERT_TRUE(storeOffset(dbConnection(), m_stem, m_original, 0.0, 0.99));
+        m_pOriginal = trackCollectionManager()->getTrackById(m_original);
+        m_pStem = trackCollectionManager()->getTrackById(m_stem);
+        ASSERT_TRUE(m_pOriginal && m_pStem);
+    }
+
+    TrackId addTrack(const QString& fileName) {
+        const QString directory = QDir::tempPath() + QStringLiteral("/cp216");
+        QSqlQuery query(dbConnection());
+        query.prepare(QStringLiteral(
+                "INSERT INTO track_locations (location, filename, directory, filesize, "
+                "fs_deleted, needs_verification) VALUES (?, ?, ?, 1, 0, 0)"));
+        query.addBindValue(QString(directory + QChar('/') + fileName));
+        query.addBindValue(fileName);
+        query.addBindValue(directory);
+        EXPECT_TRUE(query.exec()) << query.lastError().text().toStdString();
+        const QVariant location = query.lastInsertId();
+        query.prepare(QStringLiteral(
+                "INSERT INTO library (artist, title, location, duration, samplerate, channels, "
+                "bitrate, mixxx_deleted, header_parsed) "
+                "VALUES ('Artist', 'Title', ?, 180, 44100, 2, 320, 0, 1)"));
+        query.addBindValue(location);
+        EXPECT_TRUE(query.exec()) << query.lastError().text().toStdString();
+        return TrackId(query.lastInsertId());
+    }
+
+    static CuePointer addCue(const TrackPointer& pTrack,
+            int slot,
+            double seconds,
+            const QString& label = QString(),
+            double endSeconds = -1) {
+        const CuePointer pCue = pTrack->createAndAddCue(
+                endSeconds < 0 ? mixxx::CueType::HotCue : mixxx::CueType::Loop,
+                slot,
+                mixxx::audio::FramePos(seconds * 44100),
+                endSeconds < 0 ? mixxx::audio::kInvalidFramePos
+                               : mixxx::audio::FramePos(endSeconds * 44100),
+                mixxx::RgbColor(0xF8D200));
+        pCue->setLabel(label);
+        return pCue;
+    }
+
+    /// What the silence analyzer does at the end (first sound at `seconds`).
+    void analyse(const TrackPointer& pTrack, double seconds) {
+        FakeAnalysis thread(dbConnectionPooler(), config(), [&]() {
+            pTrack->setMainCuePosition(mixxx::audio::FramePos(seconds * 44100));
+            pTrack->createAndAddCue(mixxx::CueType::Intro,
+                    Cue::kNoHotCue,
+                    mixxx::audio::FramePos(seconds * 44100),
+                    mixxx::audio::kInvalidFramePos);
+            mixxx::startcue::applyToTrack(*pTrack);
+        });
+        thread.start();
+        ASSERT_TRUE(thread.wait(30000));
+    }
+
+    static bool waitFor(const std::function<bool()>& done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!done() && timer.elapsed() < 30000) {
+            QCoreApplication::processEvents();
+            QTest::qSleep(5);
+        }
+        return done();
+    }
+
+    static double at(const TrackPointer& pTrack, int slot) {
+        const CuePointer pCue = pTrack->findHotcueByIndex(slot);
+        return pCue ? pCue->getPosition().value() / 44100 : -1;
+    }
+
+    std::unique_ptr<Follower> m_pFollower;
+    TrackId m_original;
+    TrackId m_stem;
+    TrackPointer m_pOriginal;
+    TrackPointer m_pStem;
+};
+
+} // namespace
+
+// ANDY'S WISH (2026-12-24 audit): "does an automatic step ever change or delete a cue
+// he set himself?" - loading a new stem that was never analysed gave it the start
+// marker on hotcue 1, and that replaced HIS hotcue 1 on the original.
+TEST_F(StemPairCueFollowTest, StartMarkerOfANewStemKeepsHisHotcueOneOnTheOriginal) {
+    addCue(m_pOriginal, 0, 42.0, QStringLiteral("mine"));
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pStem);
+    analyse(m_pStem, 0.1);
+    ASSERT_NEAR(0.1, at(m_pStem, 0), 0.001);
+    addCue(m_pStem, 5, 60.0); // his own edit: still follows
+    ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 5) > 0; }));
+    EXPECT_NEAR(42.0, at(m_pOriginal, 0), 0.001);
+    EXPECT_EQ(QStringLiteral("mine"), m_pOriginal->findHotcueByIndex(0)->getLabel());
+}
+
+// Nothing to lose on the other half: the marker (and the pads it moved up) follow.
+TEST_F(StemPairCueFollowTest, StartMarkerFollowsWhenNoCueGetsLost) {
+    addCue(m_pOriginal, 0, 42.0, QStringLiteral("mine"));
+    addCue(m_pStem, 0, 42.0, QStringLiteral("mine"));
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pStem);
+    analyse(m_pStem, 0.1);
+    ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 1) > 0; }));
+    EXPECT_NEAR(0.1, at(m_pOriginal, 0), 0.001);
+    EXPECT_NEAR(42.0, at(m_pOriginal, 1), 0.001);
+    EXPECT_EQ(QStringLiteral("mine"), m_pOriginal->findHotcueByIndex(1)->getLabel());
+}
+
+// His own edits: a saved loop set on another pad, the old pad cleared and reused.
+TEST_F(StemPairCueFollowTest, ALoopSetOnAnotherPadFollows) {
+    addCue(m_pOriginal, 3, 72.0, QString(), 80.0);
+    const CuePointer pLoop = addCue(m_pStem, 3, 72.0, QString(), 80.0);
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pStem);
+    addCue(m_pStem, 5, 72.0, QString(), 80.0);
+    m_pStem->removeCue(pLoop);
+    addCue(m_pStem, 3, 72.0, mixxx::bargrid::kChorusMarker);
+    ASSERT_TRUE(waitFor([&] {
+        const CuePointer pCue = m_pOriginal->findHotcueByIndex(3);
+        return pCue && pCue->getType() == mixxx::CueType::HotCue;
+    }));
+    const CuePointer pCopy = m_pOriginal->findHotcueByIndex(5);
+    ASSERT_TRUE(pCopy);
+    EXPECT_EQ(mixxx::CueType::Loop, pCopy->getType());
 }

@@ -6,6 +6,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QtConcurrentRun>
+#include <algorithm>
 
 #include "analyzer/analyzerthread.h"
 #include "engine/engine.h"
@@ -289,6 +290,27 @@ std::optional<HotcueLink> planHotcueLink(const stemoriginal::HotcueBank& origina
     return link;
 }
 
+bool wouldLoseCue(const stemoriginal::HotcueBank& target,
+        const stemoriginal::HotcueBank& source,
+        const QList<int>& indices,
+        double offsetSeconds) {
+    stemoriginal::HotcueBank after = target;
+    for (int i : indices) {
+        after[i] = source[i];
+        after[i].startSeconds += offsetSeconds;
+        if (after[i].endSeconds >= 0) {
+            after[i].endSeconds += offsetSeconds;
+        }
+    }
+    return std::any_of(indices.cbegin(), indices.cend(), [&](int i) {
+        return target[i].used &&
+                std::none_of(after.cbegin(), after.cend(), [&](const auto& slot) {
+                    return stemoriginal::sameHotcue(
+                            slot, target[i], 0.0, kLinkToleranceSeconds);
+                });
+    });
+}
+
 QHash<TrackId, stemoriginal::HotcueBank> loadHotcueBanks(const QSqlDatabase& db) {
     QHash<TrackId, stemoriginal::HotcueBank> banks;
     QSqlQuery query(db);
@@ -443,9 +465,15 @@ void Follower::watchDeck(const QString& group, const TrackPointer& pTrack) {
             pTrack.get(),
             &Track::cuesUpdated,
             this,
-            [this, id]() {
+            [this, id, pSender = pTrack.get()]() {
+                std::optional<stemoriginal::HotcueBank> analysed;
+                if (dynamic_cast<AnalyzerThread*>(QThread::currentThread())) {
+                    analysed = stemoriginal::hotcueBankOf(*pSender);
+                }
                 QMetaObject::invokeMethod(
-                        this, [this, id]() { onCuesChanged(id); }, Qt::QueuedConnection);
+                        this,
+                        [this, id, analysed]() { onCuesChanged(id, analysed); },
+                        Qt::QueuedConnection);
             },
             Qt::DirectConnection);
     m_decks.insert(group, watched);
@@ -631,13 +659,14 @@ TrackPointer Follower::counterpartOf(const TrackPointer& pSource) const {
     return m_pTrackCollectionManager->getTrackById(targetId);
 }
 
-void Follower::onCuesChanged(TrackId id) {
+void Follower::onCuesChanged(
+        TrackId id, const std::optional<stemoriginal::HotcueBank>& analysed) {
     for (auto it = m_decks.begin(); it != m_decks.end(); ++it) {
         if (!it->pTrack || it->pTrack->getId() != id) {
             continue;
         }
         const stemoriginal::HotcueBank before = it->cues;
-        it->cues = stemoriginal::hotcueBankOf(*it->pTrack);
+        it->cues = analysed ? *analysed : stemoriginal::hotcueBankOf(*it->pTrack);
         if (isSuppressed(id)) {
             return; // our own copy arriving
         }
@@ -648,8 +677,13 @@ void Follower::onCuesChanged(TrackId id) {
         PendingCues& pending = m_pendingCues[id];
         pending.pTrack = it->pTrack;
         for (int slot : indices) {
-            if (!pending.indices.contains(slot)) {
-                pending.indices.append(slot);
+            // The label of a cue the analysis just made arrives on this thread
+            // (cues live here), so a slot it wrote stays its until the burst ends.
+            const bool byAnalysis = analysed || pending.analyzerIndices.contains(slot);
+            QList<int>& pendingSlots =
+                    byAnalysis ? pending.analyzerIndices : pending.indices;
+            if (!pendingSlots.contains(slot)) {
+                pendingSlots.append(slot);
             }
         }
         m_pCueDebounce->start();
@@ -661,6 +695,14 @@ void Follower::flushPendingCues() {
     const auto pending = std::exchange(m_pendingCues, {});
     for (const auto& p : pending) {
         shareHotcues(p.pTrack, p.indices, true);
+        // CP216: a slot he touched himself in the same burst is his edit.
+        QList<int> analyzerOnly;
+        for (int slot : p.analyzerIndices) {
+            if (!p.indices.contains(slot)) {
+                analyzerOnly.append(slot);
+            }
+        }
+        shareHotcues(p.pTrack, analyzerOnly, true, true);
     }
 }
 
@@ -693,7 +735,10 @@ bool Follower::applyHotcueLink(const HotcueLink& link) {
     return ok;
 }
 
-void Follower::shareHotcues(const TrackPointer& pSource, const QList<int>& indices, bool async) {
+void Follower::shareHotcues(const TrackPointer& pSource,
+        const QList<int>& indices,
+        bool async,
+        bool fromAnalyzer) {
     const TrackPointer pTarget = counterpartOf(pSource);
     if (!pTarget || indices.isEmpty()) {
         return;
@@ -702,7 +747,7 @@ void Follower::shareHotcues(const TrackPointer& pSource, const QList<int>& indic
             pTarget,
             pSource->getBeats(),
             async,
-            [this, pSource, pTarget, indices](std::optional<double> offset) {
+            [this, pSource, pTarget, indices, fromAnalyzer](std::optional<double> offset) {
                 if (!offset) {
                     emit notice(tr("%1 couldn't be lined up - hotcue NOT shared - %2")
                                         .arg(stemoriginal::isStemFileLocation(
@@ -710,6 +755,18 @@ void Follower::shareHotcues(const TrackPointer& pSource, const QList<int>& indic
                                                         ? tr("Original")
                                                         : tr("Stem"))
                                         .arg(labelOf(*pSource)));
+                    return;
+                }
+                // CP216: a start marker set by an analysis never replaces a cue
+                // that only the other half has.
+                if (fromAnalyzer &&
+                        wouldLoseCue(stemoriginal::hotcueBankOf(*pTarget),
+                                stemoriginal::hotcueBankOf(*pSource),
+                                indices,
+                                *offset)) {
+                    kLogger.info() << "analysis changed hotcues of" << pSource->getLocation()
+                                   << "- not shared, would replace cues of"
+                                   << pTarget->getLocation();
                     return;
                 }
                 applyHotcues(pSource, pTarget, indices, *offset);

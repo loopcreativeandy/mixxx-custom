@@ -292,7 +292,8 @@ TypeKeyResult applyTypeKey(Cue* pCue,
 
 /// A4 "loop with a ONE inside": where the loop's pad starts. Inside
 /// [loop start, loop end): the earliest phrase-level marker (ONE / chorus /
-/// start), else the earliest downbeat marker (M1), else the loop start. Not a
+/// start), else the earliest downbeat marker (M1), else the loop start. Unchecked
+/// markers (◌) don't count, like everywhere else (IDEA-43). Not a
 /// loop (or no valid range) → the cue's own position.
 audio::FramePos loopEntryPosition(const Cue& loop, const QList<CuePointer>& cues);
 
