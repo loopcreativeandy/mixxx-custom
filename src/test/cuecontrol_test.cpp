@@ -467,6 +467,29 @@ TEST_F(CueControlTest, SeekOnSetCuePlay) {
     EXPECT_FRAMEPOS_EQ(newCuePos, getCurrentFramePos());
 }
 
+// andy-custom CP224. Andy's wish: the controller's cue pad on a stopped deck only
+// jumps to the cue point, it never puts audio into the mix. The pad (script v51)
+// sends cue_gotoandstop without a release, so pressing it again must be harmless.
+TEST_F(CueControlTest, StoppedDeckCuePadJumpsAndStaysSilent) {
+    m_pQuantizeEnabled->set(0);
+    TrackPointer pTrack = createTestTrack();
+    constexpr auto kCuePos = mixxx::audio::FramePos(100000);
+    pTrack->setMainCuePosition(kCuePos);
+    loadTrack(pTrack);
+    setCurrentFramePos(mixxx::audio::FramePos(250000));
+
+    const ConfigKey playKey(m_sGroup1, QStringLiteral("play"));
+    for (int press = 0; press < 3; ++press) {
+        ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("cue_gotoandstop")), 1);
+        for (int i = 0; i < 5; ++i) {
+            ProcessBuffer();
+        }
+        EXPECT_DOUBLE_EQ(0.0, ControlObject::get(playKey));
+        EXPECT_FRAMEPOS_EQ(kCuePos, getCurrentFramePos());
+        EXPECT_FRAMEPOS_EQ_CONTROL(kCuePos, m_pCuePoint);
+    }
+}
+
 TEST_F(CueControlTest, IntroCue_SetStartEnd_ClearStartEnd) {
     TrackPointer pTrack = createAndLoadFakeTrack();
 

@@ -767,6 +767,44 @@ TEST_F(HotcueControlTest, StoppedDeckCueLoopThenGotoLandsOnTheOne) {
     EXPECT_FALSE(m_pPlay->toBool());
 }
 
+// andy-custom CP224. Andy's wish: pressing the loop hotcue pad again jumps again
+// and keeps the loop on, also on a stopped deck. The pad (script v51) sends
+// cueloop, a toggle, only while the hotcue's status isn't Active.
+TEST_F(HotcueControlTest, StoppedDeckLoopPadPressedAgainKeepsTheLoopOn) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    const mixxx::audio::FrameDiff_t beat = getBeatLengthFrames(pTrack);
+    const auto loopStart = mixxx::audio::FramePos(8 * beat);
+    pTrack->createAndAddCue(mixxx::CueType::Loop,
+            0,
+            loopStart,
+            mixxx::audio::FramePos(24 * beat));
+    ProcessBuffer();
+    m_pPlay->set(0);
+    setCurrentFramePosition(mixxx::audio::FramePos(40 * beat));
+    ProcessBuffer();
+
+    const auto padPress = [this] {
+        if (m_pHotcue1Status->get() != static_cast<double>(HotcueControl::Status::Active)) {
+            ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("hotcue_1_cueloop")), 1);
+        }
+        ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("hotcue_1_goto")), 1);
+        ProcessBuffer();
+    };
+    for (int press = 0; press < 3; ++press) {
+        padPress();
+        EXPECT_NEAR(loopStart.value(), currentFramePosition().value(), 1.0);
+        EXPECT_DOUBLE_EQ(1.0, m_pLoopEnabled->get());
+        EXPECT_FALSE(m_pPlay->toBool());
+    }
+
+    // Loop switched off on screen: the pad switches it on again.
+    m_pLoopEnabled->set(0);
+    ProcessBuffer();
+    padPress();
+    EXPECT_DOUBLE_EQ(1.0, m_pLoopEnabled->get());
+    EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active), m_pHotcue1Status->get());
+}
+
 TEST_F(HotcueControlTest, A4LoopPadStartsAtTheOneFromBehindTheLoop) {
     TrackPointer pTrack = loadTestTrackWithBpm(120.0);
     const mixxx::audio::FrameDiff_t beat = getBeatLengthFrames(pTrack);
