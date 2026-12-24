@@ -14,8 +14,10 @@ class QAction;
 class VisibilityControlConnection : public QObject {
     Q_OBJECT
   public:
-    VisibilityControlConnection(QObject* pParent, QAction* pAction,
-                                const ConfigKey& key);
+    VisibilityControlConnection(QObject* pParent,
+            QAction* pAction,
+            const ConfigKey& key,
+            UserSettingsPointer pConfig);
 
   public slots:
     void slotClearControl();
@@ -27,6 +29,7 @@ class VisibilityControlConnection : public QObject {
 
   private:
     ConfigKey m_key;
+    UserSettingsPointer m_pConfig;
     QScopedPointer<ControlProxy> m_pControl;
     QAction* m_pAction;
 };

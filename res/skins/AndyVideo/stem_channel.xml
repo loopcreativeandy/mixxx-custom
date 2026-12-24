@@ -153,7 +153,7 @@
               </KnobComposed>
             </Children>
             <Connection>
-              <ConfigKey persist="false">[Skin],show_effectrack</ConfigKey>
+              <ConfigKey persist="false"><Variable name="FxRackKey"/></ConfigKey>
               <BindProperty>visible</BindProperty>
             </Connection>
           </WidgetGroup>

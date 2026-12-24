@@ -28,7 +28,7 @@ Description:
             <Template src="skins:LateNight/helpers/skin_settings_labelbutton_2state.xml">
               <SetVariable name="TooltipId">show_samplers</SetVariable>
               <SetVariable name="Text">Samplers </SetVariable>
-              <SetVariable name="Setting">[Skin],show_samplers</SetVariable>
+              <SetVariable name="Setting"><Variable name="SamplersRackKey"/></SetVariable>
               <SetVariable name="Width">99f</SetVariable>
             </Template>
 
@@ -38,7 +38,7 @@ Description:
               <Children>
                 <!-- translucent cover when samplers are hidden -->
                 <Template src="skins:LateNight/helpers/skin_settings_cover_inverted.xml">
-                  <SetVariable name="Setting">[Skin],show_samplers</SetVariable>
+                  <SetVariable name="Setting"><Variable name="SamplersRackKey"/></SetVariable>
                 </Template>
 
                 <WidgetGroup>
@@ -85,7 +85,7 @@ Description:
           <Children>
             <!-- translucent cover when samplers are hidden -->
             <Template src="skins:LateNight/helpers/skin_settings_cover_inverted.xml">
-              <SetVariable name="Setting">[Skin],show_samplers</SetVariable>
+              <SetVariable name="Setting"><Variable name="SamplersRackKey"/></SetVariable>
             </Template>
 
             <WidgetGroup>

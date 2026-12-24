@@ -663,7 +663,7 @@ Description:
                       </Template>
                       <Template src="skins:LateNight/helpers/skin_settings_labelbutton_2state.xml">
                         <SetVariable name="Text">Effect Units</SetVariable>
-                        <SetVariable name="Setting">[Skin],show_effectrack</SetVariable>
+                        <SetVariable name="Setting"><Variable name="FxRackKey"/></SetVariable>
                         <SetVariable name="TooltipId">show_effects</SetVariable>
                         <SetVariable name="Width">114me</SetVariable>
                       </Template>
@@ -674,7 +674,7 @@ Description:
                         <Children>
                           <!-- translucent cover when effect rack is hidden -->
                           <Template src="skins:LateNight/helpers/skin_settings_cover_inverted.xml">
-                            <SetVariable name="Setting">[Skin],show_effectrack</SetVariable>
+                            <SetVariable name="Setting"><Variable name="FxRackKey"/></SetVariable>
                           </Template>
 
                           <WidgetGroup>
@@ -715,7 +715,7 @@ Description:
                     <Children>
                       <!-- translucent cover when effect rack is hidden -->
                       <Template src="skins:LateNight/helpers/skin_settings_cover_inverted.xml">
-                        <SetVariable name="Setting">[Skin],show_effectrack</SetVariable>
+                        <SetVariable name="Setting"><Variable name="FxRackKey"/></SetVariable>
                       </Template>
 
                       <Template src="skins:LateNight/helpers/skin_settings_button_2state.xml">

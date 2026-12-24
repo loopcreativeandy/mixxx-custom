@@ -2894,6 +2894,7 @@ if(BUILD_TESTING)
     src/test/uuid_test.cpp
     src/test/wbatterytest.cpp
     src/test/wpushbutton_test.cpp
+    src/test/skinrackkeys_test.cpp
     src/test/tooltipmode_test.cpp
     src/test/crowdratinghalves_test.cpp
     src/test/crowdratingsession_test.cpp

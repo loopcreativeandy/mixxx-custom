@@ -152,7 +152,7 @@
 
     </Children>
     <Connection>
-      <ConfigKey>[Skin],show_effectrack</ConfigKey>
+      <ConfigKey><Variable name="FxRackKey"/></ConfigKey>
       <BindProperty>visible</BindProperty>
     </Connection>
   </WidgetGroup>

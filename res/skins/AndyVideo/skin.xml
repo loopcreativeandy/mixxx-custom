@@ -107,25 +107,22 @@
       <attribute persist="true" config_key="[Skin],show_xfader">1</attribute>
       <attribute persist="true" config_key="[LateNight],show_vumeters_compact">1</attribute>
     <!-- Effects -->
-      <!-- Andy Video: FX / sampler / mic rows are OFF and stay off.
-           persist="false" is load-bearing here: LegacySkinParser only writes a
-           persist="true" default when the config key is still empty, so once
-           Mixxx has saved a value the skin default is ignored. persist="false"
-           is applied on every skin load instead, which is what a video skin
-           wants — those rows are unreadable on camera and they push the
-           presenter column off the bottom of the frame. Still toggleable from
-           the skin settings menu for the current session. -->
-      <attribute persist="false" config_key="[Skin],show_effectrack">0</attribute>
+      <!-- Andy Video: FX / sampler / mic rows start OFF (unreadable on camera,
+           and they push the presenter column off the bottom of the frame).
+           Own keys, not [Skin],show_*: those are stored once for all skins, so
+           switching them here also switched them in LateNight and in official
+           Mixxx. See FxRackKey / SamplersRackKey / MicAuxRackKey below. -->
+      <attribute persist="true" config_key="[AndyVideo],show_effectrack">0</attribute>
       <attribute persist="false" config_key="[Skin],show_4effectunits">0</attribute>
       <attribute persist="false" config_key="[Skin],show_superknobs">0</attribute>
     <!-- Samplers -->
-      <attribute persist="false" config_key="[Skin],show_samplers">0</attribute>
+      <attribute persist="true" config_key="[AndyVideo],show_samplers">0</attribute>
       <attribute persist="true" config_key="[LateNight],sampler_rows">1</attribute>
       <attribute persist="true" config_key="[LateNight],expand_samplers_1-4">0</attribute>
       <attribute persist="true" config_key="[LateNight],expand_samplers_1-8">0</attribute>
       <attribute persist="true" config_key="[LateNight],expand_samplers_9-16">0</attribute>
     <!-- Mic / Aux -->
-      <attribute persist="false" config_key="[Skin],show_microphones">0</attribute>
+      <attribute persist="true" config_key="[AndyVideo],show_microphones">0</attribute>
     <!-- Library -->
       <attribute config_key="[Skin],show_maximized_library">0</attribute>
       <attribute persist="true" config_key="[LateNight],max_lib_show_decks">1</attribute>
@@ -406,6 +403,14 @@
 
     <SetVariable name="Align">center</SetVariable>
 
+    <!-- andy-custom: which settings show the effects / sampler / mic racks. The
+         rack, toolbar and settings templates are shared with the Andy Video
+         skin, which has its own three, so neither skin switches the racks of
+         the other one. -->
+    <SetVariable name="FxRackKey">[AndyVideo],show_effectrack</SetVariable>
+    <SetVariable name="SamplersRackKey">[AndyVideo],show_samplers</SetVariable>
+    <SetVariable name="MicAuxRackKey">[AndyVideo],show_microphones</SetVariable>
+
     <!-- CP74: the preview deck is a singleton (defined in library.xml) that
          moves between the slots below; these two controls say which slot holds
          it and whether it hides itself when it is not playing. Own keys, so
@@ -528,8 +533,7 @@
     <!-- ⚠️ A SingletonContainer SHOWS whatever it holds, so a visibility
          Connection on a singleton's own root widget is overruled every time
          the container takes it. The three racks carry exactly such a
-         connection ([Skin],show_effectrack / show_samplers /
-         show_microphones), so every placement below wraps the container in a
+         connection (FxRackKey / SamplersRackKey / MicAuxRackKey), so every placement below wraps the container in a
          group that repeats that binding - without it the racks are forced
          visible and push the library out of the frame. -->
     <SingletonDefinition>
@@ -847,7 +851,7 @@
                                   </SingletonContainer>
                                 </Children>
                                 <Connection>
-                                  <ConfigKey>[Skin],show_effectrack</ConfigKey>
+                                  <ConfigKey><Variable name="FxRackKey"/></ConfigKey>
                                   <BindProperty>visible</BindProperty>
                                 </Connection>
                               </WidgetGroup>
@@ -860,7 +864,7 @@
                                   </SingletonContainer>
                                 </Children>
                                 <Connection>
-                                  <ConfigKey>[Skin],show_samplers</ConfigKey>
+                                  <ConfigKey><Variable name="SamplersRackKey"/></ConfigKey>
                                   <BindProperty>visible</BindProperty>
                                 </Connection>
                               </WidgetGroup>
@@ -873,7 +877,7 @@
                                   </SingletonContainer>
                                 </Children>
                                 <Connection>
-                                  <ConfigKey persist="true">[Skin],show_microphones</ConfigKey>
+                                  <ConfigKey persist="true"><Variable name="MicAuxRackKey"/></ConfigKey>
                                   <BindProperty>visible</BindProperty>
                                 </Connection>
                               </WidgetGroup>
@@ -1123,7 +1127,7 @@
                                 </SingletonContainer>
                               </Children>
                               <Connection>
-                                <ConfigKey>[Skin],show_effectrack</ConfigKey>
+                                <ConfigKey><Variable name="FxRackKey"/></ConfigKey>
                                 <BindProperty>visible</BindProperty>
                               </Connection>
                             </WidgetGroup>
@@ -1136,7 +1140,7 @@
                                 </SingletonContainer>
                               </Children>
                               <Connection>
-                                <ConfigKey>[Skin],show_samplers</ConfigKey>
+                                <ConfigKey><Variable name="SamplersRackKey"/></ConfigKey>
                                 <BindProperty>visible</BindProperty>
                               </Connection>
                             </WidgetGroup>
@@ -1149,7 +1153,7 @@
                                 </SingletonContainer>
                               </Children>
                               <Connection>
-                                <ConfigKey persist="true">[Skin],show_microphones</ConfigKey>
+                                <ConfigKey persist="true"><Variable name="MicAuxRackKey"/></ConfigKey>
                                 <BindProperty>visible</BindProperty>
                               </Connection>
                             </WidgetGroup>

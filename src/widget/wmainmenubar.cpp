@@ -30,6 +30,19 @@ namespace {
 constexpr int kMaxLoadToDeckActions = 4;
 const QString kSkinGroup = QStringLiteral("[Skin]");
 
+// The Andy Video skin has its own settings for the effects, sampler and mic
+// racks. The menu has to switch the rack that is on screen, not the one of the
+// other skins.
+ConfigKey keyInCurrentSkin(const ConfigKey& key, const UserSettingsPointer& pConfig) {
+    const QString andyVideo = QStringLiteral("AndyVideo");
+    if (key == ConfigKey(kSkinGroup, QStringLiteral("show_microphones")) &&
+            pConfig->getValueString(ConfigKey(QStringLiteral("[Config]"),
+                    QStringLiteral("ResizableSkin"))) == andyVideo) {
+        return ConfigKey(QStringLiteral("[AndyVideo]"), key.item);
+    }
+    return key;
+}
+
 QString buildWhatsThis(const QString& title, const QString& text) {
     QString preparedTitle = title;
     return QString("%1\n\n%2").arg(preparedTitle.remove("&"), text);
@@ -1272,7 +1285,7 @@ void WMainMenuBar::slotVisitUrl(const QUrl& url) {
 
 void WMainMenuBar::createVisibilityControl(QAction* pAction,
                                            const ConfigKey& key) {
-    auto* pConnection = new VisibilityControlConnection(this, pAction, key);
+    auto* pConnection = new VisibilityControlConnection(this, pAction, key, m_pConfig);
     connect(this,
             &WMainMenuBar::internalOnNewSkinLoaded,
             pConnection,
@@ -1303,9 +1316,13 @@ void WMainMenuBar::onNumberOfDecksChanged(int decks) {
 }
 
 VisibilityControlConnection::VisibilityControlConnection(
-    QObject* pParent, QAction* pAction, const ConfigKey& key)
+        QObject* pParent,
+        QAction* pAction,
+        const ConfigKey& key,
+        UserSettingsPointer pConfig)
         : QObject(pParent),
           m_key(key),
+          m_pConfig(pConfig),
           m_pAction(pAction) {
     connect(m_pAction, &QAction::triggered, this, &VisibilityControlConnection::slotActionToggled);
 }
@@ -1316,7 +1333,8 @@ void VisibilityControlConnection::slotClearControl() {
 }
 
 void VisibilityControlConnection::slotReconnectControl() {
-    m_pControl.reset(new ControlProxy(m_key, this, ControlFlag::NoAssertIfMissing));
+    m_pControl.reset(new ControlProxy(
+            keyInCurrentSkin(m_key, m_pConfig), this, ControlFlag::NoAssertIfMissing));
     m_pControl->connectValueChanged(this, &VisibilityControlConnection::slotControlChanged);
     m_pAction->setEnabled(m_pControl->valid());
     slotControlChanged();
