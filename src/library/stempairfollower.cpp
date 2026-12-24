@@ -32,8 +32,6 @@ Follower* s_pInstance = nullptr;
 /// Grid nudges come in bursts (every click of "beats earlier" is one change);
 /// the other half follows once Andy stopped for this long.
 constexpr int kDebounceMillis = 1500;
-/// Our own copy fires the target's change signals too; those are not his edits.
-constexpr int kSuppressMillis = 2000;
 /// B3: dragging a loop end or a cue fires many updates; share once he let go.
 constexpr int kCueDebounceMillis = 600;
 
@@ -479,11 +477,6 @@ void Follower::watchDeck(const QString& group, const TrackPointer& pTrack) {
     m_decks.insert(group, watched);
 }
 
-bool Follower::isSuppressed(TrackId id) const {
-    const auto it = m_suppressUntil.constFind(id);
-    return it != m_suppressUntil.constEnd() && QDateTime::currentDateTime() < it.value();
-}
-
 void Follower::onChanged(TrackId id, bool fromAnalyzer) {
     for (auto it = m_decks.begin(); it != m_decks.end(); ++it) {
         if (!it->pTrack || it->pTrack->getId() != id) {
@@ -491,9 +484,9 @@ void Follower::onChanged(TrackId id, bool fromAnalyzer) {
         }
         const Snapshot before = it->snapshot;
         it->snapshot = snapshotOf(*it->pTrack);
-        const bool own = !isSuppressed(id);
-        const bool grid = own && isOwnGridEdit(before, *it->pTrack, fromAnalyzer);
-        const bool key = own && isOwnKeyEdit(before, *it->pTrack, fromAnalyzer);
+        // Our own copy arriving is no edit: apply() already took the new snapshot.
+        const bool grid = isOwnGridEdit(before, *it->pTrack, fromAnalyzer);
+        const bool key = isOwnKeyEdit(before, *it->pTrack, fromAnalyzer);
         if (grid || key) {
             schedule(it->pTrack, before.pBeats, grid, key);
         }
@@ -502,7 +495,7 @@ void Follower::onChanged(TrackId id, bool fromAnalyzer) {
 }
 
 void Follower::userEdited(const TrackPointer& pTrack, const Snapshot& before) {
-    if (!pTrack || isSuppressed(pTrack->getId())) {
+    if (!pTrack) {
         return;
     }
     const bool grid = isOwnGridEdit(before, *pTrack, false);
@@ -667,12 +660,11 @@ void Follower::onCuesChanged(
         }
         const stemoriginal::HotcueBank before = it->cues;
         it->cues = analysed ? *analysed : stemoriginal::hotcueBankOf(*it->pTrack);
-        if (isSuppressed(id)) {
-            return; // our own copy arriving
-        }
+        // CP217: compared slot by slot, never by time - an edit he makes on this half
+        // right after a copy arrived here has to reach the other half too.
         const QList<int> indices = stemoriginal::changedHotcueSlots(before, it->cues);
         if (indices.isEmpty()) {
-            return;
+            return; // our own copy arriving: applyHotcues() already noted it
         }
         PendingCues& pending = m_pendingCues[id];
         pending.pTrack = it->pTrack;
@@ -777,8 +769,6 @@ void Follower::applyHotcues(const TrackPointer& pSource,
         const TrackPointer& pTarget,
         const QList<int>& indices,
         double offset) {
-    m_suppressUntil.insert(pTarget->getId(),
-            QDateTime::currentDateTime().addMSecs(kSuppressMillis));
     QStringList changed;
     for (int slot : indices) {
         if (stemoriginal::copyHotcueSlotToCounterpart(*pTarget, *pSource, slot, offset)) {
@@ -810,8 +800,6 @@ void Follower::apply(const TrackPointer& pSource,
         bool approve,
         bool gridApproved,
         std::optional<double> offset) {
-    m_suppressUntil.insert(pTarget->getId(),
-            QDateTime::currentDateTime().addMSecs(kSuppressMillis));
     bool beatsCopied = false;
     bool keyCopied = false;
     if (grid && offset) {

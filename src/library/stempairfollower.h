@@ -247,14 +247,12 @@ class Follower : public QObject {
             bool approve,
             bool gridApproved,
             std::optional<double> offset);
-    bool isSuppressed(TrackId id) const;
 
     QSqlDatabase m_db;
     QPointer<TrackCollectionManager> m_pTrackCollectionManager;
     QHash<QString, Watched> m_decks; // by deck group
     QHash<TrackId, Pending> m_pending;
     QHash<TrackId, PendingCues> m_pendingCues;
-    QHash<TrackId, QDateTime> m_suppressUntil;
     QTimer* m_pDebounce;
     QTimer* m_pCueDebounce;
 };

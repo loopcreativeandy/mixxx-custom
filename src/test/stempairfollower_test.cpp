@@ -282,6 +282,18 @@ class StemPairCueFollowTest : public LibraryTest {
         ASSERT_TRUE(thread.wait(30000));
     }
 
+    /// Both tracks leave the decks, are saved and read back from the database.
+    void saveAndReload() {
+        trackCollectionManager()->saveTrack(m_pOriginal);
+        trackCollectionManager()->saveTrack(m_pStem);
+        m_pOriginal.reset();
+        m_pStem.reset();
+        QCoreApplication::processEvents();
+        m_pOriginal = trackCollectionManager()->getTrackById(m_original);
+        m_pStem = trackCollectionManager()->getTrackById(m_stem);
+        ASSERT_TRUE(m_pOriginal && m_pStem);
+    }
+
     static bool waitFor(const std::function<bool()>& done) {
         QElapsedTimer timer;
         timer.start();
@@ -347,4 +359,86 @@ TEST_F(StemPairCueFollowTest, ALoopSetOnAnotherPadFollows) {
     const CuePointer pCopy = m_pOriginal->findHotcueByIndex(5);
     ASSERT_TRUE(pCopy);
     EXPECT_EQ(mixxx::CueType::Loop, pCopy->getType());
+}
+
+// ---- CP217: both halves on decks, an edit on one right after a copy from the other.
+
+// ANDY'S WISH (2026-12-24 audit): stem and original are ONE song. A cue he set on one
+// half within 2 s after the other half's edit arrived there never reached the other half.
+TEST_F(StemPairCueFollowTest, CueSetRightAfterACopyArrivedFollowsToo) {
+    ASSERT_TRUE(storeOffset(dbConnection(), m_stem, m_original, 0.04, 0.99));
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pOriginal);
+    m_pFollower->watchDeck(QStringLiteral("[Channel2]"), m_pStem);
+    addCue(m_pOriginal, 2, 30.0);
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 2) > 0; }));
+    addCue(m_pStem, 5, 60.04, QString(), 64.04); // at once, on the other deck
+    ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 5) > 0; }));
+    EXPECT_NEAR(60.0, at(m_pOriginal, 5), 0.001);
+    EXPECT_EQ(mixxx::CueType::Loop, m_pOriginal->findHotcueByIndex(5)->getType());
+    // The copy itself is no edit: it doesn't travel back and move anything.
+    EXPECT_DOUBLE_EQ(30.0 * 44100, m_pOriginal->findHotcueByIndex(2)->getPosition().value());
+    EXPECT_NEAR(30.04, at(m_pStem, 2), 0.001);
+}
+
+// The same for his BPM / beat grid.
+TEST_F(StemPairCueFollowTest, BpmSetRightAfterACopyArrivedFollowsToo) {
+    m_pOriginal->trySetBpm(mixxx::Bpm(120));
+    m_pStem->trySetBpm(mixxx::Bpm(120));
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pOriginal);
+    m_pFollower->watchDeck(QStringLiteral("[Channel2]"), m_pStem);
+    m_pOriginal->trySetBpm(mixxx::Bpm(100));
+    ASSERT_TRUE(waitFor([&] { return m_pStem->getBpm() == 100; }));
+    m_pStem->trySetBpm(mixxx::Bpm(101));
+    ASSERT_TRUE(waitFor([&] { return m_pOriginal->getBpm() == 101; }));
+    EXPECT_DOUBLE_EQ(101, m_pStem->getBpm());
+}
+
+// ANDY'S WISH (2026-12-24 audit): pads he moved by dragging one hotcue button onto
+// another stay where he put them - also after the track was saved and loaded again,
+// and on the other half of the pair.
+TEST_F(StemPairCueFollowTest, DraggedPadsAreSavedOnBothHalves) {
+    addCue(m_pStem, 0, 10.0);
+    addCue(m_pStem, 1, 20.0, QString(), 24.0);
+    addCue(m_pOriginal, 0, 10.0);
+    addCue(m_pOriginal, 1, 20.0, QString(), 24.0);
+    saveAndReload();
+    ASSERT_NEAR(10.0, at(m_pStem, 0), 0.001);
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pStem);
+    m_pStem->swapHotcues(0, 1);
+    EXPECT_TRUE(m_pStem->isDirty());
+    ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 1) == 10.0; }));
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), nullptr);
+    saveAndReload();
+    for (const auto& pTrack : {m_pStem, m_pOriginal}) {
+        EXPECT_NEAR(20.0, at(pTrack, 0), 0.001);
+        EXPECT_NEAR(10.0, at(pTrack, 1), 0.001);
+        EXPECT_EQ(mixxx::CueType::Loop, pTrack->findHotcueByIndex(0)->getType());
+    }
+}
+
+// His real case of 2026-12-09: a loop on the stem goes to another pad, a marker takes
+// the old one. The original (other sample rate) has both after it was saved.
+TEST_F(StemPairCueFollowTest, LoopFromTheStemIsSavedOnTheOriginal) {
+    ASSERT_TRUE(storeOffset(dbConnection(), m_stem, m_original, 0.0378231203791950, 0.99));
+    m_pOriginal->setAudioProperties(mixxx::audio::ChannelCount(2),
+            mixxx::audio::SampleRate(48000),
+            mixxx::audio::Bitrate(320),
+            mixxx::Duration::fromSeconds(180));
+    const CuePointer pLoop = addCue(m_pStem, 3, 72.47, QString(), 93.12);
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pStem);
+    addCue(m_pStem, 5, 72.47, QString(), 93.12);
+    m_pStem->removeCue(pLoop);
+    addCue(m_pStem, 3, 72.47, mixxx::bargrid::kChorusMarker);
+    m_pOriginal.reset(); // not on a deck: loaded, changed and saved by the follower
+    const auto saved = [&](int slot) {
+        QSqlQuery query(dbConnection());
+        query.prepare(QStringLiteral(
+                "SELECT type FROM cues WHERE track_id = ? AND hotcue = ?"));
+        query.addBindValue(m_original.toVariant());
+        query.addBindValue(slot);
+        return query.exec() && query.next() ? query.value(0).toInt() : -1;
+    };
+    ASSERT_TRUE(waitFor([&] { return saved(3) != -1; }));
+    EXPECT_EQ(static_cast<int>(mixxx::CueType::HotCue), saved(3));
+    EXPECT_EQ(static_cast<int>(mixxx::CueType::Loop), saved(5));
 }
