@@ -403,6 +403,9 @@ class CueControl : public EngineControl {
     QT_RECURSIVE_MUTEX m_trackMutex;
     /// andy-custom A4: a saved loop's pad start = the first ❶ inside it, else its start.
     mixxx::audio::FramePos loopEntryPosition(const CuePointer& pLoopCue);
+    /// andy-custom CP213: jump to loopEntryPosition() and switch the saved loop on;
+    /// lands on the ONE from anywhere, also from behind the loop.
+    void seekToLoopEntryAndActivate(HotcueControl* pControl);
     TrackPointer m_pLoadedTrack; // is written from an engine worker thread
 
     // andy-custom CP142: armed anti-loop cues of the loaded track (runtime

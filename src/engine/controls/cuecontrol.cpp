@@ -1019,6 +1019,29 @@ mixxx::audio::FramePos CueControl::loopEntryPosition(const CuePointer& pLoopCue)
     return mixxx::bargrid::loopEntryPosition(*pLoopCue, cues);
 }
 
+void CueControl::seekToLoopEntryAndActivate(HotcueControl* pControl) {
+    const CuePointer pCue = pControl->getCue();
+    if (!pCue) {
+        return;
+    }
+    const mixxx::audio::FramePos entry = loopEntryPosition(pCue);
+    if (!entry.isValid()) {
+        return;
+    }
+    const Cue::StartAndEndPositions loop = pCue->getStartAndEndPosition();
+    const mixxx::audio::FramePos now = frameInfo().currentPosition;
+    const bool behindEnd = loop.endPosition.isValid() && now.isValid() &&
+            now > loop.endPosition;
+    // Seek before activating the loop, see hotcueActivatePreview().
+    seekAbs(entry);
+    setCurrentSavedLoopControlAndActivate(pControl);
+    // CP213: with the playhead behind the loop end, LoopingControl::setLoop()
+    // queues its own seek to the loop start, which replaced the one above.
+    if (behindEnd && entry != loop.startPosition) {
+        seekAbs(entry);
+    }
+}
+
 void CueControl::hotcueGoto(HotcueControl* pControl, double value) {
     if (value <= 0) {
         return;
@@ -1088,8 +1111,7 @@ void CueControl::hotcueGotoAndLoop(HotcueControl* pControl, double value) {
     }
 
     if (pCue->getType() == mixxx::CueType::Loop) {
-        seekAbs(loopEntryPosition(pCue)); // andy-custom A4: the ONE inside
-        setCurrentSavedLoopControlAndActivate(pControl);
+        seekToLoopEntryAndActivate(pControl); // andy-custom A4: the ONE inside
     } else if (pCue->getType() == mixxx::CueType::HotCue) {
         seekAbs(startPosition);
         setBeatLoop(startPosition, true);
@@ -1238,11 +1260,13 @@ void CueControl::hotcueActivatePreview(HotcueControl* pControl, double value) {
                 // Seek before activating the saved loop, else quantize might
                 // cause an undesired seek, potentially to/past loop end
                 // which would throw us out of the loop.
-                seekAbs(position);
                 if (type == mixxx::CueType::Loop) {
-                    setCurrentSavedLoopControlAndActivate(pControl);
-                } else if (pControl->getStatus() == HotcueControl::Status::Set) {
-                    pControl->setStatus(HotcueControl::Status::Active);
+                    seekToLoopEntryAndActivate(pControl);
+                } else {
+                    seekAbs(position);
+                    if (pControl->getStatus() == HotcueControl::Status::Set) {
+                        pControl->setStatus(HotcueControl::Status::Active);
+                    }
                 }
                 m_pPlay->set(1.0);
             }
@@ -1288,10 +1312,10 @@ void CueControl::hotcueAndyClick(HotcueControl* pControl, double value) {
         return;
     }
     // Stopped (or something else is being previewed): only move the playhead.
-    // Seek before activating the loop, see hotcueActivatePreview().
-    hotcueGoto(pControl, value);
     if (pCue->getType() == mixxx::CueType::Loop) {
-        setCurrentSavedLoopControlAndActivate(pControl);
+        seekToLoopEntryAndActivate(pControl);
+    } else {
+        hotcueGoto(pControl, value);
     }
     setHotcueFocusIndex(pControl->getHotcueIndex());
 }

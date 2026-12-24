@@ -737,6 +737,48 @@ TEST_F(HotcueControlTest, A4LoopPadStartsAtTheOneInside) {
     EXPECT_GT(loopStart + beat, currentFramePosition());
 }
 
+// andy-custom CP213 (Andy's wish 2026-12-07: a loop with a ONE inside starts at
+// that ONE) - also when the playhead is already behind the loop.
+TEST_F(HotcueControlTest, A4LoopPadStartsAtTheOneFromBehindTheLoop) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    const mixxx::audio::FrameDiff_t beat = getBeatLengthFrames(pTrack);
+    const auto loopStart = mixxx::audio::FramePos(8 * beat);
+    const auto loopEnd = mixxx::audio::FramePos(24 * beat);
+    const auto one = mixxx::audio::FramePos(12 * beat);
+    const auto behind = mixxx::audio::FramePos(40 * beat);
+    pTrack->createAndAddCue(mixxx::CueType::Loop, 0, loopStart, loopEnd);
+    pTrack->createAndAddCue(
+                  mixxx::CueType::HotCue, 1, one, mixxx::audio::kInvalidFramePos)
+            ->setLabel(mixxx::bargrid::kOneMarker);
+    ProcessBuffer();
+
+    // goto-and-loop (controller pad)
+    setCurrentFramePosition(behind);
+    ProcessBuffer();
+    ASSERT_LT(loopEnd, currentFramePosition());
+    m_pHotcue1GotoAndLoop->set(1);
+    m_pHotcue1GotoAndLoop->set(0);
+    ProcessBuffer();
+    EXPECT_LE(one, currentFramePosition());
+    EXPECT_GT(one + beat, currentFramePosition());
+    EXPECT_DOUBLE_EQ(1.0, m_pLoopEnabled->get());
+
+    // hold on a stopped deck (preview): sounds from the ONE
+    m_pPlay->set(0);
+    m_pLoopEnabled->set(0);
+    setCurrentFramePosition(behind);
+    ProcessBuffer();
+    ASSERT_LT(loopEnd, currentFramePosition());
+    m_pHotcue1Activate->set(1);
+    ProcessBuffer();
+    EXPECT_LE(one, currentFramePosition());
+    EXPECT_GT(one + beat, currentFramePosition());
+    EXPECT_DOUBLE_EQ(1.0, m_pLoopEnabled->get());
+    m_pHotcue1Activate->set(0);
+    ProcessBuffer();
+    EXPECT_FALSE(m_pPlay->toBool());
+}
+
 TEST_F(HotcueControlTest, SavedLoopStatus) {
     createAndLoadFakeTrack();
 
@@ -1760,6 +1802,26 @@ TEST_F(HotcueMouseClickTest, StoppedDeckLoopHotcueJumpsAndSwitchesLoopOn) {
         EXPECT_DOUBLE_EQ(static_cast<double>(HotcueControl::Status::Active),
                 m_pHotcue1Status->get());
     }
+}
+
+// CP213: clicked from behind the loop, a loop with a ONE inside lands on the ONE.
+TEST_F(HotcueMouseClickTest, StoppedDeckLoopClickFromBehindLandsOnTheOne) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    constexpr auto kStart = mixxx::audio::FramePos(100000);
+    constexpr auto kOne = mixxx::audio::FramePos(122050);
+    constexpr auto kEnd = mixxx::audio::FramePos(188200);
+    pTrack->createAndAddCue(mixxx::CueType::Loop, 0, kStart, kEnd);
+    pTrack->createAndAddCue(
+                  mixxx::CueType::HotCue, 1, kOne, mixxx::audio::kInvalidFramePos)
+            ->setLabel(mixxx::bargrid::kOneMarker);
+    ProcessBuffer();
+    setCurrentFramePosition(mixxx::audio::FramePos(250000)); // behind the loop
+
+    press();
+    release();
+    EXPECT_FALSE(m_pPlay->toBool());
+    EXPECT_DOUBLE_EQ(kOne.value(), currentFramePosition().value());
+    EXPECT_TRUE(m_pLoopEnabled->toBool());
 }
 
 // Andy's wish: the keyboard hotcue keys behave the same as the mouse, for consistency.
