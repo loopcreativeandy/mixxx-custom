@@ -832,12 +832,7 @@ void BoxSync::start() {
     }
     loadState();
     saveLoadedTracks();
-    m_pendingEditPaths.clear();
-    const QSet<QString> pending =
-            mixxx::trackedits::unsyncedLocations(m_pConfig->getSettingsPath());
-    for (const QString& location : pending) {
-        m_pendingEditPaths.insert(pendingKey(location));
-    }
+    refreshPendingEditPaths();
     m_songs.clear();
     m_downloads.clear();
     m_applyIndex = 0;
@@ -1260,6 +1255,14 @@ void BoxSync::pushNextBatch() {
     });
 }
 
+void BoxSync::refreshPendingEditPaths() {
+    m_pendingEditPaths.clear();
+    for (const QString& location :
+            mixxx::trackedits::unsyncedLocations(m_pConfig->getSettingsPath())) {
+        m_pendingEditPaths.insert(pendingKey(location));
+    }
+}
+
 void BoxSync::finishPush(const QString& error) {
     const QString settingsPath = m_pConfig->getSettingsPath();
     if (!m_push.confirmed.isEmpty()) {
@@ -1280,25 +1283,32 @@ void BoxSync::finishPush(const QString& error) {
         }
     }
     // The pending set from what is still in the outbox (also guards the pull below).
-    m_pendingEditPaths.clear();
-    for (const QString& location : mixxx::trackedits::unsyncedLocations(settingsPath)) {
-        m_pendingEditPaths.insert(pendingKey(location));
-    }
+    refreshPendingEditPaths();
     if (!m_pushArchiveFailed) {
         // Mixxx rows := the box's result (its rules, its machine block), in outbox
         // order so the newest confirmed edit of a song wins. Songs with an edit still
         // waiting keep their local preview.
         QHash<QString, QJsonObject> newestByLocation;
+        QSet<QString> tagsEdited;
+        QSet<QString> energyEdited;
         for (const QJsonObject& wire : std::as_const(m_pushQueue)) {
             const QString id = wire.value(QStringLiteral("id")).toString();
             const auto it = m_push.confirmed.constFind(id);
             if (it == m_push.confirmed.constEnd()) {
                 continue;
             }
-            const QString location =
-                    m_outboxById.value(id).value(QStringLiteral("location")).toString();
+            const QJsonObject entry = m_outboxById.value(id);
+            const QString location = entry.value(QStringLiteral("location")).toString();
             if (!location.isEmpty()) {
                 newestByLocation.insert(location, it.value());
+                if (!entry.value(QStringLiteral("add")).toArray().isEmpty() ||
+                        !entry.value(QStringLiteral("remove")).toArray().isEmpty() ||
+                        !entry.value(QStringLiteral("rates")).toObject().isEmpty()) {
+                    tagsEdited.insert(location);
+                }
+                if (entry.contains(QStringLiteral("energy"))) {
+                    energyEdited.insert(location);
+                }
             }
         }
         for (auto it = newestByLocation.constBegin(); it != newestByLocation.constEnd(); ++it) {
@@ -1311,9 +1321,17 @@ void BoxSync::finishPush(const QString& error) {
             if (!pTrack) {
                 continue;
             }
-            // The box's values are the truth after the edit, empty ones included.
-            const QString comment = it.value().value(QStringLiteral("comment")).toString();
-            const QString grouping = it.value().value(QStringLiteral("grouping")).toString();
+            // The box's values are the truth after the edit. An empty one counts only
+            // for what was edited (his last tag removed): a sent BPM / key must not
+            // clear the tags of a song the box has no tags for (audit 2026-12-24).
+            QString comment = it.value().value(QStringLiteral("comment")).toString();
+            QString grouping = it.value().value(QStringLiteral("grouping")).toString();
+            if (comment.isEmpty() && !tagsEdited.contains(it.key())) {
+                comment = pTrack->getComment();
+            }
+            if (grouping.isEmpty() && !energyEdited.contains(it.key())) {
+                grouping = pTrack->getGrouping();
+            }
             if (pTrack->getComment() != comment || pTrack->getGrouping() != grouping) {
                 pTrack->setComment(comment);
                 pTrack->setGrouping(grouping);
@@ -2002,6 +2020,9 @@ bool BoxSync::boxTagsWouldChangeLocal(const QJsonObject& song) {
 }
 
 void BoxSync::applyBatch() {
+    // Audit 2026-12-24: the pull question stays open next to Mixxx, so songs may have
+    // been tagged since the push - those edits wait in the outbox now, don't cover them.
+    refreshPendingEditPaths();
     // Tags only (CP153): the downloads were listed by planPull() already.
     const int end = std::min(m_applyIndex + kApplyBatch, static_cast<int>(m_songs.size()));
     for (; m_applyIndex < end; ++m_applyIndex) {

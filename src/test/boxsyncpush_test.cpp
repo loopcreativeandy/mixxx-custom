@@ -373,6 +373,53 @@ TEST_F(BoxSyncPushFlowTest, PushConfirmsArchivesAndTakesTheBoxValues) {
     EXPECT_EQ(1, sync.unsyncedCount());
 }
 
+// Audit 2026-12-24: approving the BPM of a song the box has no tags for (a stem that is
+// not linked to its original) must not clear the tags it has in Mixxx; removing his last
+// tag still does.
+TEST_F(BoxSyncPushFlowTest, ApprovedBpmKeepsTagsTheBoxDoesNotHave) {
+    m_trackA->setGrouping(QStringLiteral("77777 high energy"));
+    trackCollectionManager()->saveTrack(m_trackA);
+    const QJsonObject a = boxsync::makeApprovedBpmEntry(m_pathA,
+            QStringLiteral("2026/a.mp3"),
+            98.0,
+            QStringLiteral("Artist A"),
+            QStringLiteral("Title A"),
+            QDateTime::currentDateTime());
+    te::TagEdit edit;
+    edit.remove = {QStringLiteral("Fusion!")};
+    const QJsonObject b = te::makeOutboxEntry(edit,
+            m_pathB,
+            QStringLiteral("2026/b.mp3"),
+            QStringLiteral("Artist B"),
+            QStringLiteral("Title B"),
+            QStringLiteral("Fusion!"),
+            QString(),
+            QDateTime::currentDateTime());
+    ASSERT_TRUE(te::appendToOutbox(settingsPath(), {a, b}));
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/edits")) {
+            QJsonArray results;
+            for (const QJsonObject& entry : {a, b}) {
+                results.append(QJsonObject{{"id", entry.value(QStringLiteral("id"))},
+                        {"status", "confirmed"},
+                        {"comment", QJsonValue()},
+                        {"grouping", QJsonValue()}});
+            }
+            return {200, QJsonObject{{"rev", 2}, {"results", results}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    EXPECT_TRUE(outboxIds().isEmpty());
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
+    EXPECT_EQ(QStringLiteral("77777 high energy"), m_trackA->getGrouping());
+    EXPECT_EQ(QString(), m_trackB->getComment());
+}
+
 // CP161 (pre-gig review 2026-12-04, public Wi-Fi): a server that can't prove it
 // knows the token - another device at the box's address on a venue network -
 // gets no token, no edits and no DB backup; the edits stay for the real box.
@@ -571,6 +618,30 @@ TEST_F(BoxSyncPushFlowTest, PullAsksFirstAndLoadTakesTheTags) {
     EXPECT_TRUE(box.paths().contains(QStringLiteral("/api/sidefiles")));
     // N1: backed up before and - the box's tags changed it - after the sync
     EXPECT_EQ(2, box.paths().count(QStringLiteral("/api/mixxxdb")));
+}
+
+// Audit 2026-12-24: he can go on tagging while the pull question is open.
+TEST_F(BoxSyncPushFlowTest, SongTaggedWhileThePullQuestionIsOpenKeepsItsTags) {
+    FakeBox box(&boxWithOneChangedSong);
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pLoad = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&pLoad] {
+                pLoad = visibleButton(QStringLiteral("Load"));
+                return pLoad != nullptr;
+            },
+            10000));
+    // Ctrl+T on both songs: outbox + Mixxx rows (Library::tagTracks)
+    const QStringList ids = writeOutbox();
+    m_trackA->setComment(QStringLiteral("Fusion!, Pop!"));
+    trackCollectionManager()->saveTrack(m_trackA);
+    pLoad->click();
+    ASSERT_TRUE(waitForEnd());
+    QTest::qWait(100);
+    EXPECT_EQ(QStringLiteral("Fusion!, Pop!"), m_trackA->getComment());
+    EXPECT_EQ(ids, outboxIds()); // goes to the box at the next sync
 }
 
 TEST_F(BoxSyncPushFlowTest, PullNotNowLoadsNothingAndAsksAgain) {

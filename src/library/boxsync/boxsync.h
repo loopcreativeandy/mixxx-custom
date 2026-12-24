@@ -349,6 +349,8 @@ class BoxSync : public QObject {
     void pushEdits();
     void pushNextBatch();
     void finishPush(const QString& error);
+    /// Songs with an edit in the outbox right now (the pull leaves them alone).
+    void refreshPendingEditPaths();
     /// After the change list arrived: counts what a pull would do, then asks.
     void planPull();
     /// Lists the box's warnings and unconfirmed edits under the summary.
