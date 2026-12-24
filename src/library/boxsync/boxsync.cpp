@@ -73,11 +73,13 @@ const QString kPartSuffix = QStringLiteral(".boxsync-part");
 const QString kNewSuffix = QStringLiteral(".boxsync-new"); // CP145: verified, waiting for an unlock
 const QString kDbSnapshotName = QStringLiteral("mixxxdb-boxsync-snapshot.sqlite");
 constexpr qint64 kMaxSideFileBytes = 256LL << 20;
+constexpr qint64 kMaxSettingsFileBytes = 32LL << 20; // = server.py MAX_SETTINGS
+const QString kSearchTagsName = QStringLiteral("search_tags.txt");
 // CP145: the only side files Mixxx accepts, whatever the box lists.
 // CP148: + lyrics.sqlite (lyrics view).
 const QStringList kSideFileNames = {QStringLiteral("similarity.sqlite"),
         QStringLiteral("lyrics.sqlite"),
-        QStringLiteral("search_tags.txt")};
+        kSearchTagsName};
 /// [group] key under which a side file's path can be configured (same keys the
 /// SimilarityIndex / LyricsIndex read), for the files that live next to the music.
 std::pair<QString, QString> sideFileConfigKey(const QString& name) {
@@ -159,10 +161,18 @@ const FieldBinding kFields[] = {
 
 /// CP169: the one rule "loading this box value changes the Mixxx field" - used by the
 /// pull itself and by the echo check. An empty box value means "the box knows
-/// nothing" and keeps what Mixxx has.
+/// nothing" and keeps what Mixxx has, unless the box marks the field as removed by
+/// Andy ("cleared": "comment,grouping", audit 2026-12-24).
 bool boxFieldDiffers(const QJsonObject& song, const Track& track, const FieldBinding& field) {
     const QString boxValue = song.value(QLatin1String(field.name)).toString();
-    return !boxValue.isEmpty() && (track.*(field.get))() != boxValue;
+    if (boxValue.isEmpty() &&
+            !song.value(QStringLiteral("cleared"))
+                     .toString()
+                     .split(QChar(','))
+                     .contains(QLatin1String(field.name))) {
+        return false;
+    }
+    return (track.*(field.get))() != boxValue;
 }
 
 } // namespace
@@ -842,6 +852,8 @@ void BoxSync::start() {
     m_skippedExisting = 0;
     m_failedDownloads = 0;
     m_declinedDownloads = 0;
+    m_downloadsStopped = false;
+    m_notLoadedPaths.clear();
     m_uploads.clear();
     m_uploadIndex = 0;
     m_uploaded = 0;
@@ -859,6 +871,9 @@ void BoxSync::start() {
     m_startBackupResult.clear();
     m_startBackupSha.clear();
     m_backupFailed = false;
+    m_settingsFiles.clear();
+    m_settingsFilesSent = 0;
+    m_settingsProblem.clear();
     m_incoming = boxsync::IncomingImport{};
     m_incomingProblem.clear();
     m_controllerOffer = false;
@@ -913,11 +928,27 @@ void BoxSync::start() {
     m_sawUnauthorized = false;
     m_sawUnproven = false;
     m_baseUrl.clear();
+    if (stopWithoutMusicFolder()) {
+        return;
+    }
     m_quiet = quiet;
     if (!m_quiet) {
         showDialog();
     }
     tryNextUrl();
+}
+
+bool BoxSync::stopWithoutMusicFolder() {
+    if (QDir(m_libraryRoot).exists()) {
+        return false;
+    }
+    kLogger.warning() << "library_root not found, sync stopped:" << m_libraryRoot;
+    setState(State::Failed,
+            tr("The music folder %1 is not there (external drive not plugged in?). The sync "
+               "stopped, nothing is lost: Ctrl+B again when the folder is back.")
+                    .arg(QDir::toNativeSeparators(m_libraryRoot)));
+    showDialog();
+    return true;
 }
 
 void BoxSync::tryNextUrl() {
@@ -1057,6 +1088,9 @@ void BoxSync::scanLaptopFilesThenPush() {
 }
 
 void BoxSync::onLaptopScanDone(const boxsync::LaptopScan& scan, bool remember) {
+    if (stopWithoutMusicFolder()) { // drive unplugged during the scan: keep the old list
+        return;
+    }
     const QString settingsPath = m_pConfig->getSettingsPath();
     m_laptopUnreadable = scan.unreadable;
     kLogger.info() << "laptop scan:" << scan.filesSeen << "MP3s," << scan.filesRead << "read,"
@@ -2071,7 +2105,7 @@ void BoxSync::acceptDownloads() {
             // offered again next sync
             m_declinedDownloads = static_cast<int>(m_downloads.size());
             for (const auto& dl : std::as_const(m_downloads)) {
-                m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+                leaveForNextSync(dl);
             }
             m_downloads.clear();
         }
@@ -2107,6 +2141,9 @@ void BoxSync::onSecondaryButton() {
         m_pullTags = false;
         m_pullDeclined = true;
         m_declinedDownloads = static_cast<int>(m_downloads.size());
+        for (const auto& dl : std::as_const(m_downloads)) {
+            leaveForNextSync(dl);
+        }
         m_downloads.clear();
         startUploadCheck();
         return; // the dialog stays: the upload question may follow
@@ -2114,8 +2151,8 @@ void BoxSync::onSecondaryButton() {
     if (m_state == State::AwaitingConsent) {
         // "Not now": keep the tags, re-offer these songs on the next sync.
         m_declinedDownloads = static_cast<int>(m_downloads.size());
-        for (const auto& dl : m_downloads) {
-            m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+        for (const auto& dl : std::as_const(m_downloads)) {
+            leaveForNextSync(dl);
         }
         m_downloads.clear();
         startUploadCheck();
@@ -2132,7 +2169,30 @@ void BoxSync::onSecondaryButton() {
     }
 }
 
+void BoxSync::leaveForNextSync(const Download& dl) {
+    m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+    m_notLoadedPaths.insert(dl.localPath);
+}
+
+void BoxSync::stopDownloads() {
+    if (m_state != State::Downloading || m_downloadsStopped) {
+        return;
+    }
+    kLogger.info() << "downloads stopped at song" << m_downloadIndex + 1 << "of"
+                   << m_downloads.size();
+    m_downloadsStopped = true;
+    if (m_pDownloadReply && m_pDownloadReply->isRunning()) {
+        m_pDownloadReply->abort(); // its finished handler goes on with downloadNext()
+    } // else: the next downloadNext() is queued already
+}
+
 void BoxSync::downloadNext() {
+    if (m_downloadsStopped) {
+        for (; m_downloadIndex < m_downloads.size(); ++m_downloadIndex) {
+            ++m_declinedDownloads;
+            leaveForNextSync(m_downloads.at(m_downloadIndex));
+        }
+    }
     if (m_downloadIndex >= m_downloads.size()) {
         startUploadCheck();
         return;
@@ -2151,7 +2211,7 @@ void BoxSync::downloadNext() {
         delete m_pDownloadFile;
         m_pDownloadFile = nullptr;
         ++m_failedDownloads;
-        m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+        leaveForNextSync(dl);
         ++m_downloadIndex;
         QTimer::singleShot(0, this, &BoxSync::downloadNext);
         return;
@@ -2188,9 +2248,12 @@ void BoxSync::downloadNext() {
         } else {
             if (QFileInfo::exists(dl.localPath)) {
                 ++m_skippedExisting; // someone put a file there meanwhile — leave it alone
+            } else if (m_downloadsStopped) {
+                ++m_declinedDownloads;
+                leaveForNextSync(dl);
             } else {
                 ++m_failedDownloads;
-                m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+                leaveForNextSync(dl);
                 kLogger.warning() << "download failed:" << dl.localPath << pReply->errorString();
             }
             m_pDownloadFile->remove();
@@ -2375,7 +2438,7 @@ QString BoxSync::sideFileLocalPath(const QString& name, const QString& target) c
 void BoxSync::applyPendingSideFiles() {
     for (const QString& name : kSideFileNames) {
         const QString target = sideFileLocalPath(name,
-                name == QStringLiteral("search_tags.txt") ? QStringLiteral("settings")
+                name == kSearchTagsName ? QStringLiteral("settings")
                                                           : QStringLiteral("libraryroot"));
         const QString parked = target + kNewSuffix;
         if (!QFile::exists(parked)) {
@@ -2421,7 +2484,7 @@ void BoxSync::startSideFiles() {
                     size > kMaxSideFileBytes) {
                 continue; // whitelist + sanity: nothing the box says picks a path
             }
-            const QString target = name == QStringLiteral("search_tags.txt")
+            const QString target = name == kSearchTagsName
                     ? QStringLiteral("settings")
                     : QStringLiteral("libraryroot");
             const QString localPath = sideFileLocalPath(name, target);
@@ -2510,7 +2573,11 @@ void BoxSync::startIncoming() {
         const QList<boxsync::IncomingPlaylist> playlists = boxsync::parseIncomingPlaylists(
                 QJsonDocument::fromJson(pReply->readAll()).object());
         m_incoming = boxsync::importIncomingPlaylists(
-                m_pTrackCollectionManager, m_libraryRoot, playlists);
+                m_pTrackCollectionManager,
+                m_libraryRoot,
+                playlists,
+                m_notLoadedPaths,
+                m_serverRev);
         if (!m_incoming.problem.isEmpty()) {
             m_incomingProblem = m_incoming.problem;
         }
@@ -2702,12 +2769,106 @@ void BoxSync::backupDatabase(bool atStart) {
         }
         if (atStart) {
             m_startBackupResult = line;
-            scanLaptopFilesThenPush();
+            backupSettingsFiles();
             return;
         }
         m_backupResult = line;
         m_extrasDone = true;
         finish();
+    });
+}
+
+// ---------- rating logs + smart playlists (audit 2026-12-24) ----------
+
+void BoxSync::backupSettingsFiles() {
+    const QDir settings(m_pConfig->getSettingsPath());
+    QStringList names;
+    if (settings.exists(QStringLiteral("andys_smart_playlists.ini"))) {
+        names << QStringLiteral("andys_smart_playlists.ini");
+    }
+    const QString logs = QStringLiteral("live_sessions");
+    for (const QString& log : QDir(settings.filePath(logs))
+                    .entryList({QStringLiteral("*.jsonl")}, QDir::Files, QDir::Name)) {
+        names << logs + QChar('/') + log;
+    }
+    if (names.isEmpty()) {
+        scanLaptopFilesThenPush();
+        return;
+    }
+    setState(State::BackingUp, tr("Backing up rating logs and smart playlists to the box…"));
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/settings")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->get(request);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, settings, names] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            if (status != 404) { // 404 = older box server: nothing to say
+                m_settingsProblem = pReply->errorString();
+            }
+            scanLaptopFilesThenPush();
+            return;
+        }
+        QHash<QString, QByteArray> onBox;
+        for (const auto& value : QJsonDocument::fromJson(pReply->readAll())
+                        .object()
+                        .value(QStringLiteral("files"))
+                        .toArray()) {
+            const QJsonObject f = value.toObject();
+            onBox.insert(f.value(QStringLiteral("name")).toString(),
+                    f.value(QStringLiteral("sha256")).toString().toLatin1());
+        }
+        for (const QString& name : names) {
+            QFile file(settings.filePath(name));
+            if (file.size() > kMaxSettingsFileBytes || !file.open(QIODevice::ReadOnly)) {
+                m_settingsProblem = tr("cannot read %1").arg(name);
+                continue;
+            }
+            const QByteArray data = file.readAll();
+            if (QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() !=
+                    onBox.value(name)) {
+                m_settingsFiles.append(SettingsFile{name, data});
+            }
+        }
+        uploadSettingsFileNext();
+    });
+}
+
+void BoxSync::uploadSettingsFileNext() {
+    if (m_settingsFiles.isEmpty()) {
+        scanLaptopFilesThenPush();
+        return;
+    }
+    const SettingsFile file = m_settingsFiles.takeFirst();
+    QUrl url(m_baseUrl + QStringLiteral("/api/settings"));
+    url.setQuery(QStringLiteral("name=") +
+                    QString::fromLatin1(QUrl::toPercentEncoding(file.name)) +
+                    QStringLiteral("&size=") + QString::number(file.data.size()) +
+                    QStringLiteral("&sha256=") +
+                    QString::fromLatin1(QCryptographicHash::hash(
+                            file.data, QCryptographicHash::Sha256)
+                                                .toHex()),
+            QUrl::StrictMode);
+    QNetworkRequest request(url);
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->put(request, file.data);
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, name = file.name] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            kLogger.warning() << "settings backup failed:" << name << status
+                              << pReply->errorString();
+            m_settingsProblem = QStringLiteral("%1: %2").arg(name, pReply->errorString());
+            if (status == 0) {
+                m_settingsFiles.clear(); // no connection: don't wait for each file
+            }
+        } else {
+            ++m_settingsFilesSent;
+        }
+        uploadSettingsFileNext();
     });
 }
 
@@ -2881,8 +3042,10 @@ void BoxSync::finish() {
         toBox << tr("%n new file(s) not uploaded, offered again next sync", "", m_declinedUploads);
     }
     if (!m_sideFilesUpdated.isEmpty()) {
-        fromBox << tr("updated %1 (active after a Mixxx restart)")
-                         .arg(m_sideFilesUpdated.join(QStringLiteral(" + ")));
+        fromBox << (m_sideFilesUpdated.contains(kSearchTagsName)
+                        ? tr("updated %1 (active now, the tags in the search box after a restart)")
+                        : tr("updated %1 (active now)"))
+                           .arg(m_sideFilesUpdated.join(QStringLiteral(" + ")));
     }
     if (!m_sideFilesParked.isEmpty()) {
         fromBox << tr("downloaded %1, swapped in at the next Mixxx start")
@@ -2902,6 +3065,10 @@ void BoxSync::finish() {
     if (!m_incoming.locked.isEmpty()) {
         fromBox << tr("locked, so NOT updated: %1").arg(m_incoming.locked.join(QStringLiteral(", ")));
     }
+    if (!m_incoming.waiting.isEmpty()) {
+        fromBox << tr("playlist(s) from Clawy that wait for their songs: %1")
+                           .arg(m_incoming.waiting.join(QStringLiteral(", ")));
+    }
     if (m_incoming.missingTracks > 0) {
         fromBox << tr("%n playlist song(s) not on this computer (left out)",
                 "",
@@ -2918,6 +3085,13 @@ void BoxSync::finish() {
     }
     if (!m_backupResult.isEmpty()) {
         toBox << m_backupResult;
+    }
+    if (m_settingsFilesSent > 0) {
+        toBox << tr("%n rating log(s) / smart playlist file backed up", "", m_settingsFilesSent);
+    }
+    if (!m_settingsProblem.isEmpty()) {
+        toBox << tr("rating logs / smart playlists not backed up, retried next sync (%1)")
+                         .arg(m_settingsProblem);
     }
     if (metadataExportOn()) {
         other << tr("WARNING: Preferences > Library > \"Synchronize library track metadata "
@@ -2942,6 +3116,7 @@ void BoxSync::finish() {
             m_failedUploads == 0 && m_declinedUploads == 0 && m_sideFilesUpdated.isEmpty() &&
             m_sideFilesParked.isEmpty() && m_failedSideFiles == 0 && !m_backupFailed &&
             m_bpmKeyProblem.isEmpty() && m_laptopProblem.isEmpty() &&
+            m_settingsProblem.isEmpty() && m_incoming.waiting.isEmpty() &&
             m_incoming.delivered.isEmpty() && m_incomingProblem.isEmpty() &&
             m_controllerResult.isEmpty();
     const bool quiet = m_quiet;
@@ -2994,6 +3169,9 @@ void BoxSync::ensureDialog() {
     m_pRetryButton = new QPushButton(tr("Try to connect again"), pDialog);
     m_pDownloadButton = new QPushButton(tr("Download"), pDialog);
     m_pDownloadButton->setDefault(true);
+    m_pStopButton = new QPushButton(tr("Stop downloading"), pDialog);
+    m_pStopButton->setToolTip(tr("The remaining songs are offered again next sync"));
+    m_pStopButton->setVisible(false);
     m_pPullTagsCheck = new QCheckBox(pDialog);
     m_pPullFilesCheck = new QCheckBox(pDialog);
     m_pControllerCheck = new QCheckBox(pDialog);
@@ -3016,10 +3194,12 @@ void BoxSync::ensureDialog() {
     connect(m_pBackgroundButton, &QPushButton::clicked, this, &BoxSync::onSecondaryButton);
     connect(m_pDownloadButton, &QPushButton::clicked, this, &BoxSync::acceptDownloads);
     connect(m_pRetryButton, &QPushButton::clicked, this, &BoxSync::start);
+    connect(m_pStopButton, &QPushButton::clicked, this, &BoxSync::stopDownloads);
     auto* pButtons = new QHBoxLayout;
     pButtons->addStretch();
     pButtons->addWidget(m_pRetryButton);
     pButtons->addWidget(m_pDownloadButton);
+    pButtons->addWidget(m_pStopButton);
     pButtons->addWidget(m_pBackgroundButton);
     auto* pLayout = new QVBoxLayout(pDialog);
     pLayout->addWidget(m_pStatusLabel);
@@ -3126,6 +3306,7 @@ void BoxSync::updateUi() {
             m_pDetailLabel->clear(); // (upload question: the label lists the files)
         }
         m_pRetryButton->setVisible(m_state == State::Unreachable || m_state == State::Failed);
+        m_pStopButton->setVisible(m_state == State::Downloading);
         const bool pushFailed = m_state == State::Failed && m_pushFailed;
         m_pDownloadButton->setVisible(awaiting || pushFailed);
         m_pDownloadButton->setText(pushFailed

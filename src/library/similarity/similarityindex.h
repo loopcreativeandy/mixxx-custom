@@ -107,6 +107,7 @@ class SimilarityIndex {
 
   private:
     /// Loads the vectors if that has not happened yet; returns false if unavailable.
+    /// Reads the file again when it changed (the box sync swaps in a newer one).
     bool ensureLoaded();
     /// Re-reads the library and re-matches it against the vectors when stale.
     void ensureLibraryMapping();
@@ -124,6 +125,7 @@ class SimilarityIndex {
     bool m_loaded;
     bool m_useTestLibrary;
     QString m_filePath;
+    qint64 m_fileModifiedMs;
     QString m_error;
     QString m_builtAt;
     QString m_sourceRoot;

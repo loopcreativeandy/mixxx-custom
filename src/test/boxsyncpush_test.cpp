@@ -42,6 +42,7 @@ struct Request {
     QByteArray method;
     QString path;
     QByteArray body;
+    QString query = QString();
 };
 
 /// One HTTP/1.1 request per connection, answered with JSON, then closed.
@@ -116,7 +117,9 @@ class FakeBox : public QObject {
         const QList<QByteArray> first = lines.first().trimmed().split(' ');
         Request request{first.value(0),
                 QString::fromUtf8(first.value(1)).section(QChar('?'), 0, 0),
-                buffer.mid(headerEnd + 4, length)};
+                buffer.mid(headerEnd + 4, length),
+                QString::fromUtf8(QByteArray::fromPercentEncoding(first.value(1).mid(
+                        first.value(1).indexOf('?') + 1)))};
         m_buffers.remove(pSocket);
         if (request.path == QStringLiteral("/api/hello")) {
             // CP161: the box proves it knows the token, no token needed here
@@ -135,6 +138,9 @@ class FakeBox : public QObject {
         const auto [status, json] = authorized
                 ? m_handler(request)
                 : QPair<int, QJsonObject>{401, QJsonObject{{"error", "token"}}};
+        if (status == 0) {
+            return; // a dead connection: the answer never comes
+        }
         answer(pSocket, status, json);
     }
 
@@ -1426,6 +1432,292 @@ TEST_F(BoxSyncPushFlowTest, ControllerUntickedOrSameVersionIsLeftAlone) {
         QTest::qWait(100);
         EXPECT_EQ(nullptr, visibleButton(QStringLiteral("Load")));
     }
+}
+
+// ---------- CP226 audit 2026-12-24, box sync ----------
+
+/// The dialog's button with this text, once it is visible.
+QPushButton* waitForButton(const QString& text) {
+    QPushButton* pFound = nullptr;
+    (void)QTest::qWaitFor(
+            [&] {
+                for (QWidget* pTop : QApplication::topLevelWidgets()) {
+                    for (QPushButton* pButton : pTop->findChildren<QPushButton*>()) {
+                        if (pButton->isVisible() && pButton->text() == text) {
+                            pFound = pButton;
+                        }
+                    }
+                }
+                return pFound != nullptr;
+            },
+            10000);
+    return pFound;
+}
+
+QString dialogText() {
+    QString text;
+    for (QWidget* pTop : QApplication::topLevelWidgets()) {
+        for (QLabel* pLabel : pTop->findChildren<QLabel*>()) {
+            text += pLabel->text() + QChar('\n');
+        }
+    }
+    return text;
+}
+
+/// Songs the box offers for download: file ids 70, 71, ... at revs 5, 6, ...
+QPair<int, QJsonObject> boxWithNewSongs(const QStringList& relpaths, qint64 size) {
+    QJsonArray songs;
+    for (int i = 0; i < relpaths.size(); ++i) {
+        songs << QJsonObject{{"id", 7 + i},
+                {"rev", 5 + i},
+                {"comment", "New!"},
+                {"files",
+                        QJsonArray{QJsonObject{{"id", 70 + i},
+                                {"relpath", relpaths.at(i)},
+                                {"missing", 0},
+                                {"size", size}}}}};
+    }
+    return {200,
+            QJsonObject{{"rev", 4 + relpaths.size()}, {"songs", songs}, {"more", false}}};
+}
+
+// 3,1: energy removed on the phone goes away here, any other empty box value does not.
+TEST_F(BoxSyncPushFlowTest, EnergyRemovedOnThePhoneGoesAwayHere) {
+    for (const TrackPointer& pTrack : {m_trackA, m_trackB}) {
+        pTrack->setGrouping(QStringLiteral("77777 high energy"));
+        trackCollectionManager()->saveTrack(pTrack);
+    }
+    FakeBox box([](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path != QStringLiteral("/api/changes")) {
+            return defaultAnswer(r);
+        }
+        const auto song = [](int id, const QString& relpath, const QJsonValue& cleared) {
+            return QJsonObject{{"id", id},
+                    {"rev", 5},
+                    {"comment", QJsonValue()},
+                    {"grouping", QJsonValue()},
+                    {"cleared", cleared},
+                    {"files",
+                            QJsonArray{QJsonObject{{"id", id},
+                                    {"relpath", relpath},
+                                    {"missing", 0},
+                                    {"size", 1}}}}};
+        };
+        return {200,
+                QJsonObject{{"rev", 5},
+                        {"songs",
+                                QJsonArray{song(1, QStringLiteral("2026/a.mp3"), "grouping"),
+                                        song(2, QStringLiteral("2026/b.mp3"), QJsonValue())}},
+                        {"more", false}}};
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pLoad = waitForButton(QStringLiteral("Load"));
+    ASSERT_NE(nullptr, pLoad);
+    pLoad->click();
+    ASSERT_TRUE(waitForEnd());
+    EXPECT_EQ(QString(), m_trackA->getGrouping());
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment()); // not marked: kept
+    EXPECT_EQ(QStringLiteral("77777 high energy"), m_trackB->getGrouping());
+    EXPECT_EQ(QStringLiteral("Fusion!"), m_trackB->getComment());
+}
+
+// 3,2: skip the new songs → the playlist stays queued, and comes complete with them.
+TEST_F(BoxSyncPushFlowTest, ClawyPlaylistWaitsForSkippedSongs) {
+    QFile source(m_pathA);
+    ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+    const QByteArray mp3 = source.readAll();
+    int acks = 0;
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/changes")) {
+            return boxWithNewSongs({QStringLiteral("2026/new.mp3")}, mp3.size());
+        }
+        if (r.path == QStringLiteral("/api/file/70")) {
+            return {200, QJsonObject{{"__raw", QString::fromLatin1(mp3.toBase64())}}};
+        }
+        if (r.path == QStringLiteral("/api/playlists")) {
+            return {200,
+                    QJsonObject{{"playlists",
+                            QJsonArray{QJsonObject{{"id", 7},
+                                    {"name", "Warmup"},
+                                    {"rev", 5},
+                                    {"tracks", QJsonArray{"2026/a.mp3", "2026/new.mp3"}}}}}}};
+        }
+        if (r.path == QStringLiteral("/api/playlists/delivered")) {
+            ++acks;
+            return {200, QJsonObject{{"delivered", 1}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    PlaylistDAO& dao = internalCollection()->getPlaylistDAO();
+    const QString name = QStringLiteral("Incoming/🦞 Warmup");
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        QPushButton* pNotNow = waitForButton(QStringLiteral("Not now"));
+        ASSERT_NE(nullptr, pNotNow);
+        pNotNow->click();
+        ASSERT_TRUE(waitForEnd());
+        EXPECT_LT(dao.getPlaylistIdFromName(name), 0);
+        EXPECT_EQ(0, acks);
+        EXPECT_TRUE(dialogText().contains(QStringLiteral("Warmup (1 of 2 songs missing)")))
+                << dialogText().toStdString();
+    }
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        QPushButton* pLoad = waitForButton(QStringLiteral("Load"));
+        ASSERT_NE(nullptr, pLoad);
+        pLoad->click();
+        ASSERT_TRUE(waitForEnd());
+    }
+    const int ours = dao.getPlaylistIdFromName(name);
+    ASSERT_GE(ours, 0);
+    EXPECT_EQ(2, dao.getTrackIdsInPlaylistOrder(ours).size());
+    EXPECT_EQ(1, acks);
+}
+
+// 3,2: songs the box got after this sync's list, and an update without any song here.
+TEST_F(BoxSyncPushFlowTest, ClawyPlaylistIsNeverEmptiedByAnUpdate) {
+    QJsonObject playlist{{"id", 7}, {"name", "Peak"}, {"tracks", QJsonArray{"2026/a.mp3"}}};
+    QList<QJsonArray> acks;
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/playlists")) {
+            return {200, QJsonObject{{"playlists", QJsonArray{playlist}}}};
+        }
+        if (r.path == QStringLiteral("/api/playlists/delivered")) {
+            acks << QJsonDocument::fromJson(r.body).object().value(QStringLiteral("ids")).toArray();
+            return {200, QJsonObject{{"delivered", 1}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    PlaylistDAO& dao = internalCollection()->getPlaylistDAO();
+    const auto syncOnce = [&] {
+        for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+            pWidget->close();
+        }
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        return waitForEnd();
+    };
+    ASSERT_TRUE(syncOnce());
+    const int ours = dao.getPlaylistIdFromName(QStringLiteral("Incoming/🦞 Peak"));
+    ASSERT_GE(ours, 0);
+    ASSERT_EQ(1, acks.size());
+    // none of the new songs is here
+    playlist = QJsonObject{{"id", 8}, {"name", "Peak"}, {"tracks", QJsonArray{"2026/x.mp3"}}};
+    ASSERT_TRUE(syncOnce());
+    EXPECT_EQ(QList<TrackId>{m_trackA->getId()}, dao.getTrackIdsInPlaylistOrder(ours));
+    // one is here, the other reached the box after this sync's list (box rev 1)
+    playlist = QJsonObject{{"id", 9},
+            {"name", "Peak"},
+            {"rev", 2},
+            {"tracks", QJsonArray{"2026/b.mp3", "2026/x.mp3"}}};
+    ASSERT_TRUE(syncOnce());
+    EXPECT_EQ(QList<TrackId>{m_trackA->getId()}, dao.getTrackIdsInPlaylistOrder(ours));
+    EXPECT_EQ(1, acks.size());
+    // no sync brings the other one any more: left out, the rest arrives
+    playlist.insert(QStringLiteral("rev"), 1);
+    ASSERT_TRUE(syncOnce());
+    EXPECT_EQ(QList<TrackId>{m_trackB->getId()}, dao.getTrackIdsInPlaylistOrder(ours));
+    EXPECT_EQ(2, acks.size());
+}
+
+// 3,4: a dead connection while songs download.
+TEST_F(BoxSyncPushFlowTest, StopDownloadingSkipsTheRestUntilNextSync) {
+    FakeBox box([](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/changes")) {
+            return boxWithNewSongs({QStringLiteral("2026/new1.mp3"),
+                                           QStringLiteral("2026/new2.mp3"),
+                                           QStringLiteral("2026/new3.mp3")},
+                    1000);
+        }
+        if (r.path.startsWith(QStringLiteral("/api/file/"))) {
+            return {0, QJsonObject()};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pLoad = waitForButton(QStringLiteral("Load"));
+    ASSERT_NE(nullptr, pLoad);
+    pLoad->click();
+    ASSERT_TRUE(waitForPath(box, QStringLiteral("/api/file/70")));
+    QPushButton* pStop = waitForButton(QStringLiteral("Stop downloading"));
+    ASSERT_NE(nullptr, pStop);
+    pStop->click();
+    ASSERT_TRUE(waitForEnd());
+    EXPECT_FALSE(pStop->isVisible());
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/71")));
+    EXPECT_TRUE(box.paths().contains(QStringLiteral("/api/sidefiles"))); // the rest still runs
+    EXPECT_EQ(4, savedLastRev()); // all three (revs 5-7) are offered again
+    EXPECT_TRUE(QDir(m_root.filePath(QStringLiteral("2026")))
+                        .entryList({QStringLiteral("new*")}, QDir::Files)
+                        .isEmpty());
+}
+
+// 3,5: external drive not plugged in.
+TEST_F(BoxSyncPushFlowTest, SyncStopsWhenTheMusicFolderIsMissing) {
+    FakeBox box(&defaultAnswer);
+    writeConfig(box);
+    boxsync::LaptopFileMap known;
+    known.insert(QStringLiteral("2026/a.mp3"), boxsync::LaptopFile{1, 2, "Fusion!", ""});
+    ASSERT_TRUE(boxsync::writeLaptopFiles(settingsPath(), known));
+    const QString away = m_root.path() + QStringLiteral("-away");
+    ASSERT_TRUE(QDir().rename(m_root.path(), away));
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    EXPECT_TRUE(waitForEnd());
+    EXPECT_EQ(0, box.hellos());
+    EXPECT_TRUE(dialogText().contains(QStringLiteral("external drive"))) << dialogText().toStdString();
+    boxsync::LaptopFileMap after;
+    ASSERT_TRUE(boxsync::readLaptopFiles(settingsPath(), &after));
+    EXPECT_EQ(1, after.size()); // the MP3s it knew are not forgotten
+    ASSERT_TRUE(QDir().rename(away, m_root.path()));
+}
+
+// 6,6 + 7,3: rating logs and smart playlists travel along, only what the box lacks.
+TEST_F(BoxSyncPushFlowTest, RatingLogsAndSmartPlaylistsAreBackedUp) {
+    const QDir settings(settingsPath());
+    ASSERT_TRUE(settings.mkpath(QStringLiteral("live_sessions")));
+    const auto write = [&](const QString& name, const QByteArray& data) {
+        QFile file(settings.filePath(name));
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+    };
+    ASSERT_TRUE(write(QStringLiteral("andys_smart_playlists.ini"), "[A]\nquery=x\n"));
+    ASSERT_TRUE(write(QStringLiteral("live_sessions/261201_one.jsonl"), "old\n"));
+    ASSERT_TRUE(write(QStringLiteral("live_sessions/261224_two.jsonl"), "new\n"));
+    const QString oldSha = QString::fromLatin1(
+            QCryptographicHash::hash("old\n", QCryptographicHash::Sha256).toHex());
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/settings")) {
+            return r.method == "GET"
+                    ? QPair<int, QJsonObject>{200,
+                              QJsonObject{{"files",
+                                      QJsonArray{QJsonObject{
+                                              {"name", "live_sessions/261201_one.jsonl"},
+                                              {"sha256", oldSha}}}}}}
+                    : QPair<int, QJsonObject>{200, QJsonObject{{"status", "stored"}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    QStringList sent;
+    for (const Request& r : box.requests()) {
+        if (r.path == QStringLiteral("/api/settings") && r.method == "PUT") {
+            sent << r.query.section(QChar('&'), 0, 0) + QChar(' ') + QString::fromUtf8(r.body);
+        }
+    }
+    EXPECT_EQ((QStringList{QStringLiteral("name=andys_smart_playlists.ini [A]\nquery=x\n"),
+                      QStringLiteral("name=live_sessions/261224_two.jsonl new\n")}),
+            sent);
 }
 
 } // namespace

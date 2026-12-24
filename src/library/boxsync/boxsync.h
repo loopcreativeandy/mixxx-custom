@@ -225,7 +225,7 @@ LaptopScan scanLaptopFiles(const QString& libraryRoot,
 ///    load the tags and/or the new songs; with tags it
 ///  - writes comment / grouping / composer of every changed song into the
 ///    Mixxx library rows of its files that exist locally (box wins; an empty
-///    box value never clears a local one),
+///    box value clears a local one only if the box marks it as removed by Andy),
 ///  - after asking ("N new songs, X GB — Download / Not now"; Not now = offered
 ///    again next sync) downloads files that don't exist locally into library_root (never
 ///    overwrites: written as *.boxsync-part, renamed only if the size matches
@@ -239,10 +239,12 @@ LaptopScan scanLaptopFiles(const QString& libraryRoot,
 ///    their sha256 differs: similarity.sqlite (next to the music, where the
 ///    similarity index looks) and search_tags.txt (settings dir). Verified, then
 ///    swapped in; a file Windows keeps locked is parked as *.boxsync-new and
-///    swapped at the next start. Both take effect after a Mixxx restart.
+///    swapped at the next start. The search box reads the tag list at the next
+///    start, the others are active at once.
 ///  - CP145 (IDEA-23): uploads a consistent snapshot of mixxxdb.sqlite
 ///    (VACUUM INTO) to the box archive (PUT /api/mixxxdb; the box keeps it only
 ///    if it changed). Andy 2026-11-24: ONLY as part of a sync he starts himself.
+///    Next to it the rating logs and the smart playlist file (PUT /api/settings).
 /// A dialog shows progress ("Run in background" hides it); the "Box" menu
 /// shows the state and offers "Sync with box now" (= retry).
 /// Sync state: <settings>/boxsync_state.json ({"last_rev": N}).
@@ -318,6 +320,10 @@ class BoxSync : public QObject {
         QString localPath;
         qint64 size;
     };
+    struct SettingsFile {
+        QString name; // relative to the settings folder, '/' separators
+        QByteArray data;
+    };
     struct SideFile {
         QString name;
         QString localPath;
@@ -328,6 +334,9 @@ class BoxSync : public QObject {
     bool loadConfig();
     void loadState();
     void saveState(qint64 lastRev);
+    /// Audit 2026-12-24: true (state Failed, dialog shown) if library_root isn't there,
+    /// e.g. the external drive is not plugged in. Going on would forget the laptop's MP3s.
+    bool stopWithoutMusicFolder();
     void tryNextUrl();
     // CP161: only after the hello proof - the first request that carries the token.
     void requestInfo(const QString& base);
@@ -364,6 +373,10 @@ class BoxSync : public QObject {
     /// (same field rule as applySongToLocalFile)
     bool boxTagsWouldChangeLocal(const QJsonObject& song);
     void downloadNext();
+    /// "Stop downloading": this song and the remaining ones are offered again next sync.
+    void stopDownloads();
+    /// A song that was offered but not loaded: re-sent (and offered) next sync.
+    void leaveForNextSync(const Download& dl);
     void acceptDownloads(); // also "Upload" in AwaitingUploadConsent
     void startUploadCheck();
     void uploadNext();
@@ -376,6 +389,10 @@ class BoxSync : public QObject {
     /// anything from the box touches the DB (a failure stops the sync there);
     /// at the end only uploaded when the sync changed the DB since then.
     void backupDatabase(bool atStart = false);
+    /// Audit 2026-12-24: rating logs (live_sessions) + smart playlist file, only what the
+    /// box doesn't have yet. A problem here is reported and never stops the sync.
+    void backupSettingsFiles();
+    void uploadSettingsFileNext();
     void fetchControllerInfo();   // CP196: before the pull question
     void startIncoming();         // CP196: Clawy's playlist queue, then the controller
     void installControllerNext(); // CP196: download the pair, back up, install, reload
@@ -473,6 +490,8 @@ class BoxSync : public QObject {
     int m_skippedExisting;
     int m_failedDownloads;
     int m_declinedDownloads;
+    bool m_downloadsStopped = false;
+    QSet<QString> m_notLoadedPaths; // offered by the box, not loaded this sync
     QList<Upload> m_uploads;
     int m_uploadIndex;
     QPointer<QNetworkReply> m_pUploadReply;
@@ -492,6 +511,9 @@ class BoxSync : public QObject {
     QString m_startBackupResult; // N1: summary line for the backup at the start
     QByteArray m_startBackupSha; // N1: the DB as it was at the start (end backup only if changed)
     bool m_backupFailed = false;
+    QList<SettingsFile> m_settingsFiles; // still to send
+    int m_settingsFilesSent = 0;
+    QString m_settingsProblem;
     // CP196 (M3) playlists from Clawy + controller pair
     boxsync::IncomingImport m_incoming;
     QString m_incomingProblem;
@@ -513,6 +535,7 @@ class BoxSync : public QObject {
     QPointer<QPushButton> m_pBackgroundButton;
     QPointer<QPushButton> m_pRetryButton;
     QPointer<QPushButton> m_pDownloadButton;
+    QPointer<QPushButton> m_pStopButton; // while songs download
     QPointer<QCheckBox> m_pPullTagsCheck;
     QPointer<QCheckBox> m_pPullFilesCheck;
     QPointer<QCheckBox> m_pControllerCheck; // CP196: "Install controller vNN + reload"

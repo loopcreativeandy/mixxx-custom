@@ -93,6 +93,7 @@ QList<boxsync::IncomingPlaylist> boxsync::parseIncomingPlaylists(const QJsonObje
         for (const auto& relpath : obj.value(QStringLiteral("tracks")).toArray()) {
             playlist.relpaths << relpath.toString();
         }
+        playlist.rev = obj.value(QStringLiteral("rev")).toInteger();
         if (playlist.id > 0 && !playlist.name.isEmpty()) {
             out << playlist;
         }
@@ -107,7 +108,9 @@ QString boxsync::incomingPlaylistName(const QString& boxName) {
 boxsync::IncomingImport boxsync::importIncomingPlaylists(
         TrackCollectionManager* pTrackCollectionManager,
         const QString& libraryRoot,
-        const QList<IncomingPlaylist>& playlists) {
+        const QList<IncomingPlaylist>& playlists,
+        const QSet<QString>& notLoadedPaths,
+        qint64 syncedRev) {
     IncomingImport result;
     if (playlists.isEmpty()) {
         return result;
@@ -120,30 +123,43 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
     }
     PlaylistDAO& dao = pCollection->getPlaylistDAO();
     for (const IncomingPlaylist& incoming : playlists) {
+        const int ownId = ownPlaylistId(db, incoming.name);
+        const bool ownExists = ownId >= 0 && dao.playlistExists(ownId) &&
+                dao.getHiddenType(ownId) == PlaylistDAO::PLHT_NOT_HIDDEN;
+        if (ownExists && dao.isPlaylistLocked(ownId)) {
+            result.locked << dao.getPlaylistName(ownId);
+            result.delivered << incoming.id;
+            continue;
+        }
         QList<TrackId> trackIds;
+        int missing = 0;
+        bool songsStillComing = false;
         for (const QString& relpath : incoming.relpaths) {
             const QString path = localPathInside(libraryRoot, relpath);
             if (path.isEmpty() || !QFileInfo::exists(path)) {
-                ++result.missingTracks;
+                ++missing;
+                songsStillComing = songsStillComing || incoming.rev > syncedRev ||
+                        notLoadedPaths.contains(path);
                 continue;
             }
             const TrackPointer pTrack =
                     pTrackCollectionManager->getOrAddTrack(TrackRef::fromFilePath(path));
             if (!pTrack || !pTrack->getId().isValid()) {
-                ++result.missingTracks;
+                ++missing;
                 continue;
             }
             trackIds << pTrack->getId();
         }
-        const int ownId = ownPlaylistId(db, incoming.name);
-        if (ownId >= 0 && dao.playlistExists(ownId) &&
-                dao.getHiddenType(ownId) == PlaylistDAO::PLHT_NOT_HIDDEN) {
+        if (songsStillComing || (missing > 0 && trackIds.isEmpty())) {
+            result.waiting << QObject::tr("%1 (%2 of %3 songs missing)")
+                                      .arg(incoming.name)
+                                      .arg(missing)
+                                      .arg(incoming.relpaths.size());
+            continue; // not delivered: comes again next sync
+        }
+        result.missingTracks += missing;
+        if (ownExists) {
             const QString shownName = dao.getPlaylistName(ownId);
-            if (dao.isPlaylistLocked(ownId)) {
-                result.locked << shownName;
-                result.delivered << incoming.id;
-                continue;
-            }
             // Same playlist, contents swapped (it may have been renamed or moved since).
             QList<int> positions;
             const int count = dao.tracksInPlaylist(ownId);
@@ -177,7 +193,8 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
         result.delivered << incoming.id;
     }
     kLogger.info() << "incoming playlists: created" << result.created << "replaced"
-                   << result.replaced << "locked" << result.locked << "missing tracks"
+                   << result.replaced << "locked" << result.locked << "waiting"
+                   << result.waiting << "missing tracks"
                    << result.missingTracks;
     return result;
 }

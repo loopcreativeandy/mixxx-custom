@@ -56,6 +56,12 @@ const QString kDefaultExcludedDirs = QStringLiteral("sets");
 /// forever would go stale as tracks are added. One second is imperceptible either way.
 constexpr qint64 kMappingMaxAgeMs = 1000;
 
+/// -1 if there is no such file.
+qint64 modifiedMs(const QString& filePath) {
+    const QFileInfo info(filePath);
+    return info.exists() ? info.lastModified().toMSecsSinceEpoch() : -1;
+}
+
 } // anonymous namespace
 
 SimilarityIndex::SimilarityIndex(UserSettingsPointer pConfig)
@@ -64,6 +70,7 @@ SimilarityIndex::SimilarityIndex(UserSettingsPointer pConfig)
           m_loadAttempted(false),
           m_loaded(false),
           m_useTestLibrary(false),
+          m_fileModifiedMs(-1),
           m_dimension(0),
           m_mappingValid(false),
           m_libraryTrackCount(0) {
@@ -123,6 +130,7 @@ bool SimilarityIndex::loadVectors(const QString& filePath) {
     m_paths.clear();
     m_dimension = 0;
     m_filePath = filePath;
+    m_fileModifiedMs = modifiedMs(filePath);
     m_error.clear();
     m_builtAt.clear();
     m_sourceRoot.clear();
@@ -204,6 +212,11 @@ bool SimilarityIndex::loadVectors(const QString& filePath) {
 }
 
 bool SimilarityIndex::ensureLoaded() {
+    if (m_loadAttempted && !m_filePath.isEmpty() &&
+            modifiedMs(m_filePath) != m_fileModifiedMs) {
+        // The box sync swapped in a newer (or the first) file: no restart needed.
+        m_loadAttempted = false;
+    }
     if (m_loadAttempted) {
         return m_loaded;
     }

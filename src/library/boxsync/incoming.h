@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -24,6 +25,7 @@ struct IncomingPlaylist {
     qint64 id = 0; // the box's queue id (reported back as delivered)
     QString name;  // without the 🦞 and the folder
     QStringList relpaths;
+    qint64 rev = 0; // newest box revision among its songs (0 = older box server)
 };
 
 /// The /api/playlists answer; entries without an id or name are dropped.
@@ -38,13 +40,21 @@ struct IncomingImport {
     QStringList created;      // playlist names
     QStringList replaced;     // playlist names
     QStringList locked;       // ours, but locked by Andy → contents left alone
+    QStringList waiting;      // box names still queued: their songs are not here yet
     int missingTracks = 0;    // relpaths with no file on this computer
     QString problem;          // the own table could not be used → nothing imported
 };
 
+/// Audit 2026-12-24: a playlist stays queued on the box (untouched here, not delivered)
+/// while the next sync still brings one of its missing songs: the song was offered and
+/// not loaded this time (`notLoadedPaths`, local paths), or the box got it after this
+/// sync's list (`syncedRev`). Also when none of its songs is here, so an update can't
+/// empty a playlist. A missing song that no sync will bring any more is left out.
 IncomingImport importIncomingPlaylists(TrackCollectionManager* pTrackCollectionManager,
         const QString& libraryRoot,
-        const QList<IncomingPlaylist>& playlists);
+        const QList<IncomingPlaylist>& playlists,
+        const QSet<QString>& notLoadedPaths,
+        qint64 syncedRev);
 
 /// The "using version vNN" number the controller script prints at init; -1 if none.
 int controllerVersionOf(const QByteArray& script);

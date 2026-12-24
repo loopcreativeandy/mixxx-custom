@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -515,6 +517,35 @@ TEST(SimilaritySeedTest, aStemWithNoOriginalInTheLibraryIsUnavailable) {
     const auto hasVector = [](TrackId id) { return id == trackId(2); };
     EXPECT_FALSE(SimilarityIndex::chooseSeed(trackId(1), true, TrackId(), hasVector)
                          .isValid());
+}
+
+// CP226 (audit 2026-12-24): Ctrl+B swaps in a newer file, no restart needed.
+TEST_F(SimilarityIndexTest, NewerFileIsActiveAtOnce) {
+    config()->setValue(ConfigKey("[Similarity]", "index_path"), indexPath());
+    SimilarityIndex index(config());
+    index.setLibraryTracksForTesting(fourNeighbourLibrary());
+    EXPECT_FALSE(index.hasVectorFor(trackId(1))); // no file yet
+    const auto rename = [this](const QString& from, int secondsFromNow) {
+        QFile file(from);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        ASSERT_TRUE(file.setFileTime(QDateTime::currentDateTime().addSecs(secondsFromNow),
+                QFileDevice::FileModificationTime));
+        file.close();
+        QFile::remove(indexPath());
+        ASSERT_TRUE(QFile::rename(from, indexPath()));
+    };
+    const QString next = indexPath() + QStringLiteral(".next");
+    const QList<IndexRow> rows{
+            {QStringLiteral("2026/dir/seed.mp3"), 200.0, {1.f, 0.f}},
+            {QStringLiteral("2026/dir/near.mp3"), 210.0, {1.f, 0.f}},
+    };
+    writeIndex(rows.mid(0, 1), 2, next);
+    rename(next, 10);
+    EXPECT_TRUE(index.hasVectorFor(trackId(1)));
+    EXPECT_FALSE(index.hasVectorFor(trackId(2)));
+    writeIndex(rows, 2, next);
+    rename(next, 20);
+    EXPECT_TRUE(index.hasVectorFor(trackId(2)));
 }
 
 } // anonymous namespace
