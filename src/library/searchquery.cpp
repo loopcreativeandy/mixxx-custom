@@ -1008,7 +1008,7 @@ bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
                         pHotcue1->getLabel(), mixxx::bargrid::MarkerKind::Start);
     }
     int padded = 0;
-    int yellowHotcues = 0;
+    int checkedHotcues = 0;
     bool greenLoop = false;
     bool longLoop = false;
     bool antiLoop = false;
@@ -1024,8 +1024,9 @@ bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
         }
         ++padded;
         const auto color = static_cast<mixxx::RgbColor::code_t>(pCue->getColor()) & 0xFFFFFF;
-        if (type == mixxx::CueType::HotCue && color == kYellowHotcueColor) {
-            ++yellowHotcues;
+        // CP222: any colour counts (marker types have their own), a faded one not.
+        if (type == mixxx::CueType::HotCue && !mixxx::bargrid::isUnchecked(*pCue)) {
+            ++checkedHotcues;
         }
         if (type == mixxx::CueType::Loop) {
             if (andyantiloop::labelHasMarker(pCue->getLabel())) {
@@ -1046,7 +1047,7 @@ bool CueRuleFilterNode::match(const TrackPointer& pTrack) const {
     case Rule::Any:
         return padded > 0;
     case Rule::Proper:
-        return greenLoop && yellowHotcues >= kMinYellowHotcues;
+        return greenLoop && checkedHotcues >= kMinCheckedHotcues;
     case Rule::LongLoop:
         return longLoop;
     case Rule::AntiLoop:
@@ -1072,10 +1073,11 @@ QString CueRuleFilterNode::toSql() const {
                 "id IN (SELECT track_id FROM cues WHERE hotcue>=0 AND type=4 "
                 "AND (color & 16777215)=%1) "
                 "AND id IN (SELECT track_id FROM cues WHERE hotcue>=0 AND type=1 "
-                "AND (color & 16777215)=%2 GROUP BY track_id HAVING COUNT(*)>=%3)")
+                "AND substr(COALESCE(label,''),1,1)<>'%2' "
+                "GROUP BY track_id HAVING COUNT(*)>=%3)")
                 .arg(QString::number(kGreenLoopColor),
-                        QString::number(kYellowHotcueColor),
-                        QString::number(kMinYellowHotcues));
+                        mixxx::bargrid::kUncheckedMark,
+                        QString::number(kMinCheckedHotcues));
     case Rule::LongLoop:
         return QStringLiteral(
                 "id IN (SELECT cues.track_id FROM cues "

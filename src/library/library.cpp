@@ -988,7 +988,8 @@ void Library::slotSetStartHotcues() {
     const QString title = tr("Set Hotcue 1 to the Song Start");
     struct Song {
         QString name;
-        std::optional<double> startFrame;
+        std::optional<double> mainCueFrame;
+        std::optional<double> firstSoundFrame;
         bool analysed = false;
         double bpm = 0;
         double sampleRate = 0;
@@ -1012,7 +1013,7 @@ void Library::slotSetStartHotcues() {
                     query.value(2).toString();
             // cuepoint is stored in samples (2 per stereo frame).
             if (!query.value(3).isNull()) {
-                song.startFrame = query.value(3).toDouble() / 2.0;
+                song.mainCueFrame = query.value(3).toDouble() / 2.0;
             }
             song.bpm = query.value(4).toDouble();
             song.sampleRate = query.value(5).toDouble();
@@ -1034,6 +1035,9 @@ void Library::slotSetStartHotcues() {
             if (type == static_cast<int>(mixxx::CueType::Intro) ||
                     type == static_cast<int>(mixxx::CueType::N60dBSound)) {
                 it->analysed = true;
+                if (type == static_cast<int>(mixxx::CueType::N60dBSound)) {
+                    it->firstSoundFrame = query.value(3).toDouble() / 2.0;
+                }
                 continue;
             }
             const int hotcue = query.value(1).toInt();
@@ -1049,14 +1053,21 @@ void Library::slotSetStartHotcues() {
     QStringList shiftLines;
     QStringList fullLines;
     QList<TrackId> todo;
+    int cueElsewhere = 0;
     for (auto it = songs.constBegin(); it != songs.constEnd(); ++it) {
         const Song& song = it.value();
+        const std::optional<double> startFrame = sc::songStartFrame(
+                song.mainCueFrame, song.firstSoundFrame, song.sampleRate);
         const sc::Plan plan = sc::plan(song.taken,
                 song.hotcue1Frame,
                 song.hotcue1IsStart,
-                song.analysed ? song.startFrame : std::nullopt,
+                song.analysed ? startFrame : std::nullopt,
                 sc::toleranceFrames(song.bpm, song.sampleRate));
         ++counts[plan.action];
+        if ((plan.action == sc::Action::Add || plan.action == sc::Action::Shift) &&
+                startFrame != song.mainCueFrame) {
+            ++cueElsewhere;
+        }
         if (plan.action == sc::Action::Shift) {
             shiftLines.append(song.name +
                     (plan.freeSlot == 1
@@ -1090,12 +1101,15 @@ void Library::slotSetStartHotcues() {
                "pad, start marker on 1: %2 song(s) (listed)\n"
                "- hotcue 1 already at the start: %3 song(s), unchanged\n"
                "- pads 1-8 all taken: %4 song(s), unchanged (listed)\n"
-               "- not analysed yet: %5 song(s) - they get it when Mixxx analyses them.")
+               "- not analysed yet: %5 song(s) - they get it when Mixxx analyses them.\n"
+               "In %6 of these songs the cue point is more than 2 seconds away from the first "
+               "sound: there the start marker goes to the first sound, the cue point stays.")
                     .arg(counts.value(sc::Action::Add))
                     .arg(counts.value(sc::Action::Shift))
                     .arg(counts.value(sc::Action::AlreadyThere))
                     .arg(counts.value(sc::Action::Full))
-                    .arg(counts.value(sc::Action::NoStart));
+                    .arg(counts.value(sc::Action::NoStart))
+                    .arg(cueElsewhere);
     if (!confirmPreview(pParent,
                 title,
                 intro,

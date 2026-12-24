@@ -366,7 +366,8 @@ void WMainMenuBar::initialize() {
     // andy-custom IDEA-43: hotcue 1 = the song start (unchecked start marker).
     QString startCuesTitle = tr("Set Hotcue 1 to the Song &Start...");
     QString startCuesText = tr(
-            "Every analysed song gets an unchecked start marker on hotcue 1 at its cue point. "
+            "Every analysed song gets an unchecked start marker on hotcue 1 at its cue point "
+            "(at the first sound when the cue point is more than 2 seconds away from it). "
             "A hotcue 1 elsewhere moves up one pad (until the first free pad of 1-8); full "
             "pads 1-8 = left alone. Shows the counts first.");
     auto* pLibraryStartCues = new QAction(startCuesTitle, this);

@@ -311,14 +311,13 @@ class CueRuleFilterNode : public QueryNode {
     enum class Rule {
         None,     ///< cues:none     no hotcue/loop on any pad ("untagged")
         Any,      ///< cues:any      at least one hotcue/loop on a pad ("tagged")
-        Proper,   ///< cues:proper   >=1 green loop on a pad AND >=2 yellow hotcues
+        Proper,   ///< cues:proper   >=1 green loop on a pad AND >=2 checked hotcues (any colour)
         LongLoop, ///< cues:longloop a loop on a pad longer than 128 beats
         AntiLoop, ///< cues:antiloop a saved loop marked as anti-loop (CP142 label marker)
         StartUnchecked, ///< cues:starttodo hotcue 1 is the auto start marker, not checked yet (IDEA-43)
     };
     static constexpr unsigned int kGreenLoopColor = 0x32BE44;
-    static constexpr unsigned int kYellowHotcueColor = 0xF8D200;
-    static constexpr int kMinYellowHotcues = 2;
+    static constexpr int kMinCheckedHotcues = 2;
     static constexpr double kLongLoopBeats = 128.0;
 
     /// Returns false (and leaves *pRule untouched) for an unknown argument.

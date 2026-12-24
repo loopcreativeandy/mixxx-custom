@@ -115,6 +115,44 @@ TEST(StartCueTest, HotcuesMoveUpUntilTheFirstFreePadThenStartOnOne) {
     EXPECT_DOUBLE_EQ(16 * kBeatFrames, result.keepOneAt->value());
 }
 
+// CP222: "the very start of the song" is the first sound, also when the cue
+// point was moved into the middle of the song.
+TEST(StartCueTest, CuePointInTheMiddleOfTheSongIsNotTheStart) {
+    const auto withFirstSound = [](double mainCue) {
+        const TrackPointer pTrack = analysedTrack(mainCue);
+        pTrack->createAndAddCue(CueType::N60dBSound,
+                Cue::kNoHotCue,
+                audio::FramePos(kStart),
+                audio::FramePos(170.0 * kSampleRate.value()));
+        return pTrack;
+    };
+    const double farCue = 100 * kBeatFrames; // 50 s
+    TrackPointer pTrack = withFirstSound(farCue);
+    EXPECT_EQ(sc::Action::Add, sc::applyToTrack(*pTrack).plan.action);
+    ASSERT_TRUE(isUncheckedStart(pTrack->findHotcueByIndex(0)));
+    EXPECT_DOUBLE_EQ(kStart, frameOf(pTrack, 0));
+    EXPECT_DOUBLE_EQ(farCue, pTrack->getMainCuePosition().value()); // cue point stays
+
+    // his hotcue 1 already at the first sound: nothing moves
+    pTrack = withFirstSound(farCue);
+    hotcue(pTrack, 0, kStart, QStringLiteral("mine"));
+    EXPECT_EQ(sc::Action::AlreadyThere, sc::applyToTrack(*pTrack).plan.action);
+    EXPECT_FALSE(pTrack->findHotcueByIndex(1));
+
+    // his hotcue 1 at the moved cue point is not the start: it goes to pad 2
+    pTrack = withFirstSound(farCue);
+    hotcue(pTrack, 0, farCue, QStringLiteral("mine"));
+    EXPECT_EQ(sc::Action::Shift, sc::applyToTrack(*pTrack).plan.action);
+    EXPECT_DOUBLE_EQ(kStart, frameOf(pTrack, 0));
+    EXPECT_DOUBLE_EQ(farCue, frameOf(pTrack, 1));
+
+    // a cue point close to the first sound still wins (his fine adjustment)
+    const double nearCue = kStart + 1.5 * kSampleRate.value();
+    pTrack = withFirstSound(nearCue);
+    EXPECT_EQ(sc::Action::Add, sc::applyToTrack(*pTrack).plan.action);
+    EXPECT_DOUBLE_EQ(nearCue, frameOf(pTrack, 0));
+}
+
 TEST(StartCueTest, FullPadsOneToEightGetNothingAndNeverPadNine) {
     const TrackPointer pTrack = analysedTrack();
     for (int slot = 0; slot < 8; ++slot) {

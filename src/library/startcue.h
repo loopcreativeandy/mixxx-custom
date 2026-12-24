@@ -10,6 +10,8 @@
 
 /// andy-custom IDEA-43 (Andy 2026-12-16): hotcue 1 always jumps to the start
 /// of the song - where Mixxx puts the main cue (first sound).
+/// A main cue that is far away from the first sound (moved into the song) is
+/// not the start: then the first sound counts (CP222, songStartFrame()).
 ///
 /// The start is placed as an UNCHECKED start marker ("◌ Ⓢ", faded): a marker,
 /// but not approved, and an unchecked marker never sets the ONE.
@@ -23,6 +25,9 @@ namespace mixxx::startcue {
 
 /// Only bank 1 (pads 1–8) is ever shifted.
 constexpr int kBankSlots = 8;
+
+/// A main cue further away from the first sound than this is not the start.
+constexpr double kMaxCueToFirstSoundSeconds = 2.0;
 
 enum class Action {
     NoStart,      ///< no main cue yet (not analysed) - nothing to do
@@ -45,6 +50,12 @@ Plan plan(const QSet<int>& taken,
         bool hotcue1IsStart,
         std::optional<double> startFrame,
         double toleranceFrames);
+
+/// Where the song starts, in frames: the main cue, or the first sound when the
+/// two are more than kMaxCueToFirstSoundSeconds apart. nullopt = no main cue.
+std::optional<double> songStartFrame(std::optional<double> mainCueFrame,
+        std::optional<double> firstSoundFrame,
+        double sampleRate);
 
 /// Half a beat at `bpm` (0.25 s without a BPM), in frames.
 double toleranceFrames(double bpm, double sampleRate);

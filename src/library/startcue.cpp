@@ -41,6 +41,17 @@ Plan plan(const QSet<int>& taken,
     return result;
 }
 
+std::optional<double> songStartFrame(std::optional<double> mainCueFrame,
+        std::optional<double> firstSoundFrame,
+        double sampleRate) {
+    if (mainCueFrame && firstSoundFrame && sampleRate > 0 &&
+            std::fabs(*mainCueFrame - *firstSoundFrame) >
+                    kMaxCueToFirstSoundSeconds * sampleRate) {
+        return firstSoundFrame;
+    }
+    return mainCueFrame;
+}
+
 double toleranceFrames(double bpm, double sampleRate) {
     if (sampleRate <= 0) {
         return 0;
@@ -80,10 +91,14 @@ TrackLook lookAt(const Track& track) {
     const auto sampleRate = track.getSampleRate();
     // Only once the silence analyzer ran (intro / first-sound cue exist): before
     // that the main cue is a default, not the first sound.
-    const bool analysed = track.findCueByType(mixxx::CueType::Intro) ||
-            track.findCueByType(mixxx::CueType::N60dBSound);
+    const CuePointer pFirstSound = track.findCueByType(mixxx::CueType::N60dBSound);
+    const bool analysed = pFirstSound || track.findCueByType(mixxx::CueType::Intro);
     if (analysed && start.isValid() && sampleRate.isValid()) {
-        look.startFrame = start.value();
+        std::optional<double> firstSoundFrame;
+        if (pFirstSound && pFirstSound->getPosition().isValid()) {
+            firstSoundFrame = pFirstSound->getPosition().value();
+        }
+        look.startFrame = songStartFrame(start.value(), firstSoundFrame, sampleRate.value());
     }
     look.tolerance = toleranceFrames(track.getBpm(), sampleRate.isValid() ? sampleRate.value() : 0);
     return look;

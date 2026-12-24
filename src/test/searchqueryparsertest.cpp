@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <QDir>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QtDebug>
 
 #include "library/searchquery.h"
@@ -1492,6 +1494,94 @@ TEST_F(SearchQueryParserTest, CueRuleMatch) {
             kOrange);
     EXPECT_FALSE(proper->match(pNoGreen));
     EXPECT_FALSE(longLoop->match(pNoGreen));
+}
+
+// ANDY'S WISH (CP222): "properly tagged" = a green loop + two checked hotcues,
+// whatever their colour - marker types have their own colours, and converting
+// the old yellow cues must not put every song back on the to-do list. A faded
+// (unchecked) hotcue doesn't count.
+TEST_F(SearchQueryParserTest, CueRuleProperCountsCheckedHotcuesOfAnyColour) {
+    const auto proper = m_parser.parseQuery("cues:proper", QString());
+    const TrackPointer pTrack = newCueRuleTrack("anycolour.mp3");
+    const auto hotcue = [&pTrack](int slot, mixxx::RgbColor color, const QString& label) {
+        const CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::HotCue,
+                slot,
+                mixxx::audio::FramePos((slot + 1) * 32 * kFramesPerBeat),
+                mixxx::audio::kInvalidFramePos,
+                color);
+        pCue->setLabel(label);
+        return pCue;
+    };
+    hotcue(1, kOrange, QString());
+    const CuePointer pFaded = hotcue(2,
+            kYellow,
+            mixxx::bargrid::autoMarkerLabel(mixxx::bargrid::MarkerKind::Start, QString()));
+    hotcue(3, mixxx::RgbColor(0x42D4F4), mixxx::bargrid::kChorusMarker);
+    EXPECT_FALSE(proper->match(pTrack)); // no green loop
+    const CuePointer pLoop = pTrack->createAndAddCue(mixxx::CueType::Loop,
+            0,
+            mixxx::audio::FramePos(0),
+            mixxx::audio::FramePos(32 * kFramesPerBeat),
+            kGreen);
+    EXPECT_TRUE(proper->match(pTrack)); // orange + chorus, both checked
+
+    pTrack->removeCue(pTrack->findHotcueByIndex(1));
+    EXPECT_FALSE(proper->match(pTrack)); // one checked + one faded
+    pFaded->setLabel(mixxx::bargrid::kStartMarker);
+    EXPECT_TRUE(proper->match(pTrack)); // checked now
+}
+
+// The same rule as the library runs it: on the cues table.
+TEST_F(SearchQueryParserTest, CueRuleProperSqlCountsCheckedHotcuesOfAnyColour) {
+    const QString where = m_parser.parseQuery("cues:proper", QString())->toSql();
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(
+                QStringLiteral("QSQLITE"), QStringLiteral("cuerule_test"));
+        db.setDatabaseName(QStringLiteral(":memory:"));
+        ASSERT_TRUE(db.open());
+        QSqlQuery query(db);
+        ASSERT_TRUE(query.exec(QStringLiteral("CREATE TABLE library (id INTEGER)")));
+        ASSERT_TRUE(query.exec(QStringLiteral(
+                "CREATE TABLE cues (track_id INTEGER, hotcue INTEGER, type INTEGER, "
+                "color INTEGER, label TEXT)")));
+        const auto add = [&query](int track, int slot, int type, int color, const QVariant& label) {
+            query.prepare(QStringLiteral("INSERT INTO cues VALUES (?,?,?,?,?)"));
+            for (const QVariant& value :
+                    {QVariant(track), QVariant(slot), QVariant(type), QVariant(color), label}) {
+                query.addBindValue(value);
+            }
+            return query.exec();
+        };
+        for (int track = 1; track <= 4; ++track) {
+            ASSERT_TRUE(query.exec(QStringLiteral("INSERT INTO library VALUES (%1)").arg(track)));
+            if (track != 4) {
+                ASSERT_TRUE(add(track, 0, 4, 0x32BE44, QString("")));
+            }
+        }
+        const QString faded = mixxx::bargrid::autoMarkerLabel(
+                mixxx::bargrid::MarkerKind::Start, QString());
+        // 1: orange without a label + chorus = proper
+        ASSERT_TRUE(add(1, 1, 1, 0xFF8000, QVariant()));
+        ASSERT_TRUE(add(1, 2, 1, 0xF8D200, mixxx::bargrid::kChorusMarker));
+        // 2: two yellow ones, one of them faded = not proper
+        ASSERT_TRUE(add(2, 1, 1, 0xF8D200, QString("")));
+        ASSERT_TRUE(add(2, 2, 1, 0xF8D200, faded));
+        // 3: two yellow ones, as before = proper
+        ASSERT_TRUE(add(3, 1, 1, 0xF8D200, QString("")));
+        ASSERT_TRUE(add(3, 2, 1, 0xF8D200, QString("x")));
+        // 4: no green loop
+        ASSERT_TRUE(add(4, 1, 1, 0xFF8000, QString("")));
+        ASSERT_TRUE(add(4, 2, 1, 0xFF8000, QString("")));
+        ASSERT_TRUE(query.exec(
+                QStringLiteral("SELECT id FROM library WHERE %1 ORDER BY id").arg(where)))
+                << qPrintable(where);
+        QList<int> found;
+        while (query.next()) {
+            found.append(query.value(0).toInt());
+        }
+        EXPECT_EQ((QList<int>{1, 3}), found);
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("cuerule_test"));
 }
 
 // andy-custom CP144 (IDEA-24): cues:antiloop = a saved loop on a pad whose
