@@ -321,7 +321,7 @@ void WMainMenuBar::initialize() {
     // andy-custom IDEA-36: one-off sync of stems that disagree with their original.
     QString syncStemsTitle = tr("Sync Stems With Their &Originals...");
     QString syncStemsText = tr(
-            "Lists every stem whose BPM or key differs from its original track, then "
+            "Lists every stem whose BPM, key or beats differ from its original track, then "
             "gives both halves the same BPM, beat grid and key (approved half wins).");
     auto* pLibrarySyncStems = new QAction(syncStemsTitle, this);
     pLibrarySyncStems->setStatusTip(syncStemsText);

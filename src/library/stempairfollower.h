@@ -26,6 +26,9 @@ class TrackCollectionManager;
 /// wins, also at half or double tempo. Analysis results never travel: only his
 /// own edits and approvals do, so an analysis can never replace an approved
 /// value on the other half. Tags are never touched.
+/// CP225 (Andy 2026-12-24): a BPM he corrects or approves leaves the beats of the
+/// other half where they are when that half already has this BPM. Moving the
+/// beats and approving the grid still go over.
 ///
 /// B3 (Andy 2026-12-06) + N2 (2026-12-08): the same for hotcues 1-16 incl. loops: a
 /// slot he sets, moves, relabels, recolours or deletes on a deck is given to
@@ -49,6 +52,7 @@ bool storeOffset(const QSqlDatabase& db,
 struct Snapshot {
     BeatsPointer pBeats;
     track::io::key::ChromaticKey key = track::io::key::INVALID;
+    double bpm = 0;
 };
 Snapshot snapshotOf(const Track& track);
 
@@ -57,6 +61,8 @@ Snapshot snapshotOf(const Track& track);
 /// first grid / key a track gets (that is analysis or a file tag).
 bool isOwnGridEdit(const Snapshot& before, const Track& now, bool fromAnalyzer);
 bool isOwnKeyEdit(const Snapshot& before, const Track& now, bool fromAnalyzer);
+/// CP225: a grid edit that kept the BPM = he moved the beats (false: he corrected the BPM).
+bool isBeatShift(const Snapshot& before, const Track& now);
 
 /// The offset to hand copyGridToCounterpart() when copying FROM `sourceIsStem`'s
 /// half: the stored offset is stem-later-than-original, so stem -> original is
@@ -71,6 +77,7 @@ struct PairSide {
     QString location;
     QString label; // "Artist - Title"
     double bpm = 0;
+    double durationSeconds = 0;
     track::io::key::ChromaticKey key = track::io::key::INVALID;
     bool approved = false; // approval row approved AND same value as the BPM now
     QDateTime approvedAt;
@@ -86,6 +93,7 @@ struct SyncStep {
     bool winnerIsStem = false;
     bool grid = false; // BPMs differ
     bool key = false;  // keys differ
+    bool gridApproved = false; // CP225: the winner's grid approval goes over too
     QString line;      // for the preview list
 };
 
@@ -97,6 +105,39 @@ QList<Pair> loadPairs(const QSqlDatabase& db);
 /// the MP3 know). A half without a BPM never wins the grid. Pairs that agree
 /// (BPM within bpmapproval::kTolerance, same key) are left out.
 QList<SyncStep> planSync(const QList<Pair>& pairs);
+
+/// CP225: beats of the two halves further apart than this (audio delay taken
+/// off) sit at different places. Pairs that agree are within a few ms.
+constexpr double kBeatShiftToleranceSeconds = 0.03;
+
+/// How much later the beats of `stem` come than those of `original`, `offsetSeconds`
+/// (how much later the stem's audio is) taken off; at most half a beat either way.
+/// Median of five places in the song. nullopt = a grid has no beat there.
+std::optional<double> beatShiftSeconds(const Beats& original,
+        const Beats& stem,
+        double durationSeconds,
+        double offsetSeconds);
+
+/// CP225: a pair with the same BPM whose beats sit at different places.
+struct ShiftedPair {
+    Pair pair;
+    double seconds = 0;   // how much later the stem's beats are
+    bool atLeast = false; // the audio couldn't be measured: at least that much
+};
+
+/// "Artist - Title: 92.00 BPM on both, the stem's beats are 164 ms early".
+QString shiftLine(const ShiftedPair& shifted);
+/// CP225: his approved grid says which half has the right beats: the other one gets
+/// them. Not when both or none are approved (nullopt): then only he can tell.
+std::optional<SyncStep> planShift(
+        const ShiftedPair& shifted, bool stemGridApproved, bool originalGridApproved);
+
+/// Every such pair, by song. `measure` = how much later the stem's audio is, for
+/// a pair without a stored offset; only asked when its beats are apart by more
+/// than an audio delay can explain (a second or two of decoding each).
+QList<ShiftedPair> findShiftedPairs(const QSqlDatabase& db,
+        const QList<Pair>& pairs,
+        const std::function<std::optional<double>(const Pair&)>& measure);
 
 /// B3 first link (Andy 2026-12-06 SPEC 2-3): one pair's bank-1 merge.
 struct HotcueLink {
@@ -174,13 +215,20 @@ class Follower : public QObject {
     /// the two files up when the audio can't be measured.
     /// `approve`: both halves' BPM approved afterwards (Andy's edit / approval;
     /// the one-off sync only when the winning half was approved).
+    /// `keepMatchingBeats` (CP225): a counterpart that already has this BPM keeps
+    /// its beats, only the approval (and the key) go over.
     void follow(const TrackPointer& pSource,
             bool grid,
             bool key,
             bool approve,
             bool gridApproved,
             BeatsPointer pBeforeEdit,
-            bool async);
+            bool async,
+            bool keepMatchingBeats = false);
+
+    /// CP225: how much later the stem's audio of `pair` is, measured now and
+    /// remembered (blocks for a second or two). nullopt = can't be measured.
+    std::optional<double> measurePair(const Pair& pair);
 
     /// B3 first link: apply one planned merge now (lines the pair up first,
     /// decoding both files once if the offset isn't cached). false = couldn't.
@@ -196,6 +244,10 @@ class Follower : public QObject {
   signals:
     /// One line for the deck notice (e.g. "Stem follows: 97.00 BPM - Artist - Title").
     void notice(const QString& text);
+    /// CP225: hotcues of the other half are about to be written onto `pTarget`,
+    /// and that's done now. Both on this thread, the change in between.
+    void cuesAboutToArrive(const TrackPointer& pTarget);
+    void cuesArrived(const TrackPointer& pTarget);
 
   private:
     struct Pending {
@@ -203,6 +255,7 @@ class Follower : public QObject {
         BeatsPointer pBeforeEdit;
         bool grid = false;
         bool key = false;
+        bool beatsMoved = false; // not only the BPM: the beats go over in any case
     };
     struct Watched {
         TrackPointer pTrack;
@@ -238,8 +291,9 @@ class Follower : public QObject {
             const TrackPointer& pTarget,
             const QList<int>& indices,
             double offset);
-    void schedule(const TrackPointer& pTrack, BeatsPointer pBeforeEdit, bool grid, bool key);
+    void schedule(const TrackPointer& pTrack, const Snapshot& before, bool grid, bool key);
     void flushPending();
+    void approveBoth(const TrackPointer& pSource, const TrackPointer& pTarget);
     void apply(const TrackPointer& pSource,
             const TrackPointer& pTarget,
             bool grid,

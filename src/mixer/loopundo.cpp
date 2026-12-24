@@ -7,6 +7,7 @@
 
 #include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
+#include "library/stempairfollower.h"
 #include "moc_loopundo.cpp"
 #include "track/track.h"
 
@@ -266,6 +267,88 @@ void LoopUndo::onSettled(int deckIndex) {
     }
     pDeck->stable = current;
     pDeck->stableCues = std::move(currentCueStates);
+}
+
+void LoopUndo::followPartner(mixxx::stempair::Follower* pFollower) {
+    connect(pFollower,
+            &mixxx::stempair::Follower::cuesAboutToArrive,
+            this,
+            &LoopUndo::onPartnerCuesAboutToArrive,
+            Qt::DirectConnection);
+    connect(pFollower,
+            &mixxx::stempair::Follower::cuesArrived,
+            this,
+            &LoopUndo::onPartnerCuesArrived,
+            Qt::DirectConnection);
+}
+
+void LoopUndo::onPartnerCuesAboutToArrive(const TrackPointer& pTrack) {
+    // His own change on this half that is still settling becomes its own step.
+    for (int i = 0; i < static_cast<int>(m_decks.size()); ++i) {
+        const Deck& deck = *m_decks[i];
+        if (deck.pTrack == pTrack && !deck.ignoreChanges && deck.pSettleTimer->isActive()) {
+            deck.pSettleTimer->stop();
+            onSettled(i);
+        }
+    }
+}
+
+void LoopUndo::onPartnerCuesArrived(const TrackPointer& pTrack) {
+    for (int i = 0; i < static_cast<int>(m_decks.size()); ++i) {
+        Deck* pDeck = m_decks[i].get();
+        if (pDeck->pTrack != pTrack) {
+            continue;
+        }
+        const CueStates before = std::move(pDeck->stableCues);
+        pDeck->stableCues = currentCues(*pDeck);
+        const CueStates& after = pDeck->stableCues;
+        // A step holds all cues of the track. The copy goes into the stored ones
+        // too, else undoing an older edit here would take it away again. Newest
+        // first, and only down to the step where he changed this cue himself.
+        const auto inSteps = [&](const auto& patch) {
+            for (auto it = m_steps.rbegin(); it != m_steps.rend(); ++it) {
+                if (it->deck == i && !patch(&it->beforeCues)) {
+                    return;
+                }
+            }
+        };
+        for (const auto& cue : before) {
+            const CueState* pAfter = findCue(after, cue.pCue);
+            if (pAfter && cue.sameValues(*pAfter)) {
+                continue;
+            }
+            inSteps([&](CueStates* pCues) {
+                const auto it = std::find_if(
+                        pCues->begin(), pCues->end(), [&cue](const CueState& other) {
+                            return other.pCue == cue.pCue;
+                        });
+                if (it == pCues->end() || !it->sameValues(cue)) {
+                    return false;
+                }
+                if (pAfter) {
+                    *it = *pAfter;
+                } else {
+                    pCues->erase(it);
+                }
+                return true;
+            });
+        }
+        for (const auto& cue : after) {
+            if (findCue(before, cue.pCue)) {
+                continue;
+            }
+            inSteps([&cue](CueStates* pCues) {
+                const bool taken = std::any_of(
+                        pCues->begin(), pCues->end(), [&cue](const CueState& other) {
+                            return other.hotCue == cue.hotCue;
+                        });
+                if (!taken) {
+                    pCues->push_back(cue);
+                }
+                return !taken;
+            });
+        }
+    }
 }
 
 void LoopUndo::flushPending() {

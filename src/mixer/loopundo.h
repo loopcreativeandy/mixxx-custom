@@ -14,6 +14,10 @@
 #include "track/track_decl.h"
 #include "util/color/rgbcolor.h"
 
+namespace mixxx::stempair {
+class Follower;
+} // namespace mixxx::stempair
+
 class ControlProxy;
 class ControlPushButton;
 class QLabel;
@@ -35,6 +39,10 @@ class QWidget;
 // hotcue comes back with its label and colour. The main cue is not covered
 // (the CUE button sets it all the time). Loop and cue changes of one deck
 // within kSettleMs are one step, so a moved saved loop is undone in one go.
+//
+// CP225 (Andy, 2026-12-24): with a stem and its original on two decks, a cue change
+// on one half arrives on the other one 0.6 s later. That copy is no step there:
+// undoing his own edit takes the copy along, a second Ctrl+Z goes to the edit before.
 //
 // Not recorded: loading a track (that deck's history is dropped), loop changes
 // while beatlooproll_activate is held (the roll puts the loop back itself),
@@ -93,6 +101,9 @@ class LoopUndo : public QObject {
     /// Its cues are watched from now on; the deck's steps are dropped.
     void setTrack(int deckIndex, TrackPointer pTrack);
 
+    /// CP225: hotcues that `pFollower` copies onto a deck's track are no steps.
+    void followPartner(mixxx::stempair::Follower* pFollower);
+
   public slots:
     /// Restores the loop before the latest step. Returns via toast.
     void slotUndo();
@@ -132,6 +143,8 @@ class LoopUndo : public QObject {
     static void applyCues(Deck* pDeck, const CueStates& cues);
     void onLoopChanged(int deckIndex);
     void onSettled(int deckIndex);
+    void onPartnerCuesAboutToArrive(const TrackPointer& pTrack);
+    void onPartnerCuesArrived(const TrackPointer& pTrack);
     void startIgnoring(int deckIndex);
     void dropSteps(int deckIndex);
     /// False when the deck already looks like before the step.

@@ -804,8 +804,12 @@ bool confirmPreview(QWidget* pParent,
         pOption->setParent(&dialog);
         pLayout->addWidget(pOption);
     }
-    auto* pButtons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-    pButtons->addButton(acceptText, QDialogButtonBox::AcceptRole);
+    // No accept text = only something to read (andy-custom CP225).
+    auto* pButtons = new QDialogButtonBox(
+            acceptText.isEmpty() ? QDialogButtonBox::Close : QDialogButtonBox::Cancel, &dialog);
+    if (!acceptText.isEmpty()) {
+        pButtons->addButton(acceptText, QDialogButtonBox::AcceptRole);
+    }
     QObject::connect(pButtons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(pButtons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     pLayout->addWidget(pButtons);
@@ -1297,31 +1301,83 @@ void Library::slotSyncStemPairs() {
     if (!m_pStemPairFollower) {
         return;
     }
-    const QList<mixxx::stempair::SyncStep> steps = mixxx::stempair::planSync(
-            mixxx::stempair::loadPairs(
-                    m_pTrackCollectionManager->internalCollection()->database()));
     const QString title = tr("Sync Stems With Their Originals");
-    if (steps.isEmpty()) {
+    const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
+    const QList<mixxx::stempair::Pair> pairs = mixxx::stempair::loadPairs(db);
+    QList<mixxx::stempair::SyncStep> steps = mixxx::stempair::planSync(pairs);
+
+    // andy-custom CP225: also the pairs with the same BPM whose beats sit at
+    // different places. Only suspicious pairs without a stored offset get decoded.
+    QStringList byHand;
+    {
+        QProgressDialog comparing(tr("Comparing the beats of stems and originals..."),
+                tr("Skip"),
+                0,
+                0,
+                pParent);
+        comparing.setWindowModality(Qt::WindowModal);
+        comparing.setMinimumDuration(0);
+        const auto shifted = mixxx::stempair::findShiftedPairs(
+                db, pairs, [&](const mixxx::stempair::Pair& pair) -> std::optional<double> {
+                    comparing.show();
+                    QCoreApplication::processEvents();
+                    if (comparing.wasCanceled()) {
+                        return std::nullopt;
+                    }
+                    return m_pStemPairFollower->measurePair(pair);
+                });
+        for (const auto& pair : shifted) {
+            const auto gridApproved = [this](TrackId id) {
+                const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(id);
+                return pTrack && mixxx::bargrid::barsForTrack(*pTrack).approved;
+            };
+            const auto step = mixxx::stempair::planShift(pair,
+                    gridApproved(pair.pair.stem.id),
+                    gridApproved(pair.pair.original.id));
+            if (step) {
+                steps.append(*step);
+            } else {
+                byHand.append(mixxx::stempair::shiftLine(pair));
+            }
+        }
+    }
+    if (steps.isEmpty() && byHand.isEmpty()) {
         QMessageBox::information(pParent,
                 title,
-                tr("Every stem already has the same BPM and key as its original."));
+                tr("Every stem already has the same BPM, beats and key as its original."));
         return;
     }
+    QStringList intro;
     QStringList lines;
-    lines.reserve(steps.size());
-    for (const auto& step : steps) {
-        lines.append(step.line);
+    if (!steps.isEmpty()) {
+        intro << tr("%n stem/original pair(s) differ. Each line: the song, the half that "
+                    "changes, old -> new. The approved half wins (both approved: the newer "
+                    "approval, neither: the original). Only BPM / beat grid / key change - "
+                    "cues, loops and tags stay.",
+                "",
+                static_cast<int>(steps.size()));
+        for (const auto& step : std::as_const(steps)) {
+            lines.append(step.line);
+        }
+    }
+    if (!byHand.isEmpty()) {
+        intro << tr("%n pair(s) with the same BPM have their beats at different places. "
+                    "Only you can tell which half is right, so nothing changes there: load "
+                    "the right half and approve its grid (Ctrl+Shift+K = the playing deck, "
+                    "Ctrl+Alt+K = the library selection), the other half gets its beats.",
+                "",
+                static_cast<int>(byHand.size()));
+        if (!lines.isEmpty()) {
+            lines << QString() << tr("Beats at different places, by hand:");
+        }
+        lines += byHand;
     }
     if (!confirmPreview(pParent,
                 title,
-                tr("%n stem/original pair(s) differ. Each line: the song, the half that "
-                   "changes, old -> new. The approved half wins (both approved: the newer "
-                   "approval, neither: the original). Only BPM / beat grid / key change - "
-                   "cues, loops and tags stay.",
-                        "",
-                        static_cast<int>(steps.size())),
+                intro.join(QStringLiteral("\n\n")),
                 lines,
-                tr("Sync %n pair(s)", "", static_cast<int>(steps.size())))) {
+                steps.isEmpty() ? QString()
+                                : tr("Sync %n pair(s)", "", static_cast<int>(steps.size())))) {
         return;
     }
 
@@ -1350,8 +1406,8 @@ void Library::slotSyncStemPairs() {
             m_pStemPairFollower->follow(pWinner,
                     step.grid,
                     step.key,
-                    winnerApproved,
-                    false,
+                    winnerApproved || step.gridApproved,
+                    step.gridApproved,
                     pWinner->getBeats(),
                     false);
         }

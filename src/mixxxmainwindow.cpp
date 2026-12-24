@@ -401,6 +401,7 @@ void MixxxMainWindow::initialize() {
             const QString group = QStringLiteral("[Channel%1]").arg(i + 1);
             pFollower->watchDeck(group, PlayerInfo::instance().getTrackInfo(group));
         }
+        m_pLoopUndo->followPartner(pFollower); // CP225
         connect(pFollower,
                 &mixxx::stempair::Follower::notice,
                 this,

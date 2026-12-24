@@ -10,7 +10,10 @@
 #include <functional>
 
 #include "analyzer/analyzerthread.h"
+#include "control/controlobject.h"
+#include "library/bpmapproval/bpmapproval.h"
 #include "library/startcue.h"
+#include "mixer/loopundo.h"
 #include "test/librarytest.h"
 #include "track/bargrid.h"
 #include "track/beats.h"
@@ -441,4 +444,263 @@ TEST_F(StemPairCueFollowTest, LoopFromTheStemIsSavedOnTheOriginal) {
     ASSERT_TRUE(waitFor([&] { return saved(3) != -1; }));
     EXPECT_EQ(static_cast<int>(mixxx::CueType::HotCue), saved(3));
     EXPECT_EQ(static_cast<int>(mixxx::CueType::Loop), saved(5));
+}
+
+// ---- CP225: BPM approvals and beats, pairs with shifted beats, Ctrl+Z with both halves.
+
+namespace {
+
+class StemPairBeatsTest : public StemPairCueFollowTest {
+  protected:
+    void SetUp() override {
+        StemPairCueFollowTest::SetUp();
+        m_pStore = std::make_unique<mixxx::bpmapproval::Store>(dbConnection());
+    }
+
+    static void setBeats(const TrackPointer& pTrack, double bpm, double firstBeatSeconds) {
+        ASSERT_TRUE(pTrack->trySetBeats(mixxx::Beats::fromConstTempo(
+                mixxx::audio::SampleRate(44100),
+                mixxx::audio::FramePos(std::round(firstBeatSeconds * 44100)),
+                mixxx::Bpm(bpm))));
+    }
+
+    /// Where the beat closest to `seconds` is.
+    static double beatNear(const TrackPointer& pTrack, double seconds) {
+        return pTrack->getBeats()
+                       ->findClosestBeat(mixxx::audio::FramePos(seconds * 44100))
+                       .value() /
+                44100;
+    }
+
+    bool approved(const TrackPointer& pTrack) const {
+        return m_pStore->isApproved(pTrack->getId(), pTrack->getBpm());
+    }
+
+    QList<ShiftedPair> shiftedPairs(std::optional<double> measured = std::nullopt) {
+        saveAndReload();
+        return findShiftedPairs(dbConnection(),
+                loadPairs(dbConnection()),
+                [this, measured](const Pair&) {
+                    ++m_measured;
+                    return measured;
+                });
+    }
+
+    void forgetOffset() {
+        QSqlQuery query(dbConnection());
+        ASSERT_TRUE(query.exec(QStringLiteral("DELETE FROM andy_stem_offset")));
+    }
+
+    std::unique_ptr<mixxx::bpmapproval::Store> m_pStore;
+    int m_measured = 0;
+};
+
+} // namespace
+
+// ANDY'S WISH (2026-12-24, "I do want all of them built"): approving the BPM on one half
+// must not move the beats of the other half when that one already has this BPM.
+TEST_F(StemPairBeatsTest, BpmApprovalLeavesTheBeatsOfTheOtherHalf) {
+    setBeats(m_pOriginal, 100, 0.10);
+    setBeats(m_pStem, 100, 0.30);
+    m_pFollower->followApproval({m_pStem}, false);
+    EXPECT_NEAR(60.10, beatNear(m_pOriginal, 60.1), 0.001);
+    EXPECT_TRUE(approved(m_pOriginal)); // the approval itself still goes over
+    EXPECT_TRUE(approved(m_pStem));
+}
+
+// His case of 2026-12-09: the stem was at double the BPM, he halved it, and the approved
+// beats of the original moved with it.
+TEST_F(StemPairBeatsTest, CorrectedBpmLeavesTheBeatsOfTheOtherHalf) {
+    setBeats(m_pOriginal, 75, 0.10);
+    setBeats(m_pStem, 150, 0.30);
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pStem);
+    m_pStem->trySetBpm(mixxx::Bpm(75));
+    ASSERT_TRUE(waitFor([&] { return approved(m_pOriginal); }));
+    EXPECT_NEAR(60.10, beatNear(m_pOriginal, 60.1), 0.001);
+}
+
+// What still goes over: beats he moved, also in one go with a BPM correction, ...
+TEST_F(StemPairBeatsTest, MovedBeatsStillGoOver) {
+    setBeats(m_pOriginal, 75, 0.10);
+    setBeats(m_pStem, 150, 0.10);
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pStem);
+    m_pStem->trySetBpm(mixxx::Bpm(75));
+    QCoreApplication::processEvents();
+    setBeats(m_pStem, 75, 0.30);
+    ASSERT_TRUE(waitFor([&] { return approved(m_pOriginal); }));
+    EXPECT_NEAR(60.30, beatNear(m_pOriginal, 60.3), 0.001);
+}
+
+// ... an approved grid, and a BPM the other half doesn't have yet.
+TEST_F(StemPairBeatsTest, GridApprovalAndANewBpmStillGoOver) {
+    setBeats(m_pOriginal, 100, 0.10);
+    setBeats(m_pStem, 100, 0.30);
+    m_pFollower->followApproval({m_pStem}, true);
+    EXPECT_NEAR(60.30, beatNear(m_pOriginal, 60.3), 0.001);
+    setBeats(m_pStem, 50, 0.30);
+    m_pFollower->followApproval({m_pStem}, false);
+    EXPECT_DOUBLE_EQ(50, m_pOriginal->getBpm());
+}
+
+// ANDY'S WISH (2026-12-24): "Sync Stems With Their Originals" also shows the pairs with
+// the same BPM whose beats don't sit at the same place.
+TEST_F(StemPairBeatsTest, ShiftedBeatsAreFound) {
+    ASSERT_TRUE(storeOffset(dbConnection(), m_stem, m_original, 0.09, 0.99));
+    setBeats(m_pOriginal, 100, 0.10);
+    setBeats(m_pStem, 100, 0.09); // should be at 0.19
+    const auto shifted = shiftedPairs();
+    ASSERT_EQ(1, shifted.size());
+    EXPECT_NEAR(-0.1, shifted[0].seconds, 0.001);
+    EXPECT_EQ(0, m_measured); // offset known: no decoding
+    EXPECT_EQ(QStringLiteral("Artist - Title: 100.00 BPM on both, the stem's beats are "
+                             "100 ms early"),
+            shiftLine(shifted[0]));
+}
+
+TEST_F(StemPairBeatsTest, BeatsApartByTheAudioDelayAreFine) {
+    ASSERT_TRUE(storeOffset(dbConnection(), m_stem, m_original, 0.09, 0.99));
+    setBeats(m_pOriginal, 100, 0.10);
+    // A beat of 0.6 s: the stem's grid may start any number of beats later.
+    setBeats(m_pStem, 100, 0.10 + 0.09 + 1.2);
+    EXPECT_TRUE(shiftedPairs().isEmpty());
+    // Never measured, but 0.09 s is a normal audio delay: nothing to decode either.
+    forgetOffset();
+    EXPECT_TRUE(shiftedPairs().isEmpty());
+    EXPECT_EQ(0, m_measured);
+}
+
+TEST_F(StemPairBeatsTest, OnlySuspiciousPairsAreMeasured) {
+    forgetOffset();
+    setBeats(m_pOriginal, 100, 0.40);
+    setBeats(m_pStem, 100, 0.20);
+    auto shifted = shiftedPairs(0.04);
+    EXPECT_EQ(1, m_measured);
+    ASSERT_EQ(1, shifted.size());
+    EXPECT_NEAR(-0.24, shifted[0].seconds, 0.001);
+    EXPECT_FALSE(shifted[0].atLeast);
+    // File missing: still listed, with what is certain.
+    shifted = shiftedPairs(std::nullopt);
+    ASSERT_EQ(1, shifted.size());
+    EXPECT_NEAR(-0.20, shifted[0].seconds, 0.001);
+    EXPECT_TRUE(shifted[0].atLeast);
+    EXPECT_EQ(QStringLiteral("Artist - Title: 100.00 BPM on both, beats at least 200 ms apart"),
+            shiftLine(shifted[0]));
+    // The audio really is that far apart: the beats are right.
+    EXPECT_TRUE(shiftedPairs(-0.20).isEmpty());
+}
+
+TEST(StemPairFollowerTest, OnlyAnApprovedGridDecidesShiftedBeats) {
+    const ShiftedPair shifted{Pair{side(1, 92, true), side(2, 92)}, 0.2};
+    EXPECT_FALSE(planShift(shifted, false, false)); // only he can tell
+    EXPECT_FALSE(planShift(shifted, true, true));
+    const auto step = planShift(shifted, false, true);
+    ASSERT_TRUE(step);
+    EXPECT_EQ(TrackId(QVariant(2)), step->winner);
+    EXPECT_FALSE(step->winnerIsStem);
+    EXPECT_TRUE(step->grid);
+    EXPECT_TRUE(step->gridApproved);
+}
+
+namespace {
+
+/// Original on deck 1, stem on deck 2, Ctrl+Z watching both.
+class StemPairUndoTest : public StemPairCueFollowTest {
+  protected:
+    void SetUp() override {
+        StemPairCueFollowTest::SetUp();
+        m_controls.push_back(std::make_unique<ControlObject>(
+                ConfigKey(QStringLiteral("[App]"), QStringLiteral("num_decks"))));
+        m_controls.back()->set(2);
+        for (const auto& group : {QStringLiteral("[Channel1]"), QStringLiteral("[Channel2]")}) {
+            for (const auto& item : {QStringLiteral("loop_start_position"),
+                         QStringLiteral("loop_end_position")}) {
+                m_controls.push_back(std::make_unique<ControlObject>(ConfigKey(group, item)));
+                m_controls.back()->set(-1);
+            }
+        }
+        m_pUndo = std::make_unique<LoopUndo>(nullptr, 60 * 60 * 1000);
+        m_pUndo->followPartner(m_pFollower.get());
+        m_pUndo->setTrack(0, m_pOriginal);
+        m_pUndo->setTrack(1, m_pStem);
+        m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pOriginal);
+        m_pFollower->watchDeck(QStringLiteral("[Channel2]"), m_pStem);
+        m_pUndo->flushPending();
+        ASSERT_EQ(2, m_pUndo->deckCount());
+    }
+
+    void TearDown() override {
+        m_pUndo.reset();
+        m_controls.clear();
+        StemPairCueFollowTest::TearDown();
+    }
+
+    int steps() {
+        QCoreApplication::processEvents();
+        m_pUndo->flushPending();
+        return m_pUndo->stepCount();
+    }
+
+    std::vector<std::unique_ptr<ControlObject>> m_controls;
+    std::unique_ptr<LoopUndo> m_pUndo;
+};
+
+} // namespace
+
+// ANDY'S WISH (2026-12-24): stem and original on two decks, Ctrl+Z undoes his edits one
+// after the other. The copy that arrives on the other half is not an edit of his.
+TEST_F(StemPairUndoTest, TheCopyOnTheOtherHalfIsNoStep) {
+    addCue(m_pOriginal, 1, 20.0);
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 1) > 0; }));
+    EXPECT_EQ(1, steps());
+    addCue(m_pOriginal, 2, 30.0);
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 2) > 0; }));
+    EXPECT_EQ(2, steps());
+    m_pUndo->slotUndo();
+    EXPECT_LT(at(m_pOriginal, 2), 0);
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 2) < 0; })); // the copy goes along
+    EXPECT_EQ(1, steps());
+    m_pUndo->slotUndo(); // the edit before, not the copy again
+    EXPECT_LT(at(m_pOriginal, 1), 0);
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 1) < 0; }));
+    EXPECT_EQ(0, steps());
+}
+
+// Undoing an older edit on one half leaves what came from the other half since then.
+TEST_F(StemPairUndoTest, UndoKeepsWhatCameFromTheOtherHalf) {
+    addCue(m_pOriginal, 0, 10.0);
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 0) > 0; }));
+    addCue(m_pStem, 5, 60.0); // his edit on the stem
+    ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 5) > 0; }));
+    steps();
+    addCue(m_pOriginal, 2, 30.0); // new, moved and deleted on the original
+    m_pOriginal->findHotcueByIndex(0)->setStartPosition(mixxx::audio::FramePos(11.0 * 44100));
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 2) > 0 && at(m_pStem, 0) > 10.5; }));
+    steps();
+    m_pUndo->setTrack(0, nullptr); // the original leaves its deck, its steps are gone
+    EXPECT_EQ(1, steps());
+    m_pUndo->slotUndo();
+    EXPECT_LT(at(m_pStem, 5), 0);
+    EXPECT_NEAR(30.0, at(m_pStem, 2), 0.001);
+    EXPECT_NEAR(11.0, at(m_pStem, 0), 0.001);
+}
+
+// A cue he moved on the stem, then again on the original: undo on the stem still
+// knows where it was first.
+TEST_F(StemPairUndoTest, HisOwnOlderEditOfTheSameCueComesBack) {
+    addCue(m_pOriginal, 0, 10.0);
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 0) > 0; }));
+    steps();
+    m_pStem->findHotcueByIndex(0)->setStartPosition(mixxx::audio::FramePos(20.0 * 44100));
+    ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 0) > 15; }));
+    steps();
+    m_pOriginal->findHotcueByIndex(0)->setStartPosition(mixxx::audio::FramePos(30.0 * 44100));
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 0) > 25; }));
+    EXPECT_EQ(3, steps());
+    m_pUndo->slotUndo();
+    ASSERT_TRUE(waitFor([&] { return at(m_pStem, 0) < 25; }));
+    EXPECT_NEAR(20.0, at(m_pOriginal, 0), 0.001);
+    steps();
+    m_pUndo->slotUndo();
+    EXPECT_NEAR(10.0, at(m_pStem, 0), 0.001);
+    ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 0) < 15; }));
 }

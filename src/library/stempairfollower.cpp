@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <cmath>
 
 #include "analyzer/analyzerthread.h"
 #include "engine/engine.h"
@@ -94,7 +95,11 @@ bool storeOffset(const QSqlDatabase& db,
 }
 
 Snapshot snapshotOf(const Track& track) {
-    return Snapshot{track.getBeats(), track.getKeys().getGlobalKey()};
+    return Snapshot{track.getBeats(), track.getKeys().getGlobalKey(), track.getBpm()};
+}
+
+bool isBeatShift(const Snapshot& before, const Track& now) {
+    return bpmapproval::sameBpm(before.bpm, now.getBpm());
 }
 
 bool isOwnGridEdit(const Snapshot& before, const Track& now, bool fromAnalyzer) {
@@ -120,7 +125,7 @@ QList<Pair> loadPairs(const QSqlDatabase& db) {
                 "SELECT library.id, track_locations.location, library.artist, "
                 "library.title, library.bpm, library.key_id, "
                 "andy_bpm_approved.bpm, andy_bpm_approved.approved, "
-                "andy_bpm_approved.approved_at "
+                "andy_bpm_approved.approved_at, library.duration "
                 "FROM library JOIN track_locations "
                 "ON library.location = track_locations.id "
                 "LEFT JOIN andy_bpm_approved ON andy_bpm_approved.track_id = library.id "
@@ -143,6 +148,7 @@ QList<Pair> loadPairs(const QSqlDatabase& db) {
         side.approved = !query.value(6).isNull() && query.value(7).toInt() != 0 &&
                 bpmapproval::sameBpm(query.value(6).toDouble(), side.bpm) && side.bpm > 0;
         side.approvedAt = QDateTime::fromString(query.value(8).toString(), Qt::ISODate);
+        side.durationSeconds = query.value(9).toDouble();
         sides.insert(side.id, side);
         names.insert(side.id, {artist, title});
         if (stemoriginal::isStemFileLocation(side.location)) {
@@ -223,6 +229,130 @@ QList<SyncStep> planSync(const QList<Pair>& pairs) {
         return a.line.compare(b.line, Qt::CaseInsensitive) < 0;
     });
     return steps;
+}
+
+std::optional<double> beatShiftSeconds(const Beats& original,
+        const Beats& stem,
+        double durationSeconds,
+        double offsetSeconds) {
+    std::vector<double> shifts;
+    for (const double place : {0.1, 0.3, 0.5, 0.7, 0.9}) {
+        const double at = place * durationSeconds;
+        const auto apart = stemoriginal::beatGridTimeOffsetSeconds(original, stem, at);
+        const double beat = stemoriginal::beatPeriodSecondsAt(original, at);
+        if (apart && beat > 0) {
+            // The closest beat once the audio delay is taken off.
+            shifts.push_back(std::remainder(*apart - offsetSeconds, beat));
+        }
+    }
+    if (shifts.empty()) {
+        return std::nullopt;
+    }
+    const auto middle = shifts.begin() + shifts.size() / 2;
+    std::nth_element(shifts.begin(), middle, shifts.end());
+    return *middle;
+}
+
+QString shiftLine(const ShiftedPair& shifted) {
+    const int millis = qRound(std::abs(shifted.seconds) * 1000);
+    const QString text = QStringLiteral("%1: %2 BPM on both, ")
+                           .arg(shifted.pair.original.label)
+                           .arg(shifted.pair.original.bpm, 0, 'f', 2);
+    if (shifted.atLeast) {
+        // Which way isn't certain without the audio delay.
+        return text + QStringLiteral("beats at least %1 ms apart").arg(millis);
+    }
+    return text +
+            QStringLiteral("the stem's beats are %1 ms %2")
+                    .arg(millis)
+                    .arg(shifted.seconds < 0 ? QStringLiteral("early") : QStringLiteral("late"));
+}
+
+std::optional<SyncStep> planShift(
+        const ShiftedPair& shifted, bool stemGridApproved, bool originalGridApproved) {
+    if (stemGridApproved == originalGridApproved) {
+        return std::nullopt;
+    }
+    SyncStep step;
+    step.winner = stemGridApproved ? shifted.pair.stem.id : shifted.pair.original.id;
+    step.winnerIsStem = stemGridApproved;
+    step.grid = true;
+    step.gridApproved = true;
+    step.line = QStringLiteral("%1 (grid approved on the %2, the %3 gets its beats)")
+                        .arg(shiftLine(shifted),
+                                stemGridApproved ? QStringLiteral("stem")
+                                                 : QStringLiteral("original"),
+                                stemGridApproved ? QStringLiteral("original")
+                                                 : QStringLiteral("stem"));
+    return step;
+}
+
+QList<ShiftedPair> findShiftedPairs(const QSqlDatabase& db,
+        const QList<Pair>& pairs,
+        const std::function<std::optional<double>(const Pair&)>& measure) {
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+            "SELECT samplerate, beats_version, beats_sub_version, beats "
+            "FROM library WHERE id = ?"));
+    const auto beatsOf = [&query](TrackId id) -> BeatsPointer {
+        query.bindValue(0, id.toVariant());
+        if (!query.exec() || !query.next()) {
+            return nullptr;
+        }
+        const audio::SampleRate rate(query.value(0).toUInt());
+        const QByteArray blob = query.value(3).toByteArray();
+        if (!rate.isValid() || blob.isEmpty()) {
+            return nullptr;
+        }
+        return Beats::fromByteArray(
+                rate, query.value(1).toString(), query.value(2).toString(), blob);
+    };
+    constexpr double kMinDelay = stemoriginal::kMinPlausibleShiftMillis / 1000.0;
+    constexpr double kMaxDelay = stemoriginal::kMaxPlausibleShiftMillis / 1000.0;
+    QList<ShiftedPair> shifted;
+    for (const Pair& pair : pairs) {
+        if (pair.stem.bpm <= 0 || !bpmapproval::sameBpm(pair.stem.bpm, pair.original.bpm)) {
+            continue; // planSync() has it
+        }
+        const BeatsPointer pOriginal = beatsOf(pair.original.id);
+        const BeatsPointer pStem = beatsOf(pair.stem.id);
+        if (!pOriginal || !pStem) {
+            continue;
+        }
+        const auto shiftAt = [&](double offset) {
+            return beatShiftSeconds(
+                    *pOriginal, *pStem, pair.original.durationSeconds, offset);
+        };
+        ShiftedPair found{pair};
+        auto offset = cachedOffset(db, pair.stem.id, pair.original.id);
+        if (!offset) {
+            // Every audio delay is between the two: are the beats apart by one?
+            const auto early = shiftAt(kMinDelay);
+            const auto late = shiftAt(kMaxDelay);
+            if (!early || !late || (*early >= 0 && *late <= 0)) {
+                continue;
+            }
+            offset = measure(pair);
+            if (!offset) {
+                found.seconds = std::abs(*early) < std::abs(*late) ? *early : *late;
+                found.atLeast = true;
+            }
+        }
+        if (offset) {
+            const auto shift = shiftAt(*offset);
+            if (!shift) {
+                continue;
+            }
+            found.seconds = *shift;
+        }
+        if (std::abs(found.seconds) > kBeatShiftToleranceSeconds) {
+            shifted.append(found);
+        }
+    }
+    std::sort(shifted.begin(), shifted.end(), [](const ShiftedPair& a, const ShiftedPair& b) {
+        return a.pair.original.label.compare(b.pair.original.label, Qt::CaseInsensitive) < 0;
+    });
+    return shifted;
 }
 
 QString slotText(int slot, const stemoriginal::HotcueSlot& cue) {
@@ -488,7 +618,7 @@ void Follower::onChanged(TrackId id, bool fromAnalyzer) {
         const bool grid = isOwnGridEdit(before, *it->pTrack, fromAnalyzer);
         const bool key = isOwnKeyEdit(before, *it->pTrack, fromAnalyzer);
         if (grid || key) {
-            schedule(it->pTrack, before.pBeats, grid, key);
+            schedule(it->pTrack, before, grid, key);
         }
         return; // the same track on two decks is one track
     }
@@ -501,7 +631,7 @@ void Follower::userEdited(const TrackPointer& pTrack, const Snapshot& before) {
     const bool grid = isOwnGridEdit(before, *pTrack, false);
     const bool key = isOwnKeyEdit(before, *pTrack, false);
     if (grid || key) {
-        schedule(pTrack, before.pBeats, grid, key);
+        schedule(pTrack, before, grid, key);
     }
     // A deck holding it sees the same change - keep its snapshot current so it
     // isn't scheduled twice.
@@ -512,17 +642,21 @@ void Follower::userEdited(const TrackPointer& pTrack, const Snapshot& before) {
     }
 }
 
-void Follower::schedule(const TrackPointer& pTrack, BeatsPointer pBeforeEdit, bool grid, bool key) {
+void Follower::schedule(
+        const TrackPointer& pTrack, const Snapshot& before, bool grid, bool key) {
+    const bool beatsMoved = grid && isBeatShift(before, *pTrack);
     auto it = m_pending.find(pTrack->getId());
     if (it == m_pending.end()) {
-        m_pending.insert(pTrack->getId(), Pending{pTrack, std::move(pBeforeEdit), grid, key});
+        m_pending.insert(
+                pTrack->getId(), Pending{pTrack, before.pBeats, grid, key, beatsMoved});
     } else {
         // Keep the grid from before the whole burst: that's the one that still
         // lines up with the other half.
         it->grid = it->grid || grid;
         it->key = it->key || key;
+        it->beatsMoved = it->beatsMoved || beatsMoved;
         if (!it->pBeforeEdit) {
-            it->pBeforeEdit = std::move(pBeforeEdit);
+            it->pBeforeEdit = before.pBeats;
         }
     }
     m_pDebounce->start();
@@ -531,7 +665,7 @@ void Follower::schedule(const TrackPointer& pTrack, BeatsPointer pBeforeEdit, bo
 void Follower::flushPending() {
     const auto pending = std::exchange(m_pending, {});
     for (const auto& p : pending) {
-        follow(p.pTrack, p.grid, p.key, true, false, p.pBeforeEdit, true);
+        follow(p.pTrack, p.grid, p.key, true, false, p.pBeforeEdit, true, !p.beatsMoved);
     }
 }
 
@@ -540,9 +674,16 @@ void Follower::followApproval(const TrackPointerList& tracks, bool gridApproved)
         if (!pTrack || !pTrack->getBeats()) {
             continue;
         }
-        // Approving says "this grid is right" - the other half gets it. A plain
-        // BPM approval only needs to copy when the number differs.
-        follow(pTrack, true, false, true, gridApproved, pTrack->getBeats(), true);
+        // Approving the grid says "these beats are right" - the other half gets
+        // them. A plain BPM approval only copies when the number differs (CP225).
+        follow(pTrack,
+                true,
+                false,
+                true,
+                gridApproved,
+                pTrack->getBeats(),
+                true,
+                !gridApproved);
     }
 }
 
@@ -552,7 +693,8 @@ void Follower::follow(const TrackPointer& pSource,
         bool approve,
         bool gridApproved,
         BeatsPointer pBeforeEdit,
-        bool async) {
+        bool async,
+        bool keepMatchingBeats) {
     if (!pSource || !m_pTrackCollectionManager || (!grid && !key)) {
         return;
     }
@@ -560,6 +702,16 @@ void Follower::follow(const TrackPointer& pSource,
     const TrackPointer pTarget = counterpartOf(pSource);
     if (!pTarget) {
         return; // no other half in the library
+    }
+    if (grid && keepMatchingBeats && pTarget->getBeats() && pTarget->getBpm() > 0 &&
+            bpmapproval::sameBpm(pSource->getBpm(), pTarget->getBpm())) {
+        if (approve) {
+            approveBoth(pSource, pTarget);
+        }
+        grid = false;
+        if (!key) {
+            return;
+        }
     }
     if (!grid) {
         apply(pSource, pTarget, false, key, false, false, std::nullopt);
@@ -635,6 +787,22 @@ void Follower::withOffset(const TrackPointer& pSource,
     pWatcher->setFuture(QtConcurrent::run([pOriginal, pStem]() {
         return stemaudioalign::measureTrackOffset(pOriginal, pStem);
     }));
+}
+
+std::optional<double> Follower::measurePair(const Pair& pair) {
+    if (!m_pTrackCollectionManager) {
+        return std::nullopt;
+    }
+    const TrackPointer pOriginal = m_pTrackCollectionManager->getTrackById(pair.original.id);
+    const TrackPointer pStem = m_pTrackCollectionManager->getTrackById(pair.stem.id);
+    if (!pOriginal || !pStem) {
+        return std::nullopt;
+    }
+    std::optional<double> stemLater;
+    withOffset(pOriginal, pStem, nullptr, false, [&stemLater](std::optional<double> offset) {
+        stemLater = offset;
+    });
+    return stemLater;
 }
 
 TrackPointer Follower::counterpartOf(const TrackPointer& pSource) const {
@@ -770,11 +938,13 @@ void Follower::applyHotcues(const TrackPointer& pSource,
         const QList<int>& indices,
         double offset) {
     QStringList changed;
+    emit cuesAboutToArrive(pTarget);
     for (int slot : indices) {
         if (stemoriginal::copyHotcueSlotToCounterpart(*pTarget, *pSource, slot, offset)) {
             changed << QString::number(slot + 1);
         }
     }
+    emit cuesArrived(pTarget);
     for (auto& watched : m_decks) {
         if (watched.pTrack == pTarget) {
             watched.cues = stemoriginal::hotcueBankOf(*pTarget);
@@ -791,6 +961,21 @@ void Follower::applyHotcues(const TrackPointer& pSource,
                                         : tr("Original"),
                                 changed.join(QStringLiteral(", ")),
                                 labelOf(*pTarget)));
+}
+
+void Follower::approveBoth(const TrackPointer& pSource, const TrackPointer& pTarget) {
+    // Andy's edit / approval = his BPM, on both halves (Ctrl+B pushes both as high).
+    auto* pStore = bpmapproval::Store::instance();
+    if (!pStore) {
+        return;
+    }
+    QHash<TrackId, double> bpms;
+    for (const auto& pTrack : {pSource, pTarget}) {
+        if (pTrack->getBpm() > 0) {
+            bpms.insert(pTrack->getId(), pTrack->getBpm());
+        }
+    }
+    pStore->setApproved(bpms, true);
 }
 
 void Follower::apply(const TrackPointer& pSource,
@@ -816,17 +1001,7 @@ void Follower::apply(const TrackPointer& pSource,
         }
     }
     if (grid && offset && approve) {
-        // Andy's edit / approval = his BPM, on both halves (Ctrl+B pushes both as high).
-        if (auto* pStore = bpmapproval::Store::instance()) {
-            QHash<TrackId, double> bpms;
-            if (pSource->getBpm() > 0) {
-                bpms.insert(pSource->getId(), pSource->getBpm());
-            }
-            if (pTarget->getBpm() > 0) {
-                bpms.insert(pTarget->getId(), pTarget->getBpm());
-            }
-            pStore->setApproved(bpms, true);
-        }
+        approveBoth(pSource, pTarget);
         if (gridApproved) {
             bargrid::setGridApproved(pTarget, true);
         }
