@@ -83,4 +83,7 @@ class DlgPrefLibrary : public DlgPreferencePage, public Ui::DlgPrefLibraryDlg  {
     int m_iOriginalTrackTableRowHeight;
     // Listen to rate range changes in order to update the fuzzy BPM range
     parented_ptr<ControlProxy> m_pRateRangeDeck1;
+    // andy-custom CP220: Practice switched in the skin settings while this
+    // dialog is open.
+    parented_ptr<ControlProxy> m_pPracticeMode;
 };

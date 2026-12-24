@@ -2898,6 +2898,7 @@ if(BUILD_TESTING)
     src/test/trackeditlog_test.cpp
     src/test/tagedit_test.cpp
     src/test/librarylists_test.cpp
+    src/test/windowsettings_test.cpp
     src/test/practiceplays_test.cpp
     src/test/bpmapproval_test.cpp
     src/test/bargrid_test.cpp
@@ -2950,6 +2951,12 @@ if(BUILD_TESTING)
   endif()
 
   set_target_properties(mixxx-test PROPERTIES AUTOMOC ON)
+  # andy-custom CP220: the generated ui_*.h of the preferences pages, for tests
+  # that open a real page (single-config generators only: Ninja, Makefiles).
+  target_include_directories(
+    mixxx-test
+    PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mixxx-lib_autogen/include"
+  )
   target_link_libraries(
     mixxx-test
     PRIVATE mixxx-lib mixxx-gitinfostore GTest::gtest GTest::gmock

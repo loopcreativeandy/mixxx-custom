@@ -537,6 +537,12 @@ void Tooltips::addStandardTooltips() {
     add("show_key_controls")
             << tr("Toggle visibility of Key Controls");
 
+    // andy-custom CP220: the bank button next to the hotcue pads (CP186).
+    add("andy_hotcue_bank")
+            << tr("Hotcue Bank")
+            << tr("Switches the hotcue buttons of this deck between "
+                  "hotcues 1-8 and 9-16.");
+
     // Used in cue/hotcue/loop tooltips below.
     QString quantizeSnap = tr("If quantize is enabled, snaps to the nearest beat.");
     add("quantize")

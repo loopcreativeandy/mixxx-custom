@@ -41,7 +41,9 @@ DlgPrefLibrary::DlgPrefLibrary(
           m_bAddedDirectory(false),
           m_iOriginalTrackTableRowHeight(Library::kDefaultRowHeightPx),
           m_pRateRangeDeck1(make_parented<ControlProxy>(
-                  QStringLiteral("[Channel1]"), QStringLiteral("rateRange"), this)) {
+                  QStringLiteral("[Channel1]"), QStringLiteral("rateRange"), this)),
+          m_pPracticeMode(make_parented<ControlProxy>(
+                  kHistoryPracticeModeConfigKey, this)) {
     setupUi(this);
 
     connect(pushButton_add_dir,
@@ -109,6 +111,13 @@ DlgPrefLibrary::DlgPrefLibrary(
             [this]() {
                 slotBpmRangeSelected(comboBox_search_bpm_fuzzy_range->currentIndex());
             });
+
+    // andy-custom CP220: follow the live control while the dialog is open.
+    // Apply/OK writes every page, so a stale checkbox here switched practice
+    // mode back to what it was when Preferences was opened.
+    m_pPracticeMode->connectValueChanged(this, [this](double value) {
+        checkBox_history_practice_mode->setChecked(value > 0.0);
+    });
 
     updateSearchLineEditHistoryOptions();
 

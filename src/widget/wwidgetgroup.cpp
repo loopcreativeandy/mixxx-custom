@@ -276,6 +276,16 @@ void WWidgetGroup::addWidget(QWidget* pChild) {
     QLayout* pLayout = layout();
     if (pLayout && pChild) {
         pLayout->addWidget(pChild);
+        // andy-custom CP220: the skin parser connects a group's controls before
+        // it creates the children. With a crowd rating already there (skin
+        // changed during a live session) the overlays existed first and the
+        // children covered them.
+        if (m_pTintOverlay) {
+            m_pTintOverlay->raise();
+        }
+        if (m_pFrameOverlay) {
+            m_pFrameOverlay->raise();
+        }
     }
 }
 

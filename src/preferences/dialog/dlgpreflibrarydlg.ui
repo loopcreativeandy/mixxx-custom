@@ -387,7 +387,7 @@
          <string>For browsing, cueing and tagging: played tracks are marked as played for this session and written to the session history as practice plays (greyed, with a P). The play count and the last played date stay untouched, and practice plays never count towards them or towards Plays this year.</string>
         </property>
         <property name="text">
-         <string>Practice mode: don't count plays (no play count, last played or history)</string>
+         <string>Practice mode: don't count plays (no play count or last played; greyed in the history)</string>
         </property>
        </widget>
       </item>
