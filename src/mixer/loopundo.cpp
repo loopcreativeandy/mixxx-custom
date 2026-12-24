@@ -286,6 +286,23 @@ void LoopUndo::dropSteps(int deckIndex) {
             m_steps.end());
 }
 
+bool LoopUndo::changesAnything(const Step& step) const {
+    const Deck& deck = *m_decks[step.deck];
+    if (currentState(deck) != step.before) {
+        return true;
+    }
+    // By value: a cue that an undo brought back is a new object.
+    const CueStates now = currentCues(deck);
+    return now.size() != step.beforeCues.size() ||
+            !std::all_of(now.begin(), now.end(), [&step](const CueState& cue) {
+                return std::any_of(step.beforeCues.begin(),
+                        step.beforeCues.end(),
+                        [&cue](const CueState& before) {
+                            return cue.sameValues(before);
+                        });
+            });
+}
+
 void LoopUndo::slotUndo() {
     // A change made just before the key press is still settling: it is the
     // one to undo.
@@ -294,8 +311,14 @@ void LoopUndo::slotUndo() {
         showToast(tr("Nothing to undo"));
         return;
     }
-    const Step step = m_steps.back();
+    Step step = m_steps.back();
     m_steps.pop_back();
+    // The same track on two decks records every cue change twice; the second
+    // step has nothing left to undo once the first one is.
+    while (!m_steps.empty() && !changesAnything(step)) {
+        step = m_steps.back();
+        m_steps.pop_back();
+    }
     Deck* pDeck = m_decks[step.deck].get();
     if (currentState(*pDeck) != step.before) {
         applyState(pDeck, step.before);
@@ -307,6 +330,13 @@ void LoopUndo::slotUndo() {
     pDeck->pSettleTimer->start();
     pDeck->stable = currentState(*pDeck);
     pDeck->stableCues = currentCues(*pDeck);
+    // Another deck with the same track sees the undo as a cue change. As a step
+    // it would make the next undo bring the undone change back.
+    for (int i = 0; i < static_cast<int>(m_decks.size()); ++i) {
+        if (i != step.deck && pDeck->pTrack && m_decks[i]->pTrack == pDeck->pTrack) {
+            startIgnoring(i);
+        }
+    }
     showToast(tr("Deck %1: %2 change undone").arg(step.deck + 1).arg(step.what));
 }
 

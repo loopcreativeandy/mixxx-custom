@@ -739,6 +739,34 @@ TEST_F(HotcueControlTest, A4LoopPadStartsAtTheOneInside) {
 
 // andy-custom CP213 (Andy's wish 2026-12-07: a loop with a ONE inside starts at
 // that ONE) - also when the playhead is already behind the loop.
+// The controller pad on a stopped deck (script v50): loop on first, then goto.
+// The other way round the loop's own seek to its start wins (see CP213).
+TEST_F(HotcueControlTest, StoppedDeckCueLoopThenGotoLandsOnTheOne) {
+    TrackPointer pTrack = loadTestTrackWithBpm(120.0);
+    const mixxx::audio::FrameDiff_t beat = getBeatLengthFrames(pTrack);
+    const auto loopEnd = mixxx::audio::FramePos(24 * beat);
+    const auto one = mixxx::audio::FramePos(12 * beat);
+    pTrack->createAndAddCue(mixxx::CueType::Loop,
+            0,
+            mixxx::audio::FramePos(8 * beat),
+            loopEnd);
+    pTrack->createAndAddCue(
+                  mixxx::CueType::HotCue, 1, one, mixxx::audio::kInvalidFramePos)
+            ->setLabel(mixxx::bargrid::kOneMarker);
+    ProcessBuffer();
+    m_pPlay->set(0);
+    setCurrentFramePosition(mixxx::audio::FramePos(40 * beat));
+    ProcessBuffer();
+    ASSERT_LT(loopEnd, currentFramePosition());
+
+    ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("hotcue_1_cueloop")), 1);
+    ControlObject::set(ConfigKey(m_sGroup1, QStringLiteral("hotcue_1_goto")), 1);
+    ProcessBuffer();
+    EXPECT_NEAR(one.value(), currentFramePosition().value(), 1.0);
+    EXPECT_DOUBLE_EQ(1.0, m_pLoopEnabled->get());
+    EXPECT_FALSE(m_pPlay->toBool());
+}
+
 TEST_F(HotcueControlTest, A4LoopPadStartsAtTheOneFromBehindTheLoop) {
     TrackPointer pTrack = loadTestTrackWithBpm(120.0);
     const mixxx::audio::FrameDiff_t beat = getBeatLengthFrames(pTrack);

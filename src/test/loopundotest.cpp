@@ -281,6 +281,23 @@ TEST_F(LoopUndoTest, NewTrackDropsItsDecksCueHistory) {
     EXPECT_EQ(0, m_pLoopUndo->stepCount());
 }
 
+// Andy's wish: "I sometimes move [it] by accident and want to un-move it" - also
+// with the song on two decks, where the 2nd undo used to bring the change back.
+TEST_F(LoopUndoTest, SameTrackOnTwoDecksUndoesStepByStep) {
+    m_pLoopUndo->setTrack(1, m_pTrack1);
+    m_pLoopUndo->flushPending();
+    CuePointer pCue = addHotcue(2, 1000);
+    pCue->setStartPosition(mixxx::audio::FramePos(5000));
+    m_pLoopUndo->flushPending();
+
+    pressUndo();
+    EXPECT_DOUBLE_EQ(1000, pCue->getPosition().value());
+    pressUndo();
+    EXPECT_DOUBLE_EQ(1000, pCue->getPosition().value());
+    // the 2nd undo removes the new hotcue
+    EXPECT_FALSE(m_pTrack1->findHotcueByIndex(2));
+}
+
 TEST_F(LoopUndoTest, NothingToUndoChangesNothing) {
     pressUndo();
     expectLoop1(-1, -1);

@@ -42,6 +42,10 @@ class DeterministicReadAheadManager : public ReadAheadManager {
         return requested_samples;
     }
 
+    SINT samplesRead() const {
+        return m_samplesRead;
+    }
+
   private:
     SINT m_samplesRead = 0;
 };
@@ -103,6 +107,80 @@ TEST_F(RubberBandWorkerPoolTest, ParallelStemScalingMatchesSerial) {
     for (size_t i = 0; i < serial.size(); ++i) {
         ASSERT_EQ(serial[i], parallel[i]) << "first mismatch at sample " << i;
     }
+}
+
+// andy-custom CP214, Andy's wish: changing the output device or any other sound
+// setting while a deck plays must not change its tempo or key. Every Apply of
+// the sound settings sets [App],keylock_engine again, which rebuilds the
+// stretchers through useEngineFiner() / useOptionWindowShort().
+class RubberBandSettingsTest : public RubberBandWorkerPoolTest {
+  protected:
+    struct Measured {
+        double tempo; // track frames read per frame played
+        double pitch; // heard frequency / frequency in the track
+    };
+
+    static Measured measure(EngineBufferScaleRubberBand* pScaler,
+            DeterministicReadAheadManager* pReadAhead,
+            mixxx::audio::ChannelCount channels) {
+        constexpr int kBuffers = 200;
+        const SINT bufferSize = kOutputFrames * channels;
+        mixxx::SampleBuffer buffer(bufferSize);
+        const SINT readBefore = pReadAhead->samplesRead();
+        int risingZeroCrossings = 0;
+        CSAMPLE previous = 0;
+        for (int i = 0; i < kBuffers; ++i) {
+            pScaler->scaleBuffer(buffer.data(), bufferSize);
+            for (SINT frame = 0; frame < kOutputFrames; ++frame) {
+                const CSAMPLE sample = buffer.data()[frame * channels];
+                if (previous < 0 && sample >= 0) {
+                    ++risingZeroCrossings;
+                }
+                previous = sample;
+            }
+        }
+        const double framesPlayed = static_cast<double>(kBuffers) * kOutputFrames;
+        const double seconds = framesPlayed / kSampleRate.toDouble();
+        return {(pReadAhead->samplesRead() - readBefore) / channels / framesPlayed,
+                risingZeroCrossings / seconds / 110.0};
+    }
+
+    void expectTempoAndKeySurvive(mixxx::audio::ChannelCount channels, bool finer) {
+        RubberBandWorkerPool::createInstance(config());
+        {
+            DeterministicReadAheadManager readAhead;
+            EngineBufferScaleRubberBand scaler(&readAhead);
+            scaler.setSignal(kSampleRate, channels);
+            scaler.useEngineFiner(finer);
+            double tempoRatio = 0.85;
+            double pitchRatio = 1.189207; // +3 semitones
+            scaler.setScaleParameters(1.0, &tempoRatio, &pitchRatio);
+            const Measured before = measure(&scaler, &readAhead, channels);
+            EXPECT_NEAR(0.85, before.tempo, 0.05);
+            EXPECT_NEAR(1.189, before.pitch, 0.02);
+
+            // The same engine again, like Apply without touching the engine.
+            scaler.useEngineFiner(finer);
+            scaler.useOptionWindowShort(false);
+            const Measured after = measure(&scaler, &readAhead, channels);
+            EXPECT_NEAR(0.85, after.tempo, 0.05);
+            EXPECT_NEAR(1.189, after.pitch, 0.02);
+        }
+        RubberBandWorkerPool::destroy();
+    }
+};
+
+TEST_F(RubberBandSettingsTest, ApplyingSoundSettingsKeepsTempoAndKey) {
+    expectTempoAndKeySurvive(mixxx::audio::ChannelCount::stereo(), false);
+}
+
+TEST_F(RubberBandSettingsTest, ApplyingSoundSettingsKeepsTempoAndKeyFiner) {
+    expectTempoAndKeySurvive(mixxx::audio::ChannelCount::stereo(),
+            EngineBufferScaleRubberBand::isEngineFinerAvailable());
+}
+
+TEST_F(RubberBandSettingsTest, ApplyingSoundSettingsKeepsTempoAndKeyOfStems) {
+    expectTempoAndKeySurvive(mixxx::audio::ChannelCount::stem(), false);
 }
 
 } // namespace

@@ -134,6 +134,8 @@ class LoopUndo : public QObject {
     void onSettled(int deckIndex);
     void startIgnoring(int deckIndex);
     void dropSteps(int deckIndex);
+    /// False when the deck already looks like before the step.
+    bool changesAnything(const Step& step) const;
     void applyState(Deck* pDeck, const LoopState& state);
     void showToast(const QString& text);
 

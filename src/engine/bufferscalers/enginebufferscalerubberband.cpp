@@ -149,7 +149,18 @@ void EngineBufferScaleRubberBand::onSignalChanged() {
     // to preallocate buffers large enough to (almost certainly)
     // avoid memory reallocations during playback.
     m_rubberBand.setTimeRatio(2.0);
-    m_rubberBand.setTimeRatio(1.0);
+    // andy-custom CP214: the new stretchers start at normal speed and pitch.
+    // Hand them the current values: EngineBuffer only calls
+    // setScaleParameters() again when one of its inputs changes. Applying the
+    // sound settings ends up here without such a change, so a playing deck
+    // jumped back to its original tempo and key (SoundTouch restores its tempo
+    // the same way).
+    const double timeRatioInverse = m_dBaseRate * m_dTempoRatio;
+    m_rubberBand.setTimeRatio(timeRatioInverse > 0 ? 1.0 / timeRatioInverse : 1.0);
+    const double pitchScale = std::fabs(m_dBaseRate * m_dPitchRatio);
+    if (pitchScale > 0) {
+        m_rubberBand.setPitchScale(pitchScale);
+    }
 }
 
 void EngineBufferScaleRubberBand::clear() {

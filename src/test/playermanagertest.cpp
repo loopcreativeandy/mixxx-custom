@@ -4,6 +4,7 @@
 #include <gsl/pointers>
 
 #include "control/controlindicatortimer.h"
+#include "control/controlproxy.h"
 #include "database/mixxxdb.h"
 #include "effects/effectsmanager.h"
 #include "engine/channels/enginedeck.h"
@@ -276,6 +277,68 @@ TEST_F(PlayerManagerTest, UnReplaceTest) {
     // First track should be reloaded
     ASSERT_NE(nullptr, deck1->getLoadedTrack());
     ASSERT_EQ(testId1, deck1->getLoadedTrack()->getId());
+}
+
+// andy-custom: moving a track to another deck (CP135) while Auto Headphones is
+// on. The headphones follow the quietest deck; the move must not press the
+// button itself, that would leave the deck on manual until the next load.
+TEST_F(PlayerManagerTest, DeckMoveLeavesTheHeadphonesToAutoHeadphones) {
+    const auto waitFor = [this](const auto& condition) {
+        for (int i = 0; i < 1000 && !condition(); ++i) {
+            m_pEngine->process(1024);
+            QTest::qWait(10);
+        }
+        return condition();
+    };
+    Deck* pDeck1 = m_pPlayerManager->getDeck(0);
+    Deck* pDeck2 = m_pPlayerManager->getDeck(1);
+    ControlObject::set(ConfigKey("[Master]", "auto_headphones"), 1.0);
+    ControlObject::set(ConfigKey("[Channel1]", "volume"), 1.0);
+    ControlObject::set(ConfigKey("[Channel1]", "pfl"), 0.0);
+
+    // The fader of deck 2 at the moment its headphone button goes off.
+    double volumeWhenPflWentOff = -1.0;
+    ControlProxy pfl2("[Channel2]", "pfl");
+    pfl2.connectValueChanged(pDeck2, [&volumeWhenPflWentOff](double value) {
+        if (value == 0.0 && volumeWhenPflWentOff < 0) {
+            volumeWhenPflWentOff = ControlObject::get(ConfigKey("[Channel2]", "volume"));
+        }
+    });
+
+    TrackPointer pTrack = getOrAddTrackByLocation(getTestDir().filePath(kTrackLocationTest1));
+    ASSERT_NE(nullptr, pTrack);
+    pDeck1->slotLoadTrack(pTrack,
+#ifdef __STEM__
+            mixxx::StemChannelSelection(),
+#endif
+            false);
+    ASSERT_TRUE(waitFor([] {
+        return ControlObject::toBool(ConfigKey("[Channel1]", "track_loaded"));
+    }));
+
+    // or the eject at the end of the move counts as a double click
+    QTest::qSleep(kUnreplaceDelay); // millis
+    pDeck2->slotMoveFromGroup("[Channel1]");
+    const bool moved = waitFor([pDeck1] {
+        return ControlObject::get(ConfigKey("[Channel2]", "volume")) == 1.0 &&
+                !pDeck1->getLoadedTrack();
+    });
+    ASSERT_TRUE(moved) << "deck 2 volume "
+                       << ControlObject::get(ConfigKey("[Channel2]", "volume"))
+                       << ", deck 2 loaded "
+                       << ControlObject::get(ConfigKey("[Channel2]", "track_loaded"))
+                       << ", deck 1 volume "
+                       << ControlObject::get(ConfigKey("[Channel1]", "volume"))
+                       << ", deck 1 loaded "
+                       << ControlObject::get(ConfigKey("[Channel1]", "track_loaded"))
+                       << ", deck 1 playing "
+                       << ControlObject::get(ConfigKey("[Channel1]", "play"));
+    EXPECT_EQ(pTrack, pDeck2->getLoadedTrack());
+    // Deck 2 loads silent = quietest = on the headphones. It may only go off
+    // once it is the louder one, never in the instant before the fader swap.
+    if (volumeWhenPflWentOff >= 0) {
+        EXPECT_GT(volumeWhenPflWentOff, 0.0);
+    }
 }
 
 namespace {

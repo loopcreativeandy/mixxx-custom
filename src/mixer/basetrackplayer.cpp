@@ -1155,7 +1155,12 @@ void BaseTrackPlayerImpl::swapMove(const QString& src) {
     const double volume = ControlObject::get(ConfigKey(src, "volume"));
     m_moveSourceVolume = volume;
     // headphone cue moves with the swap (not earlier - would double up)
-    copyControl(ConfigKey(src, "pfl"), ConfigKey(me, "pfl"));
+    // Not with Auto Headphones on: it picks the decks itself and would take
+    // this write for a press on the button, i.e. leave the deck on manual.
+    if (!ControlObject::toBool(ConfigKey(QStringLiteral("[Master]"),
+                QStringLiteral("auto_headphones")))) {
+        copyControl(ConfigKey(src, "pfl"), ConfigKey(me, "pfl"));
+    }
     // Audit F5 (CP151): the two fader writes used to happen at once; an audio
     // buffer falling between them played both decks in phase for a buffer or
     // two (+6 dB, ~10 ms). Now they cross in kMoveFadeSteps over
