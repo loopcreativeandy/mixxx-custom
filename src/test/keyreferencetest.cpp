@@ -117,6 +117,19 @@ TEST(KeyReferenceTest, FallsBackToLoudestLoadedDeck) {
     EXPECT_EQ(-1, andykey::pickReferenceDeck({}, 0.0));
 }
 
+// andy-custom CP221: a muted deck is silent, whatever its fader says.
+TEST(KeyReferenceTest, MutedDeckIsNotTheLoudest) {
+    QList<DeckState> decks = {
+            deck(true, true, 1.0, 1),
+            deck(true, true, 0.4, 1),
+    };
+    decks[0].muted = true;
+    EXPECT_EQ(1, andykey::pickReferenceDeck(decks, 0.0));
+    // the only playing deck stays the reference, muted or not
+    decks[1].playing = false;
+    EXPECT_EQ(0, andykey::pickReferenceDeck(decks, 0.0));
+}
+
 TEST(KeyReferenceTest, TieGoesToLowerDeck) {
     const QList<DeckState> decks = {
             deck(true, true, 1.0, 1),

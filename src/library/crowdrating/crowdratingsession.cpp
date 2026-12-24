@@ -394,6 +394,7 @@ void CrowdRatingSession::ensureProxies(DeckState* pDeck) {
     pDeck->pPlay = std::make_unique<PollingControlProxy>(group, QStringLiteral("play"));
     pDeck->pVolume = std::make_unique<PollingControlProxy>(group, QStringLiteral("volume"));
     pDeck->pPregain = std::make_unique<PollingControlProxy>(group, QStringLiteral("pregain"));
+    pDeck->pMute = std::make_unique<PollingControlProxy>(group, QStringLiteral("mute"));
     pDeck->pOrientation = std::make_unique<PollingControlProxy>(
             group, QStringLiteral("orientation"));
     pDeck->pPlayPosition = std::make_unique<PollingControlProxy>(
@@ -404,7 +405,9 @@ void CrowdRatingSession::ensureProxies(DeckState* pDeck) {
 double CrowdRatingSession::deckGain(DeckState* pDeck) {
     ensureProxies(pDeck);
     const DeckState& deck = *pDeck;
-    if (deck.pPlay->get() == 0.0 || deck.pPregain->get() <= kMinPregain) {
+    // CP221: a muted deck is silent, like in RecordingManager::isDeckAudible().
+    if (deck.pPlay->get() == 0.0 || deck.pPregain->get() <= kMinPregain ||
+            deck.pMute->get() > 0.0) {
         return 0;
     }
     CSAMPLE_GAIN xfl, xfr;

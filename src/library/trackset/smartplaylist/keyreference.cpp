@@ -66,6 +66,9 @@ QString searchQueryForKeys(const QList<ChromaticKey>& keys) {
 }
 
 double deckLoudness(const DeckState& deck, double crossfader) {
+    if (deck.muted) {
+        return 0.0;
+    }
     double side = 1.0;
     if (deck.orientation == 0) { // left
         side = crossfader <= 0.0 ? 1.0 : 1.0 - crossfader;

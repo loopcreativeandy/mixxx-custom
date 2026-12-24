@@ -39,6 +39,7 @@ QString searchQueryForKeys(const QList<mixxx::track::io::key::ChromaticKey>& key
 struct DeckState {
     bool loaded = false;
     bool playing = false;
+    bool muted = false;       ///< CP221: the deck's mute button, counts as volume 0
     double volume = 0.0;      ///< channel fader, 0..1
     int orientation = 1;      ///< 0 left, 1 center, 2 right
     mixxx::track::io::key::ChromaticKey key = mixxx::track::io::key::INVALID;

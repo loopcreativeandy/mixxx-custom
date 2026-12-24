@@ -6,6 +6,7 @@
 #include "effects/backends/builtin/metronomeclick.h"
 #include "engine/effects/groupfeaturestate.h"
 #include "engine/engine.h"
+#include "util/fpclassify.h"
 #include "util/sample.h"
 
 namespace {
@@ -89,7 +90,8 @@ void BeatClick::reset() {
 BeatClick::Accent BeatClick::accentAt(const std::vector<double>& barOnes,
         const std::vector<double>& phraseOnes,
         double beatFrame) {
-    if (std::isnan(beatFrame)) {
+    // Not std::isnan(): -ffast-math removes it (and clang warns about it).
+    if (!util_isfinite(beatFrame)) {
         return Accent::Beat;
     }
     if (containsNear(phraseOnes, beatFrame)) {

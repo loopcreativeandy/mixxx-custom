@@ -127,6 +127,7 @@ class CrowdRatingSession : public QObject {
         std::unique_ptr<PollingControlProxy> pPlay;
         std::unique_ptr<PollingControlProxy> pVolume;
         std::unique_ptr<PollingControlProxy> pPregain;
+        std::unique_ptr<PollingControlProxy> pMute;
         std::unique_ptr<PollingControlProxy> pOrientation;
         std::unique_ptr<PollingControlProxy> pPlayPosition;
         std::unique_ptr<PollingControlProxy> pDuration;

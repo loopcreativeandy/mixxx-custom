@@ -157,7 +157,11 @@ QDate playDay(const QString& utcTimestamp) {
     if (!utc.isValid()) {
         return {};
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     utc.setTimeZone(QTimeZone::UTC);
+#else
+    utc.setTimeSpec(Qt::UTC);
+#endif
     return utc.toLocalTime().addSecs(-kDayStartOffsetSecs).date();
 }
 

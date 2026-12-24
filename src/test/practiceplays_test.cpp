@@ -5,7 +5,6 @@
 #include <QDateTime>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QTimeZone>
 
 #include "database/mixxxdb.h"
 #include "library/dao/playlistdao.h"
@@ -20,7 +19,7 @@ namespace {
 // A local wall-clock time as the stored UTC History timestamp, so the tests
 // don't depend on the machine's time zone.
 QString utcFromLocal(int y, int m, int d, int hh, int mm = 0) {
-    const QDateTime local(QDate(y, m, d), QTime(hh, mm), QTimeZone::LocalTime);
+    const QDateTime local(QDate(y, m, d), QTime(hh, mm)); // local time, any Qt 6
     return local.toUTC().toString(QStringLiteral("yyyy-MM-dd hh:mm:ss"));
 }
 

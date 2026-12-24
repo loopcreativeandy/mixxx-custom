@@ -474,6 +474,7 @@ void SmartPlaylistFeature::activateKeyLever(int lever, const QModelIndex& index)
         deck.loaded = ControlObject::get(ConfigKey(group, QStringLiteral("track_loaded"))) > 0.0;
         deck.playing = ControlObject::get(ConfigKey(group, QStringLiteral("play"))) > 0.0;
         deck.volume = ControlObject::get(ConfigKey(group, QStringLiteral("volume")));
+        deck.muted = ControlObject::get(ConfigKey(group, QStringLiteral("mute"))) > 0.0;
         deck.orientation = static_cast<int>(
                 ControlObject::get(ConfigKey(group, QStringLiteral("orientation"))));
         // "key" is the current key, pitch and key shift included.

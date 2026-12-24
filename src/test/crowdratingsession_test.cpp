@@ -35,7 +35,13 @@ class CrowdRatingSessionTest : public MixxxTest {
                 ConfigKey(QStringLiteral("[Master]"), QStringLiteral("crossfader"))));
         for (const QString& group : {kDeck1, kDeck2}) {
             for (const char* item :
-                    {"play", "volume", "pregain", "orientation", "playposition", "duration"}) {
+                    {"play",
+                            "volume",
+                            "pregain",
+                            "mute",
+                            "orientation",
+                            "playposition",
+                            "duration"}) {
                 m_controls.push_back(std::make_unique<ControlObject>(
                         ConfigKey(group, QString::fromLatin1(item))));
             }
@@ -211,6 +217,34 @@ TEST_F(CrowdRatingSessionTest, PressAndTickAreCheap) {
     EXPECT_EQ(kRuns + 1, entries().size());
     EXPECT_LT(pressNs, 2 * 1000 * 1000); // < 2 ms
     EXPECT_LT(tickNs, 100 * 1000);       // < 0.1 ms
+}
+
+// andy-custom CP221: a deck muted with its mute button is not what the room hears.
+TEST_F(CrowdRatingSessionTest, MutedDeckIsNotRated) {
+    ASSERT_TRUE(m_pSession->startSession(QStringLiteral("Fusion Waves"),
+            QStringLiteral("Fusion"),
+            m_filePath,
+            false));
+    PlayerInfo::instance().setTrackInfo(kDeck1, m_pTrackA);
+    PlayerInfo::instance().setTrackInfo(kDeck2, m_pTrackB);
+    play(kDeck1, 0.5);
+    play(kDeck2, 1.0);
+    ControlObject::set(ConfigKey(kDeck2, "mute"), 1.0);
+
+    press("rate_plus");
+    EXPECT_EQ(1.0, tint(kDeck1));
+    EXPECT_EQ(0.0, tint(kDeck2));
+    // 40 s muted: not logged as played, the audible one is
+    m_pSession->advance(40 * 1000);
+    int playedB = 0;
+    for (const auto& entry : entries()) {
+        if (entry["track_id"].toInt() == 22) {
+            playedB++;
+        }
+    }
+    EXPECT_EQ(0, playedB);
+    // the grid approval follows the same rule
+    EXPECT_EQ(0, m_pSession->playingDeckForShortcut());
 }
 
 // andy-custom IDEA-29 step 4: Ctrl+Shift+K picks the playing deck, loudest if several.
