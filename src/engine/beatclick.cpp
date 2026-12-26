@@ -19,7 +19,7 @@ constexpr double kSynthFrequency = 2000.0;
 constexpr double kSynthDecaySeconds = 0.006;
 constexpr double kSynthAmplitude = 0.5;
 
-// andy-custom accents (Andy voice 2026-12-08 18:59 picked sample "v3"):
+// andy-custom accents (Andy picked sample "v3"):
 // bar ONE = the click played a fifth higher (1.5x faster) and a bit louder;
 // phrase ONE = the click plus a short high pip (C7 + its octave, 1 ms attack).
 constexpr double kBarPitchRatio = 1.5;

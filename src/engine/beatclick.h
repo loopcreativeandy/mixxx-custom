@@ -30,7 +30,7 @@ constexpr double kBeatClickGainMaxDb = 6.0;
 /// The class is stateful because a click that starts near the end of one engine
 /// buffer has to be continued in the next one.
 ///
-/// andy-custom (Andy voice 2026-12-08 18:59, sample "v3"): with the track's ONEs
+/// andy-custom (Andy, sample "v3"): with the track's ONEs
 /// known (setOnes), the ONE of a bar ticks as the same click a fifth higher and a
 /// bit louder, the ONE of a 4-bar phrase as the click with a short high pip on
 /// top; every other beat keeps the plain click. No ONEs ("Not 4/4", no grid

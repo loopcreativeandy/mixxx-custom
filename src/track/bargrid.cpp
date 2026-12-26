@@ -36,7 +36,7 @@ long long floorDiv(long long a, long long b) {
 } // namespace
 
 namespace {
-// N4 colour priority (Andy 2026-12-08 12:39). CP190 (Andy 19:51): the grid
+// N4 colour priority (Andy). CP190 (Andy): the grid
 // hierarchy chorus/start > phrase > ONE - the strongest type shows its colour
 // (a chorus is yellow although it is a phrase and a ONE too).
 // Energy markers (Andy 2026-12-09): voice beats the phrase colour; the energy
@@ -311,7 +311,7 @@ std::optional<mixxx::RgbColor> markerColor(MarkerKind kind) {
 
 QString markerName(MarkerKind kind) {
     switch (kind) {
-    // CP191 (Andy 2026-12-08 19:58): ❶ = "Downbeat" (the bar's 1), Ⓟ = "ONE"
+    // CP191 (Andy): ❶ = "Downbeat" (the bar's 1), Ⓟ = "ONE"
     // (the start of a phrase). Names only - symbols, keys, storage unchanged.
     case MarkerKind::One:
         return QObject::tr("Downbeat");
@@ -702,7 +702,7 @@ CueConversion planCueConversion(mixxx::CueType type,
         return CueConversion::ToChecked;
     }
     if (color == kNoTypeColor) {
-        // N3 (Andy 2026-12-08 12:30): his own cues are checked — orange stays full.
+        // N3 (Andy): his own cues are checked — orange stays full.
         return CueConversion::Nothing;
     }
     return CueConversion::LeftAlone;
@@ -768,7 +768,7 @@ TypeKeyResult applyTypeKey(Cue* pCue,
         setMarker(pCue, kind, unflaggedColor);
         return TypeKeyResult::Typed;
     }
-    // N4 (Andy 2026-12-08 12:40): each letter adds its type; a set one is removed.
+    // N4 (Andy): each letter adds its type; a set one is removed.
     const bool had = hasMarkerKind(pCue->getLabel(), kind);
     toggleMarker(pCue, kind, unflaggedColor);
     return had ? TypeKeyResult::Removed : TypeKeyResult::Typed;
@@ -1431,7 +1431,7 @@ void addMarkerWarnings(Warnings* pWarnings, const QList<CuePointer>& cues, doubl
         const double seconds = (position.isValid() && sampleRate > 0)
                 ? position.value() / sampleRate
                 : 0.0;
-        // AUTO MARKERS (Andy 2026-12-07 23:53): an unchecked auto marker is
+        // AUTO MARKERS (Andy): an unchecked auto marker is
         // still "to do" — only a checked one counts as a marker.
         if (isUnchecked(*pCue)) {
             continue;

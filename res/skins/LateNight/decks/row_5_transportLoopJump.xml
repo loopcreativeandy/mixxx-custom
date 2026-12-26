@@ -108,7 +108,7 @@
           <WidgetGroup><SizePolicy>i,min</SizePolicy><MaximumSize>8,</MaximumSize></WidgetGroup>
 
           <WidgetGroup><!-- HotCues -->
-            <!-- andy-custom N6 (Andy 2026-12-08 12:32): on-screen bank switch, per deck:
+            <!-- andy-custom N6 (Andy): on-screen bank switch, per deck:
                  pads show hotcues 1-8 or 9-16 ([ChannelN],andy_hotcue_bank 0/1). -->
             <Layout>horizontal</Layout>
             <SizePolicy>max,min</SizePolicy>

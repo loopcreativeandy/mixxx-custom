@@ -19,7 +19,7 @@
     <Layout>horizontal</Layout>
     <SizePolicy>me,me</SizePolicy>
     <Children>
-      <!-- andy-custom CP16 (Andy voice msg 6923): the stem block is back in
+      <!-- andy-custom CP16 (Andy): the stem block is back in
            LateNight's original spot, left of the waveform - CP15 (next to the
            deck) and CP15b (flanking the mixer) were both rejected. The
            objection was the size, not the place, so this version is compact:

@@ -664,7 +664,7 @@ void BaseTrackPlayerImpl::slotUpdateBarWarnings() {
 }
 
 void BaseTrackPlayerImpl::updateBeatClickOnes(const TrackPointer& pTrack) {
-    // andy-custom (Andy voice 2026-12-08 18:59): the preview beat click ticks
+    // andy-custom (Andy): the preview beat click ticks
     // differently on bar ONEs and phrase ONEs - hand it their positions.
     if (!m_pChannel || !m_pChannel->isPreviewDeck()) {
         return;

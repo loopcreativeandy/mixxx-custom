@@ -372,7 +372,7 @@ class PlayerManager : public PlayerManagerInterface {
     std::unique_ptr<ControlObject> m_pCONumDecks;
     std::unique_ptr<ControlObject> m_pCONumSamplers;
     std::unique_ptr<ControlObject> m_pCONumPreviewDecks;
-    /// andy-custom N5 (Andy 2026-12-08 12:43): [ChannelN],andy_preview_deck -
+    /// andy-custom N5 (Andy): [ChannelN],andy_preview_deck -
     /// controller transport pad 2 and Ctrl+Shift+N set it. N6: also
     /// [ChannelN],andy_hotcue_bank (on-screen pads show 1-8 / 9-16).
     std::vector<std::unique_ptr<ControlObject>> m_andyPreviewDeckButtons;

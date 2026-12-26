@@ -1946,7 +1946,7 @@ int Library::approveGrid(const TrackPointerList& tracks, bool approve, QWidget* 
         return 0;
     }
     if (approve) {
-        // A correct grid implies a correct BPM (Andy 2026-12-05 10:28).
+        // A correct grid implies a correct BPM (Andy).
         // approveBpm() shows its own warning when the outbox / DB fails.
         m_approvingGrid = true;
         const int approved = approveBpm(withBeats, true, pParent);

@@ -348,7 +348,7 @@ class BoxSync : public QObject {
     // CP181 AUTO MARKERS: GET /api/markers → unchecked ⏱ (later 🔑) hotcues from pad 5 up, then fetchChanges
     void fetchBoxMarkers();
     void placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers);
-    /// N3 (Andy 2026-12-08 12:30): once, every auto marker Ctrl+B placed on pads
+    /// N3 (Andy): once, every auto marker Ctrl+B placed on pads
     /// 5–8 (checked or not) moves to the first pad 9+ free on the track AND its
     /// stem/original counterpart.
     void moveAutoMarkersToBankTwo(const QHash<int, QSet<QString>>& placedKeys);
@@ -385,7 +385,7 @@ class BoxSync : public QObject {
     // CP145: run once per sync between the uploads and the summary.
     void startSideFiles();
     void downloadSideFileNext();
-    /// N1 (Andy 2026-12-08 12:34): `atStart` = right after connecting, before
+    /// N1 (Andy): `atStart` = right after connecting, before
     /// anything from the box touches the DB (a failure stops the sync there);
     /// at the end only uploaded when the sync changed the DB since then.
     void backupDatabase(bool atStart = false);

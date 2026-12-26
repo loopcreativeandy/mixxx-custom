@@ -108,7 +108,7 @@ DlgTagTracks::DlgTagTracks(QWidget* pParent,
     connect(m_pTagField, &QLineEdit::textChanged, this, &DlgTagTracks::updateWarnings);
 
     // Alt, not Ctrl: Ctrl+A / Ctrl+C keep their text-editing meaning in the field
-    // (Andy 08:21). Top-row digits only (numpad Alt+digits are Windows Alt codes);
+    // (Andy). Top-row digits only (numpad Alt+digits are Windows Alt codes);
     // CP207 (Andy: Alt and AltGr always do the same): AltGr arrives as Ctrl+Alt on
     // Windows, so every key also gets a Ctrl+Alt shortcut (AltGr+7..0 no longer type { [ ] } here).
     const QList<Qt::KeyboardModifiers> altMods = {

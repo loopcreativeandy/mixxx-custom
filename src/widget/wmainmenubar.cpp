@@ -754,7 +754,7 @@ void WMainMenuBar::initialize() {
     connect(pApproveGrid, &QAction::triggered, this, &WMainMenuBar::approveGridPlaying);
     pOptionsMenu->addAction(pApproveGrid);
 
-    // andy-custom N5 (Andy 2026-12-08 12:43): Ctrl+Shift+1..4 = the deck's track
+    // andy-custom N5 (Andy): Ctrl+Shift+1..4 = the deck's track
     // into the preview deck at its position/tempo/key, playing; again = stop.
     // Same control as the controller's transport pad 2 ([ChannelN],andy_preview_deck).
     for (int deck = 1; deck <= 4; ++deck) {

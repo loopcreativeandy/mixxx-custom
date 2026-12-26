@@ -560,7 +560,7 @@ TEST_F(BoxSyncPushFlowTest, FailedPushOffersDownloadAnywayAndKeepsEditedSongs) {
     EXPECT_EQ(2, sync.unsyncedCount());
 }
 
-// N1 (Andy 2026-12-08 12:34): the DB goes to the box BEFORE anything from the
+// N1 (Andy): the DB goes to the box BEFORE anything from the
 // box can touch it; if that fails, nothing else happens.
 TEST_F(BoxSyncPushFlowTest, FailedStartBackupStopsTheSync) {
     const QStringList ids = writeOutbox();

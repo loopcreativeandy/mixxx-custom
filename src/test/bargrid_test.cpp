@@ -353,7 +353,7 @@ TEST(BarGridTest, ThinningKeepsRealBars) {
     EXPECT_EQ(Line::Phrase, plan.line(2));
     EXPECT_EQ(Line::Beat, plan.line(3));
     EXPECT_EQ(Line::Bar, plan.line(6));
-    // CP190 (Andy 2026-12-08 19:51): a plain ❶ restarts the BARS only - the
+    // CP190 (Andy): a plain ❶ restarts the BARS only - the
     // phrase count runs on (2 = bar 0, 6 = bar 1, 8 = bar 2, 12 = bar 3, 16 = 4)
     EXPECT_EQ(Line::Bar, plan.line(8));
     EXPECT_EQ(Line::Bar, plan.line(12));
@@ -508,9 +508,9 @@ TEST(BarGridTest, MarkerLabelsAndFlagging) {
 }
 
 TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
-    // Andy 2026-12-06 (note 1205-141235): a ❶ ONE that lands a multiple of 4
+    // Andy 2026-12-06: a ❶ ONE that lands a multiple of 4
     // beats after the previous ONE keeps the normal colour; red only when off.
-    // CP190 (Andy 2026-12-08 19:51, replaces the CP188 phrase rule): a plain ❶
+    // CP190 (Andy, replaces the CP188 phrase rule): a plain ❶
     // may sit on any bar of a phrase - red only when it is off the BAR grid.
     const BeatsPointer pBeats = grid();
     const CuePointer first = cue(1, beatPos(2), kOneMarker);      // first ONE
@@ -554,7 +554,7 @@ TEST(BarGridTest, OneMarkerRedOnlyWhenItRestartsTheCount) {
 }
 
 TEST(BarGridTest, PhraseMarkersAreOnesAndCountThePhrases) {
-    // CP190 (Andy 2026-12-08 19:51): Ⓟ = the ONE of a phrase AND of a bar;
+    // CP190 (Andy): Ⓟ = the ONE of a phrase AND of a bar;
     // Ⓒ chorus and Ⓢ start are phrase markers too. Energy markers (Andy
     // 2026-12-09): so are Ⓓ Ⓥ ↗ ↘ by default; ⊘ switches that off.
     EXPECT_TRUE(isOneKind(MarkerKind::Chorus));
@@ -685,7 +685,7 @@ TEST(BarGridTest, A4MarkerTypes) {
 }
 
 TEST(BarGridTest, N4SeveralTypesOnOneCue) {
-    // Andy 2026-12-08 12:39 + CP190 19:51: red > drop > chorus > start > phrase > ONE > vocal start
+    // Andy + CP190: red > drop > chorus > start > phrase > ONE > vocal start
     const QString label = kVocalStartMarker + kOneMarker + kTempoChangeMarker + QStringLiteral(" x");
     EXPECT_EQ(QList<MarkerKind>({MarkerKind::TempoChange, MarkerKind::VocalStart, MarkerKind::One}),
             markerKindsOf(label));
@@ -1273,7 +1273,7 @@ TEST(BarGridTest, ApprovalKeepsIrregularInTheSig) {
 }
 
 TEST(BarGridTest, CP192MigratedMarkerLabel) {
-    // Andy 2026-12-08 20:15: downbeat = ↓, ONE (phrase start) = ❶ (was ❶ / Ⓟ).
+    // Andy: downbeat = ↓, ONE (phrase start) = ❶ (was ❶ / Ⓟ).
     const QString oldDownbeat = QString::fromUtf8("\xE2\x9D\xB6"); // ❶
     const QString oldPhrase = QString::fromUtf8("\xE2\x93\x85");   // Ⓟ
     EXPECT_EQ(kOneMarker, QString::fromUtf8("\xE2\x86\x93"));
@@ -1513,7 +1513,7 @@ TEST(BarGridTest, AutoMarkersAreTypedAndUnchecked) {
 }
 
 TEST(BarGridTest, AutoMarkerPlanUsesPadNineUpAndNeverOverwrites) {
-    // N3 (Andy 2026-12-08 12:30): pads 9-16 first, the free pads 5-8 only when full.
+    // N3 (Andy): pads 9-16 first, the free pads 5-8 only when full.
     const QList<AutoMarkerSuggestion> suggestions =
             parseTempoPoints(QStringLiteral("18:123>102;112:107>78;148:79>121"));
     ASSERT_EQ(3, suggestions.size());

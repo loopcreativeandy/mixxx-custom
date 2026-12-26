@@ -1,5 +1,5 @@
 <Template>
-  <!-- andy-custom CP15 (Andy voice msg 6601): the stem strip, moved out of the
+  <!-- andy-custom CP15 (Andy): the stem strip, moved out of the
        waveform row and parked next to its own deck so the waveform keeps the
        full window width. One column of 4 rows (drums / bass / other / vocals),
        each label + mute + volume; the QuickEffect widgets inside

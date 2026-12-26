@@ -27,7 +27,7 @@
 namespace mixxx::bargrid {
 
 constexpr int kBeatsPerBar = 4;
-/// andy-custom (Andy 2026-12-08 18:36): every ONE starts a 4-bar PHRASE; the
+/// andy-custom (Andy): every ONE starts a 4-bar PHRASE; the
 /// waveform draws the phrase ONEs brightest, the bar ONEs in between, then beats.
 constexpr int kBarsPerPhrase = 4;
 constexpr int kBeatsPerPhrase = kBeatsPerBar * kBarsPerPhrase;
@@ -64,7 +64,7 @@ enum class MarkerKind {
 /// Number of MarkerKind values without None (menu buttons, loops over all kinds).
 constexpr int kMarkerKindCount = 12;
 
-// CP192 (Andy 2026-12-08 20:15): the downbeat (MarkerKind::One, "Downbeat")
+// CP192 (Andy): the downbeat (MarkerKind::One, "Downbeat")
 // shows an arrow down, the ONE (MarkerKind::Phrase, start of a phrase) the ❶.
 // Until CP191 ❶ was the downbeat and Ⓟ the phrase - Store migrates old labels
 // once (migrateMarkerSymbols, flag in andy_migrations).
@@ -84,7 +84,7 @@ inline const QString kEnergyDownMarker = QString::fromUtf8("\xE2\x86\x98"); // U
 inline const QString kNoPhraseMarker = QString::fromUtf8("\xE2\x8A\x98");   // U+2298 ⊘
 /// Red = warning: 🔑 / ⏱ / ⚠ markers and a ❶ that is off the count (A3).
 inline constexpr mixxx::RgbColor kMarkerColor = mixxx::RgbColor(0xC50A08);
-// andy-custom A4 colours (Andy 2026-12-07 17:28-17:46).
+// andy-custom A4 colours (Andy).
 inline constexpr mixxx::RgbColor kOneColor = mixxx::RgbColor(0x42D4F4);       // cyan
 inline constexpr mixxx::RgbColor kStartChorusColor = mixxx::RgbColor(0xF8D200); // yellow (chorus)
 // Energy markers (Andy 2026-12-09): the ONE / Start went from blue to Mixxx
@@ -118,7 +118,7 @@ MarkerKind markerKindForKey(int qtKey);
 /// The type keys as shown in the type window prompts.
 QString typeKeyHint();
 
-/// N4 (Andy 2026-12-08 12:39): a hotcue can carry SEVERAL types — its label
+/// N4 (Andy): a hotcue can carry SEVERAL types — its label
 /// starts with their symbols ("❶Ⓒ⏱ sync"). markerKindsOf() = all of them in
 /// priority order; markerKindOf() = the most important one (the cue's colour):
 /// red (⚠ 🔑 ⏱) > drop > chorus > energy up/down > voice > start > ONE >
@@ -166,7 +166,7 @@ bool toggleMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor);
 /// it still has its marker colour.
 bool setMarker(Cue* pCue, MarkerKind kind, mixxx::RgbColor unflaggedColor);
 
-// ---- A4 step 4: "unchecked" plain cues (Andy 2026-12-07 17:39: faded = unchecked).
+// ---- A4 step 4: "unchecked" plain cues (Andy: faded = unchecked).
 // Storage = a label mark (builder's call, spec §5): it travels with the cue
 // (stem import, B3, DB backup), needs no table and shows in official Mixxx
 // as a plain symbol. Typed cues are checked by definition; a new plain
@@ -188,12 +188,12 @@ QColor fadedColor(const QColor& color,
 /// What waveform / overview / on-screen pads draw for `cue`.
 QColor displayColor(const Cue& cue);
 
-// ---- AUTO MARKERS (CP181, Andy 2026-12-07 23:44–23:55, AUTO_MARKERS_HANDOVER.md §6).
+// ---- AUTO MARKERS (CP181, Andy, AUTO_MARKERS_HANDOVER.md §6).
 // The box suggests rough tempo-change (later key-change) positions; Ctrl+B places
 // them as typed AND unchecked hotcues ("◌ ⏱ 123>102", faded) — Andy confirms with
 // ✓ / a type, or deletes them. Each suggestion is placed at most once ever
 // (own table andy_auto_marker_placed), so a deleted one never comes back.
-/// N3 (Andy 2026-12-08 12:30): auto markers go to bank 2 — pad 9 (0-based slot 8)…
+/// N3 (Andy): auto markers go to bank 2 — pad 9 (0-based slot 8)…
 constexpr int kAutoMarkerFirstSlot = 8;
 /// …up to pad 16 (the two 8-pad banks he can see / press)…
 constexpr int kAutoMarkerSlotCount = 16;
@@ -354,7 +354,7 @@ class BarCounter {
         bool isOne() const {
             return beatInBar == 0;
         }
-        /// The ONE of a 4-bar phrase. CP190 (Andy 2026-12-08 19:51): phrases are
+        /// The ONE of a 4-bar phrase. CP190 (Andy): phrases are
         /// counted in bars from the governing PHRASE marker (Ⓟ Ⓒ Ⓢ; before the
         /// first one backwards; none = from the first ONE). A plain ❶ restarts
         /// the BAR count only - the phrase count runs on through it.
@@ -446,8 +446,8 @@ std::optional<Row> rowWithOneRemoved(const Row* pRow,
         const Beats& beats,
         audio::FramePos position);
 
-/// Grid-marker hotcue colours (Andy 2026-12-06, note 1205-141235; CP190
-/// 2026-12-08 19:51): a ❶ is red only when it is off the BAR count
+/// Grid-marker hotcue colours (Andy 2026-12-06; CP190
+/// Andy): a ❶ is red only when it is off the BAR count
 /// (restartsCount); a phrase-level marker (Ⓟ Ⓒ Ⓢ = its colour) is red when it
 /// breaks the phrase count (breaksPhrase). Else ❶ → `normalColor(hotcueIndex)`
 /// (A4: cyan kOneColor; a red one turns back to it; any other colour is kept). 🔑/⏱ markers are not touched (always red). Returns how
@@ -457,7 +457,7 @@ int applyOneMarkerColours(const QList<CuePointer>& cues,
         const BarCounter& counter,
         const std::function<mixxx::RgbColor(int hotcueIndex)>& normalColor);
 
-/// andy-custom (Andy voice 2026-12-08 18:59): frame positions of every bar ONE
+/// andy-custom (Andy): frame positions of every bar ONE
 /// and every phrase ONE of a track (from frame 0 up to `endPosition`), sorted.
 /// The preview beat click uses them to tick differently on the ONEs; the engine
 /// thread gets this snapshot instead of the Store/BarCounter.

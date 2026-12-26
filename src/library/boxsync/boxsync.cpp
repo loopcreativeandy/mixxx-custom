@@ -1441,7 +1441,7 @@ void BoxSync::fetchBoxBpms() {
     });
 }
 
-// ---------- CP181 AUTO MARKERS (Andy 2026-12-07 23:44–23:55) ----------
+// ---------- CP181 AUTO MARKERS (Andy) ----------
 
 void BoxSync::fetchBoxMarkers() {
     if (m_libraryRoot.isEmpty()) {
@@ -1867,7 +1867,7 @@ void BoxSync::fetchControllerInfo() {
 }
 
 void BoxSync::planPull() {
-    // CP153 (Andy 2026-12-03 08:35): after the push, ASK before loading anything from
+    // CP153 (Andy): after the push, ASK before loading anything from
     // the box - tags (KB) and new songs (GB) separately, so tags can come back on bad Wi-Fi.
     m_downloads.clear();
     m_pullTagSongs = 0;
@@ -3400,7 +3400,7 @@ void BoxSync::updateUi() {
             title = tr("Box: sync failed");
             break;
         }
-        // CP153 (Andy 08:07): the unsynced count always visible.
+        // CP153 (Andy): the unsynced count always visible.
         if (m_unsyncedCount > 0 &&
                 (m_state == State::Idle || m_state == State::Done ||
                         m_state == State::Unreachable || m_state == State::Failed)) {

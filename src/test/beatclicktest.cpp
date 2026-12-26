@@ -111,7 +111,7 @@ TEST_F(BeatClickTest, ClicksAtEveryGainWithoutTouchingTheRestOfTheBuffer) {
     }
 }
 
-// andy-custom (Andy voice 2026-12-08 18:59, sample v3): accents on the ONEs.
+// andy-custom (Andy, sample v3): accents on the ONEs.
 
 TEST(BeatClickAccentTest, PicksPhraseThenBarThenBeat) {
     const std::vector<double> bars{1000.0, 5000.0};

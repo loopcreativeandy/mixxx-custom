@@ -9,7 +9,7 @@
 #include "waveform/renderers/waveformwidgetrenderer.h"
 
 // Zoomed far out, beat lines crowd into a solid comb. Three levels (andy-custom,
-// Andy 2026-12-08 18:36, extends 1205-233729): every beat while beats are at
+// Andy): every beat while beats are at
 // least kMinBeatSpacingPx apart; then only the bar ONEs + phrase ONEs while bars
 // are at least kMinBarSpacingPx apart; then only the phrase ONEs while phrases
 // are at least that far apart; closer = no lines at all.
@@ -31,7 +31,7 @@ inline const QColor kDefaultBarColor = QColor(0xFF, 0xFF, 0xFF);          // whi
 inline const QColor kDefaultBarIrregularColor = QColor(0xFF, 0x9F, 0x43); // orange: ONEs jump
 
 /// Beat lines of a track WITH ONEs: the skin beat colour half-way to mid-grey,
-/// so the white ONE lines stand out (Andy 1205-135459: "others greyer").
+/// so the white ONE lines stand out (Andy: "others greyer").
 inline QColor greyedBeatColor(const QColor& beatColor) {
     constexpr int kGrey = 0x80;
     return QColor((beatColor.red() + kGrey) / 2,

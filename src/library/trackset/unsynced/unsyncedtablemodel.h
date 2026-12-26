@@ -14,7 +14,7 @@ class UnsyncedTableModel : public ResultSetTableModel {
     UnsyncedTableModel(QObject* parent, TrackCollectionManager* pTrackCollectionManager);
     ~UnsyncedTableModel() override = default;
 
-    /// "12-03 09:15  +Pop!, -Sad!, AAA261203, 77777" for a song's outbox entries
+    /// "MM-dd hh:mm  +Pop!, -Sad!, AAA261203, 77777" for a song's outbox entries
     /// (oldest first; time = the newest entry), so sorting the column sorts by time.
     static QString describeEdits(const QList<QJsonObject>& entries);
 

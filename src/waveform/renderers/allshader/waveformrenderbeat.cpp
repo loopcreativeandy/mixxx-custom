@@ -175,7 +175,7 @@ bool WaveformRenderBeat::preprocessInner() {
 
         xBeatPoint = qRound(xBeatPoint * devicePixelRatio) / devicePixelRatio;
 
-        // ONE lines are as wide as beat lines (Andy 1205-135459), only brighter.
+        // ONE lines are as wide as beat lines (Andy), only brighter.
         const float x1 = static_cast<float>(xBeatPoint);
         const float x2 = x1 + 1.f;
 

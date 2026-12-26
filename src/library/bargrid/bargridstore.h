@@ -31,7 +31,7 @@ bool ensureTable(const QSqlDatabase& db);
 /// Deletes rows whose track is no longer in `library`. Returns the number removed (-1 on error).
 int removeOrphans(const QSqlDatabase& db);
 RowMap loadAll(const QSqlDatabase& db);
-/// CP192 one-off (Andy 2026-12-08 20:15): rewrites hotcue labels to the new
+/// CP192 one-off (Andy): rewrites hotcue labels to the new
 /// marker symbols (old ❶ downbeat → ↓, old Ⓟ phrase → ❶; migratedMarkerLabel)
 /// once per database - flag row in the own table andy_migrations (CREATE IF
 /// NOT EXISTS). Only the label TEXT of `cues` rows changes, no schema. Returns

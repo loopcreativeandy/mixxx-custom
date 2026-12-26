@@ -1327,7 +1327,7 @@ TEST_F(StemOriginalTest, moveHotcueSlotKeepsEverythingButTheSlot) {
 }
 
 TEST_F(StemOriginalTest, bankTwoIsSharedHotcueSeventeenIsNot) {
-    // N2 (Andy 2026-12-08 12:32): hotcues 9-16 are shared too.
+    // N2 (Andy): hotcues 9-16 are shared too.
     m_pOriginal->createAndAddCue(mixxx::CueType::HotCue,
             8, // hotcue 9
             mixxx::audio::FramePos(44100),

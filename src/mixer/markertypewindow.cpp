@@ -179,7 +179,7 @@ bool MarkerTypeWindow::handleKey(int qtKey, Qt::KeyboardModifiers modifiers) {
         return false;
     case bg::TypeKeyResult::Typed:
     case bg::TypeKeyResult::Removed: {
-        // N4 (Andy 2026-12-08 12:40): the window stays open for more letters and
+        // N4 (Andy): the window stays open for more letters and
         // restarts its 3 s; the toast shows every type the cue has now.
         const QList<bg::MarkerKind> kinds = bg::markerKindsOf(pCue->getLabel());
         QStringList names;

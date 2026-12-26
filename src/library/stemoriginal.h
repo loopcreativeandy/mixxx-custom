@@ -183,7 +183,7 @@ bool copyKeyToCounterpart(Track& target, const Track& source);
 
 /// B3 (Andy 2026-12-06): hotcues 1-8 ("bank 1", his tagging cues incl. loops
 /// and the marker symbols in their labels) are ONE set per song, shared by the
-/// original and its stem file. N2 (Andy 2026-12-08 12:32, "let's sync all of
+/// original and its stem file. N2 (Andy, "let's sync all of
 /// it"): hotcues 9-16 (bank 2, where Ctrl+B's auto markers go) are shared too.
 /// The main cue, intro/outro and the grid stay per file.
 constexpr int kSharedHotcueCount = 16;

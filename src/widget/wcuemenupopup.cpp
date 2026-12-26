@@ -404,7 +404,7 @@ void WCueMenuPopup::slotMarkerClicked(int kind) {
         return;
     }
     const auto clicked = static_cast<mixxx::bargrid::MarkerKind>(kind);
-    // N4 (Andy 2026-12-08 12:40): the type buttons are on/off toggles - a cue can
+    // N4 (Andy): the type buttons are on/off toggles - a cue can
     // have several types. AUTO MARKERS (CP181): on an unchecked auto marker a lit
     // button confirms it (type kept, ◌ gone) instead of removing the type.
     if (mixxx::bargrid::isUnchecked(*m_pCue) &&
