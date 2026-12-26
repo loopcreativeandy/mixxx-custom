@@ -12,6 +12,7 @@
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "test/librarytest.h"
+#include "test/playerinfofortest.h"
 #include "track/track.h"
 
 namespace {
@@ -79,6 +80,7 @@ class StemSearchModeTest : public LibraryTest {
         return ids;
     }
 
+    PlayerInfoForTest m_playerInfo;
     ControlObject m_stemSearchMode;
     LibraryTableModel m_model;
     TrackPointer m_stemA;

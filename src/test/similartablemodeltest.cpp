@@ -8,6 +8,7 @@
 #include "library/trackmodel.h"
 #include "library/trackset/similar/similartablemodel.h"
 #include "test/librarytest.h"
+#include "test/playerinfofortest.h"
 #include "track/track.h"
 
 namespace {
@@ -42,6 +43,7 @@ class SimilarTableModelTest : public LibraryTest {
         return ids;
     }
 
+    PlayerInfoForTest m_playerInfo;
     SimilarTableModel m_model;
     TrackPointer m_trackA;
     TrackPointer m_trackB;

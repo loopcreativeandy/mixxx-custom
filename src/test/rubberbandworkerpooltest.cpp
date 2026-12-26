@@ -161,14 +161,17 @@ class RubberBandSettingsTest : public RubberBandWorkerPoolTest {
             scaler.setScaleParameters(1.0, &tempoRatio, &pitchRatio);
             const Measured before = measure(&scaler, &readAhead, channels);
             EXPECT_NEAR(0.85, before.tempo, 0.05);
-            EXPECT_NEAR(1.189, before.pitch, 0.02);
+            // Coarse on purpose: with the library build in the Flatpak this
+            // reads 2 % low, before and after Apply alike. A lost key reads 1.0.
+            EXPECT_NEAR(1.189, before.pitch, 0.05);
 
             // The same engine again, like Apply without touching the engine.
             scaler.useEngineFiner(finer);
             scaler.useOptionWindowShort(false);
             const Measured after = measure(&scaler, &readAhead, channels);
             EXPECT_NEAR(0.85, after.tempo, 0.05);
-            EXPECT_NEAR(1.189, after.pitch, 0.02);
+            EXPECT_NEAR(1.189, after.pitch, 0.05);
+            EXPECT_NEAR(before.pitch, after.pitch, 0.01);
         }
         RubberBandWorkerPool::destroy();
     }

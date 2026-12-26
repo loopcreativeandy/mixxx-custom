@@ -37,7 +37,6 @@ class RecordingManagerTest : public MixxxTest {
         }
         m_controls.push_back(std::make_unique<ControlObject>(
                 ConfigKey(QStringLiteral("[Controls]"), QStringLiteral("zouk_mode"))));
-        PlayerInfo::create();
         auto pChannelHandleFactory = std::make_shared<ChannelHandleFactory>();
         m_pEffectsManager = std::make_unique<EffectsManager>(config(), pChannelHandleFactory);
         m_pEngine = std::make_unique<EngineMixer>(config(),
@@ -47,6 +46,7 @@ class RecordingManagerTest : public MixxxTest {
                 true);
         ControlObject::set(ConfigKey(QStringLiteral("[App]"), QStringLiteral("samplerate")),
                 44100);
+        PlayerInfo::create(); // needs the crossfader of the engine
         m_pManager = std::make_unique<RecordingManager>(config(), m_pEngine.get());
     }
 

@@ -26,7 +26,8 @@ class TooltipModeTest : public MixxxTest {
             : m_context(config(), "test"),
               m_keyNotation(mixxx::library::prefs::kKeyNotationConfigKey),
               m_visualKey(ConfigKey("[Channel1]", "visual_key")),
-              m_fileKey(ConfigKey("[Channel1]", "file_key")) {
+              m_fileKey(ConfigKey("[Channel1]", "file_key")),
+              m_touchShift(ConfigKey("[Controls]", "touch_shift")) {
         m_visualKey.set(static_cast<double>(mixxx::track::io::key::A_MINOR));
         m_fileKey.set(static_cast<double>(mixxx::track::io::key::A_MINOR));
     }
@@ -40,6 +41,7 @@ class TooltipModeTest : public MixxxTest {
     ControlObject m_keyNotation;
     ControlObject m_visualKey;
     ControlObject m_fileKey;
+    ControlObject m_touchShift;
     QDomDocument m_doc;
 };
 

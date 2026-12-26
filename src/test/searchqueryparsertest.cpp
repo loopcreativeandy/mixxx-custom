@@ -1388,7 +1388,8 @@ TEST_F(SearchQueryParserTest, QuotedOrOperator) {
 // andy-custom CP131: cue rules for cue-based smart playlists.
 namespace {
 TrackPointer newCueRuleTrack(const QString& location) {
-    TrackPointer pTrack(Track::newDummy(location, TrackId()));
+    TrackPointer pTrack(Track::newDummy(
+            QDir::temp().filePath(location), TrackId()));
     pTrack->setAudioProperties(mixxx::audio::ChannelCount(2),
             mixxx::audio::SampleRate(44100),
             mixxx::audio::Bitrate(320),
@@ -1629,7 +1630,8 @@ TEST_F(SearchQueryParserTest, EnergyRange) {
     EXPECT_NE(nullptr, EnergyFilterNode::parse("5-7!"));
 
     auto newTrack = [](const QString& grouping) {
-        TrackPointer pTrack(Track::newDummy(QStringLiteral("e.mp3"), TrackId()));
+        TrackPointer pTrack(Track::newDummy(
+                QDir::temp().filePath(QStringLiteral("e.mp3")), TrackId()));
         pTrack->setGrouping(grouping);
         return pTrack;
     };

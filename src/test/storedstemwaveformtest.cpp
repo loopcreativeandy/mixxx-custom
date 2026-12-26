@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <QList>
+#include <algorithm>
 
 #include "analyzer/analyzertrack.h"
 #include "analyzer/analyzerwaveform.h"
@@ -107,8 +108,10 @@ class StoredStemWaveformTest : public LibraryTest {
         ASSERT_TRUE(analyzer.initialize(
                 AnalyzerTrack(m_pTrack), kSampleRate, kStemChannels, kFrames));
         std::vector<CSAMPLE> buffer(1024 * kStemChannels, 0.25f);
+        // The last block ends with the track, like the analyzer thread reads it.
         for (SINT done = 0; done < kFrames; done += 1024) {
-            analyzer.processSamples(buffer.data(), static_cast<SINT>(buffer.size()));
+            const SINT frames = std::min<SINT>(1024, kFrames - done);
+            EXPECT_TRUE(analyzer.processSamples(buffer.data(), frames * kStemChannels));
         }
         analyzer.storeResults(m_pTrack);
         analyzer.cleanup();

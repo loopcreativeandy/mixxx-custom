@@ -73,6 +73,7 @@ TEST_F(WindowSettingsTest, HotcueBankButtonHasATooltip) {
 
 // The button next to the search box, in both LateNight colour schemes.
 TEST_F(WindowSettingsTest, StemSearchModeButtonIsReadable) {
+    ControlObject touchShift(ConfigKey("[Controls]", "touch_shift"));
     SkinContext context(config(), "test");
     for (const QString& scheme : {QStringLiteral("palemoon"), QStringLiteral("classic")}) {
         QFile style(config()->getResourcePath() +

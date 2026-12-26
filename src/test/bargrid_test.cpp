@@ -1,5 +1,6 @@
 #include <cmath>
 #include <QSet>
+#include <QVariant>
 #include <gtest/gtest.h>
 
 #include <QCoreApplication>
@@ -36,7 +37,7 @@ double beatPos(long long index) {
 
 CuePointer cue(int hotcue, double frame, const QString& label = QString(),
         CueType type = CueType::HotCue) {
-    return CuePointer(new Cue(DbId(),
+    return CuePointer(new Cue(DbId(QVariant(1)),
             type,
             audio::FramePos(frame),
             type == CueType::Loop ? kBeatFrames * 4 : 0.0,

@@ -13,6 +13,7 @@
 #include "library/practiceplays.h"
 #include "library/trackset/unsynced/unsyncedtablemodel.h"
 #include "test/librarytest.h"
+#include "test/playerinfofortest.h"
 #include "track/track.h"
 
 namespace {
@@ -43,6 +44,7 @@ class LibraryListsTest : public LibraryTest {
         }
     }
 
+    PlayerInfoForTest m_playerInfo;
     int m_position = 0;
 };
 

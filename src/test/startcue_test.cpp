@@ -189,7 +189,7 @@ TEST(StartCueTest, UncheckedStartMarkerNeverSetsTheOne) {
     const BeatsPointer pBeats =
             Beats::fromConstTempo(kSampleRate, audio::FramePos(kStart), Bpm(120.0));
     const auto cue = [](int slot, double frame, const QString& label) {
-        return CuePointer(new Cue(DbId(),
+        return CuePointer(new Cue(DbId(QVariant(1)),
                 CueType::HotCue,
                 audio::FramePos(frame),
                 0.0,

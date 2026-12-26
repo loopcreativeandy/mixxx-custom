@@ -18,6 +18,7 @@
 #include "library/trackcollectionmanager.h"
 #include "sources/soundsourceproxy.h"
 #include "test/librarytest.h"
+#include "test/playerinfofortest.h"
 #include "track/bargrid.h"
 #include "track/beats.h"
 #include "track/cue.h"
@@ -680,6 +681,8 @@ TEST_F(StemOriginalTest, copiesDescriptiveMetadata) {
 /// Exercises the actual library lookup against a real (temporary) database.
 class StemOriginalDbTest : public LibraryTest {
   protected:
+    PlayerInfoForTest m_playerInfo;
+
     struct LibraryEntry {
         TrackId trackId;
         TrackPointer pTrack;
