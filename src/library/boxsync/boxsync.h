@@ -13,6 +13,7 @@
 #include <functional>
 
 #include "library/boxsync/incoming.h"
+#include "library/boxsync/replaced.h"
 #include "preferences/usersettings.h"
 #include "track/track_decl.h"
 
@@ -230,6 +231,9 @@ LaptopScan scanLaptopFiles(const QString& libraryRoot,
 ///    again next sync) downloads files that don't exist locally into library_root (never
 ///    overwrites: written as *.boxsync-part, renamed only if the size matches
 ///    and the target still doesn't exist),
+///  - CP232: songs whose audio was replaced on the box: asks "Replace / Keep mine / Not
+///    now" and swaps only after "Replace" (see replaced.h); "Keep mine" is remembered for
+///    that version in boxsync_state.json ("declined_versions"),
 ///  - CP136 (B6b): scans library_root (audio files only, nothing outside it),
 ///    asks the box which relpaths it lacks (POST /api/missing) and, after asking
 ///    ("N new files on this computer, X GB — Upload / Not now"), uploads them
@@ -299,6 +303,9 @@ class BoxSync : public QObject {
         Applying,
         AwaitingConsent, // tags done, new songs found — waiting for "Download"
         Downloading,
+        CheckingReplaced,      // CP232: is the file here an older version of the box's?
+        AwaitingReplaceChoice, // CP232: "Replace / Keep mine / Not now"
+        Replacing,
         CheckingUploads,       // scanning library_root + asking the box what it lacks
         AwaitingUploadConsent, // waiting for "Upload"
         Uploading,
@@ -377,6 +384,14 @@ class BoxSync : public QObject {
     void stopDownloads();
     /// A song that was offered but not loaded: re-sent (and offered) next sync.
     void leaveForNextSync(const Download& dl);
+    // CP232 (Andy): songs whose audio was replaced on the box, between downloads and uploads.
+    void startReplaceCheck();
+    void askToReplace(const QList<boxsync::ReplacedSong>& songs);
+    void keepMine(); // his no: never asked again for these versions
+    void replaceNext();
+    /// "Not now", stopped, failed, or on a deck: offered again next sync.
+    void leaveReplaceForNextSync(const boxsync::ReplacedSong& song);
+    bool isOnADeck(const QString& localPath) const;
     void acceptDownloads(); // also "Upload" in AwaitingUploadConsent
     void startUploadCheck();
     void uploadNext();
@@ -492,6 +507,17 @@ class BoxSync : public QObject {
     int m_declinedDownloads;
     bool m_downloadsStopped = false;
     QSet<QString> m_notLoadedPaths; // offered by the box, not loaded this sync
+    // CP232 replaced songs
+    bool m_nothingFromBox = false; // "Not now" on the pull question
+    boxsync::DeclinedVersions m_declinedVersions; // kept in boxsync_state.json
+    QList<boxsync::ReplacedSong> m_replaces;
+    int m_replaceIndex = 0;
+    int m_replaced = 0;
+    int m_replacesKept = 0;           // "Keep mine"
+    int m_replacesLater = 0;          // "Not now" / stopped
+    int m_failedReplaces = 0;
+    QStringList m_replacesOnDeck;     // names
+    QStringList m_replacesOtherRate;  // names
     QList<Upload> m_uploads;
     int m_uploadIndex;
     QPointer<QNetworkReply> m_pUploadReply;
@@ -536,6 +562,7 @@ class BoxSync : public QObject {
     QPointer<QPushButton> m_pRetryButton;
     QPointer<QPushButton> m_pDownloadButton;
     QPointer<QPushButton> m_pStopButton; // while songs download
+    QPointer<QPushButton> m_pKeepButton; // CP232: "Keep mine"
     QPointer<QCheckBox> m_pPullTagsCheck;
     QPointer<QCheckBox> m_pPullFilesCheck;
     QPointer<QCheckBox> m_pControllerCheck; // CP196: "Install controller vNN + reload"

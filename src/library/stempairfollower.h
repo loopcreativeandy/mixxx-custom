@@ -47,6 +47,8 @@ bool storeOffset(const QSqlDatabase& db,
         TrackId originalId,
         double seconds,
         double correlation);
+/// CP232: the audio of one half was replaced, so the delay is measured again.
+void forgetOffset(const QSqlDatabase& db, TrackId trackId);
 
 /// What a track looked like the last time the follower saw it.
 struct Snapshot {

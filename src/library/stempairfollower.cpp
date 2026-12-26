@@ -94,6 +94,20 @@ bool storeOffset(const QSqlDatabase& db,
     return true;
 }
 
+void forgetOffset(const QSqlDatabase& db, TrackId trackId) {
+    if (!ensureOffsetTable(db)) {
+        return;
+    }
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+            "DELETE FROM andy_stem_offset WHERE stem_id = ? OR original_id = ?"));
+    query.addBindValue(trackId.toVariant());
+    query.addBindValue(trackId.toVariant());
+    if (!query.exec()) {
+        kLogger.warning() << "could not forget the stem offset:" << query.lastError().text();
+    }
+}
+
 Snapshot snapshotOf(const Track& track) {
     return Snapshot{track.getBeats(), track.getKeys().getGlobalKey(), track.getBpm()};
 }

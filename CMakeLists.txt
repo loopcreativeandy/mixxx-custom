@@ -1420,6 +1420,7 @@ add_library(
   src/library/settracklist.cpp
   src/library/boxsync/boxsync.cpp
   src/library/boxsync/incoming.cpp
+  src/library/boxsync/replaced.cpp
   src/library/settracklistwatcher.cpp
   src/library/stemaudioalign.cpp
   src/library/startcue.cpp

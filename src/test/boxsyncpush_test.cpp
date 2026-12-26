@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QNetworkReply>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QUrlQuery>
 #include <QTcpServer>
@@ -21,7 +22,10 @@
 #include "library/boxsync/boxsync.h"
 #include "controllers/defs_controllers.h"
 #include "library/boxsync/incoming.h"
+#include "library/boxsync/replaced.h"
+#include "library/dao/analysisdao.h"
 #include "library/dao/playlistdao.h"
+#include "library/stempairfollower.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
 #include "sources/metadatasourcetaglib.h"
@@ -1746,6 +1750,312 @@ TEST_F(BoxSyncPushFlowTest, RatingLogsAndSmartPlaylistsAreBackedUp) {
     EXPECT_EQ((QStringList{QStringLiteral("name=andys_smart_playlists.ini [A]\nquery=x\n"),
                       QStringLiteral("name=live_sessions/261224_two.jsonl new\n")}),
             sent);
+}
+
+// ---------- CP232 songs whose audio was replaced on the box ----------
+
+const QByteArray kOldAudio = QByteArrayLiteral(
+        "33b8ec644369b32cca04cb4e36ae93f6a5b7ece9fdef9be5fee34cc1b4ad430a"); // artist.mp3
+const QByteArray kNewAudio = QByteArrayLiteral(
+        "85fd6c3491cd45500395e15e753fa27f9025938f34dc38b99a97bde2c8c7b84a"); // …-vbr.mp3
+
+QString id3TestFile(const QString& name) {
+    return MixxxTest::getOrInitTestDir().filePath(QStringLiteral("id3-test-data/") + name);
+}
+
+/// The box's own numbers (music-tools/tagdb/tagdb.py audio_hash) for Mixxx's test files.
+TEST(BoxSyncReplacedTest, AudioHashIsTheSameAsOnTheBox) {
+    const auto hashOf = [](const QString& name) {
+        return QString::fromLatin1(boxsync::audioHash(id3TestFile(name)));
+    };
+    const QString cover = QStringLiteral("cover-test-øé~ł€˚");
+    EXPECT_EQ(QString::fromLatin1(kOldAudio), hashOf(QStringLiteral("artist.mp3")));    // ID3v1
+    EXPECT_EQ(QString::fromLatin1(kOldAudio), hashOf(QStringLiteral("TOAL_TPE2.mp3"))); // ID3v2
+    EXPECT_EQ(QString::fromLatin1(kNewAudio), hashOf(cover + QStringLiteral("-vbr.mp3")));
+    EXPECT_EQ(QStringLiteral("c0e3b177bb4f905abc1f2e4cea4705ce4292951a13cdb385197fc1f8b267d81f"),
+            hashOf(cover + QStringLiteral(".flac")));
+    EXPECT_EQ(QStringLiteral("60ccdbe0cdcdc7a62727fad98874e6bd73ebcff69dfa4c77e61cb9f3837022d0"),
+            hashOf(cover + QStringLiteral("-ffmpeg-aac.m4a")));
+    EXPECT_TRUE(boxsync::audioHash(QStringLiteral("/nowhere/x.mp3")).isEmpty());
+
+    // an APE block at the end doesn't count either
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("ape.mp3.boxsync-part"));
+    ASSERT_TRUE(QFile::copy(id3TestFile(QStringLiteral("empty.mp3")), path));
+    QFile file(path);
+    ASSERT_TRUE(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+    ASSERT_TRUE(file.open(QIODevice::Append));
+    file.write(QByteArray("0123456789") + QByteArray("APETAGEX") +
+            QByteArray("\xd0\x07\x00\x00", 4) + QByteArray("\x2a\x00\x00\x00", 4) + // 10 + 32
+            QByteArray(16, '\0'));
+    file.close();
+    EXPECT_EQ(kOldAudio, boxsync::audioHash(path, QStringLiteral("mp3")));
+}
+
+class BoxSyncReplacedFlowTest : public BoxSyncPushFlowTest {
+  protected:
+    void SetUp() override {
+        BoxSyncPushFlowTest::SetUp();
+        // the box's version of song A: other audio, its own tags and gain
+        m_newFile = getTestDataDir().filePath(QStringLiteral("new.mp3"));
+        mixxxtest::copyFile(id3TestFile(QStringLiteral("cover-test-øé~ł€˚-vbr.mp3")), m_newFile);
+        mixxx::TrackMetadata metadata;
+        metadata.refTrackInfo().setTitle(QStringLiteral("Title"));
+        metadata.refTrackInfo().setComment(QStringLiteral("Fusion!, Box!"));
+        metadata.refTrackInfo().setReplayGain(mixxx::ReplayGain(0.5, CSAMPLE(0.9)));
+        ASSERT_EQ(mixxx::MetadataSource::ExportResult::Succeeded,
+                mixxx::MetadataSourceTagLib(m_newFile, QStringLiteral("mp3"))
+                        .exportTrackMetadata(metadata)
+                        .first);
+        ASSERT_EQ(kNewAudio, boxsync::audioHash(m_newFile));
+        QFile file(m_newFile);
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        m_newBytes = file.readAll();
+        m_served = m_newBytes;
+        m_boxFile = QJsonObject{{"id", 70},
+                {"relpath", "2026/a.mp3"},
+                {"missing", 0},
+                {"size", m_newBytes.size()},
+                {"audio_hash", QString::fromLatin1(kNewAudio)},
+                {"old_hashes", QJsonArray{QString::fromLatin1(kOldAudio)}},
+                {"seconds", 0.1},
+                {"samplerate", 44100}};
+    }
+
+    /// The real rule of the box: only songs newer than what this computer has.
+    FakeBox::Handler handler() {
+        return [this](const Request& r) -> QPair<int, QJsonObject> {
+            if (r.path == QStringLiteral("/api/changes")) {
+                const qint64 since =
+                        QUrlQuery(r.query).queryItemValue(QStringLiteral("since")).toLongLong();
+                QJsonArray songs;
+                if (since < m_rev) {
+                    songs << QJsonObject{{"id", 7},
+                            {"rev", m_rev},
+                            {"artist", "Artist A"},
+                            {"title", "Title A"},
+                            {"comment", "Fusion!"},
+                            {"files", QJsonArray{m_boxFile}}};
+                }
+                return {200, QJsonObject{{"rev", m_rev}, {"songs", songs}, {"more", false}}};
+            }
+            if (r.path == QStringLiteral("/api/file/70")) {
+                return {200, QJsonObject{{"__raw", QString::fromLatin1(m_served.toBase64())}}};
+            }
+            return defaultAnswer(r);
+        };
+    }
+
+    /// One sync, answering the replace question with `button`. Empty = there must be none.
+    void syncAndAnswer(const QString& button, const TrackPointerList& onDecks = {}) {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.setLoadedTracksProvider([onDecks] { return onDecks; });
+        sync.start();
+        if (!button.isEmpty()) {
+            QPushButton* pButton = waitForButton(button);
+            ASSERT_NE(nullptr, pButton);
+            EXPECT_TRUE(boxAudioAt(m_pathA) == kOldAudio); // nothing before his answer
+            m_question = dialogText();
+            const auto topLevels = QApplication::topLevelWidgets();
+            for (QWidget* pTop : topLevels) {
+                const auto lists = pTop->findChildren<QPlainTextEdit*>();
+                for (QPlainTextEdit* pList : lists) {
+                    EXPECT_TRUE(pList->isVisible());
+                    m_question += pList->toPlainText();
+                }
+            }
+            pButton->click();
+        }
+        ASSERT_TRUE(waitForEnd());
+        EXPECT_EQ(nullptr, visibleButton(QStringLiteral("Replace")));
+        m_summary = dialogText();
+        EXPECT_TRUE(QDir(m_root.filePath(QStringLiteral("2026")))
+                            .entryList({QStringLiteral("*.boxsync-*")}, QDir::Files)
+                            .isEmpty());
+    }
+
+    static QByteArray boxAudioAt(const QString& path) {
+        return boxsync::audioHash(path);
+    }
+
+    QString m_newFile;
+    QByteArray m_newBytes;
+    QByteArray m_served; // what /api/file answers
+    QJsonObject m_boxFile;
+    qint64 m_rev = 5;
+    QString m_question;
+    QString m_summary;
+};
+
+// Andy: Mixxx offers the new version when a song's audio was replaced on the box, and swaps
+// it only after his yes. Hotcues, loops, beat grid, playlists and play count stay; waveform
+// and gain are new.
+TEST_F(BoxSyncReplacedFlowTest, ReplaceSwapsTheAudioAndKeepsHisWork) {
+    const auto pBeats = mixxx::Beats::fromConstTempo(
+            m_trackA->getSampleRate(), mixxx::audio::FramePos(100), mixxx::Bpm(93));
+    ASSERT_TRUE(m_trackA->trySetBeats(pBeats));
+    m_trackA->createAndAddCue(mixxx::CueType::HotCue,
+            2,
+            mixxx::audio::FramePos(1000),
+            mixxx::audio::kInvalidFramePos);
+    m_trackA->createAndAddCue(mixxx::CueType::Loop,
+            3,
+            mixxx::audio::FramePos(2000),
+            mixxx::audio::FramePos(3000));
+    m_trackA->setReplayGain(mixxx::ReplayGain(2.0, CSAMPLE(0.5)));
+    m_trackA->setPlayCounter(PlayCounter(4));
+    trackCollectionManager()->saveTrack(m_trackA);
+    const TrackId id = m_trackA->getId();
+    PlaylistDAO& playlists = internalCollection()->getPlaylistDAO();
+    const int playlist = playlists.createPlaylist(QStringLiteral("Set"));
+    ASSERT_TRUE(playlists.appendTrackToPlaylist(id, playlist));
+    AnalysisDao& analyses = internalCollection()->getAnalysisDAO();
+    AnalysisDao::AnalysisInfo waveform;
+    waveform.trackId = id;
+    waveform.type = AnalysisDao::TYPE_WAVEFORM;
+    waveform.data = QByteArray("old waveform");
+    ASSERT_TRUE(analyses.saveAnalysis(&waveform));
+    const QSqlDatabase db = internalCollection()->database();
+    ASSERT_TRUE(mixxx::stempair::ensureOffsetTable(db));
+    ASSERT_TRUE(mixxx::stempair::storeOffset(db, m_trackB->getId(), id, 0.02, 0.9));
+
+    FakeBox box(handler());
+    writeConfig(box);
+    writeFileTags(m_pathA, QStringLiteral("Fusion!"), QString());
+    syncAndAnswer(QStringLiteral("Replace"));
+
+    EXPECT_TRUE(m_question.contains(QStringLiteral("Artist A - Title A"))) << m_question.toStdString();
+    EXPECT_FALSE(m_question.contains(QStringLiteral("cues may be off")));
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("1 song(s) replaced"))) << m_summary.toStdString();
+    QFile file(m_pathA);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(m_newBytes == file.readAll());
+    EXPECT_EQ(5, savedLastRev());
+    // his work, read back from the database
+    m_trackA.reset();
+    const TrackPointer pTrack = trackCollectionManager()->getTrackById(id);
+    ASSERT_TRUE(pTrack);
+    EXPECT_EQ(m_pathA, pTrack->getLocation());
+    const CuePointer pHotcue = pTrack->findHotcueByIndex(2);
+    ASSERT_TRUE(pHotcue);
+    EXPECT_EQ(mixxx::audio::FramePos(1000), pHotcue->getPosition());
+    const CuePointer pLoop = pTrack->findHotcueByIndex(3);
+    ASSERT_TRUE(pLoop);
+    EXPECT_EQ(mixxx::audio::FramePos(3000), pLoop->getEndPosition());
+    ASSERT_TRUE(pTrack->getBeats());
+    EXPECT_EQ(pBeats->toByteArray(), pTrack->getBeats()->toByteArray());
+    EXPECT_EQ(4, pTrack->getTimesPlayed());
+    EXPECT_EQ(QStringLiteral("Fusion!"), pTrack->getComment());
+    EXPECT_TRUE(playlists.isTrackInPlaylist(id, playlist));
+    // what belongs to the old audio is gone
+    EXPECT_NEAR(0.5, pTrack->getReplayGain().getRatio(), 0.001);
+    EXPECT_TRUE(analyses.getAnalysesForTrack(id).isEmpty());
+    EXPECT_FALSE(mixxx::stempair::cachedOffset(db, m_trackB->getId(), id).has_value());
+
+    // next sync: nothing to replace, and the new file's tags are not taken for his edits
+    m_rev = 6;
+    syncAndAnswer(QString());
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/edits")));
+    EXPECT_EQ(1, box.paths().count(QStringLiteral("/api/file/70")));
+}
+
+// Andy: his no is remembered and not asked again for that version.
+TEST_F(BoxSyncReplacedFlowTest, KeepMineIsRememberedForThatVersion) {
+    FakeBox box(handler());
+    writeConfig(box);
+    syncAndAnswer(QStringLiteral("Keep mine"));
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("keep your version")));
+    EXPECT_EQ(5, savedLastRev());
+    m_rev = 6; // e.g. a tag of the song changed on the box
+    syncAndAnswer(QString());
+    EXPECT_EQ(kOldAudio, boxAudioAt(m_pathA));
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+    // yet another version on the box: asked again
+    m_rev = 7;
+    m_boxFile.insert(QStringLiteral("audio_hash"), QString(64, QChar('a')));
+    syncAndAnswer(QStringLiteral("Keep mine"));
+}
+
+TEST_F(BoxSyncReplacedFlowTest, NotNowAsksAgainNextSync) {
+    FakeBox box(handler());
+    writeConfig(box);
+    syncAndAnswer(QStringLiteral("Not now"));
+    EXPECT_EQ(kOldAudio, boxAudioAt(m_pathA));
+    EXPECT_EQ(4, savedLastRev());
+    syncAndAnswer(QStringLiteral("Replace"));
+    EXPECT_EQ(kNewAudio, boxAudioAt(m_pathA));
+}
+
+// Never under a song he has loaded.
+TEST_F(BoxSyncReplacedFlowTest, SongOnADeckIsLeftAloneUntilNextSync) {
+    FakeBox box(handler());
+    writeConfig(box);
+    syncAndAnswer(QStringLiteral("Replace"), {m_trackA});
+    EXPECT_EQ(kOldAudio, boxAudioAt(m_pathA));
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("on a deck"))) << m_summary.toStdString();
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+    EXPECT_EQ(4, savedLastRev());
+    syncAndAnswer(QStringLiteral("Replace"));
+    EXPECT_EQ(kNewAudio, boxAudioAt(m_pathA));
+}
+
+// A failed or cut-off download leaves the old file as it is.
+TEST_F(BoxSyncReplacedFlowTest, BrokenDownloadLeavesTheOldFile) {
+    m_trackA->setReplayGain(mixxx::ReplayGain(2.0, CSAMPLE(0.5)));
+    trackCollectionManager()->saveTrack(m_trackA);
+    FakeBox box(handler());
+    writeConfig(box);
+    m_served = m_newBytes.left(m_newBytes.size() / 2);
+    syncAndAnswer(QStringLiteral("Replace"));
+    EXPECT_EQ(kOldAudio, boxAudioAt(m_pathA));
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("could NOT be replaced"))) << m_summary.toStdString();
+    EXPECT_NEAR(2.0, m_trackA->getReplayGain().getRatio(), 0.001);
+    EXPECT_EQ(4, savedLastRev());
+    m_served = m_newBytes;
+    syncAndAnswer(QStringLiteral("Replace"));
+    EXPECT_EQ(kNewAudio, boxAudioAt(m_pathA));
+}
+
+// Another length: the question says so. Another sample rate: every cue would be off.
+TEST_F(BoxSyncReplacedFlowTest, OtherLengthIsSaidOtherSampleRateIsNotOffered) {
+    FakeBox box(handler());
+    writeConfig(box);
+    m_boxFile.insert(QStringLiteral("seconds"), 2.6);
+    syncAndAnswer(QStringLiteral("Not now"));
+    EXPECT_TRUE(m_question.contains(QStringLiteral("2.5 s longer, cues may be off")))
+            << m_question.toStdString();
+    m_boxFile.insert(QStringLiteral("samplerate"), 48000);
+    syncAndAnswer(QString());
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("another sample rate"))) << m_summary.toStdString();
+    EXPECT_EQ(kOldAudio, boxAudioAt(m_pathA));
+    EXPECT_EQ(5, savedLastRev());
+}
+
+// Audio here that the box never had is his own: no question. Same with an older box server.
+TEST_F(BoxSyncReplacedFlowTest, OnlyAnEarlierBoxVersionIsOffered) {
+    FakeBox box(handler());
+    writeConfig(box);
+    m_boxFile.insert(QStringLiteral("old_hashes"), QJsonArray{QString(64, QChar('b'))});
+    syncAndAnswer(QString());
+    m_rev = 6;
+    m_boxFile.remove(QStringLiteral("old_hashes"));
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pLoad = waitForButton(QStringLiteral("Load")); // = an ordinary change
+    ASSERT_NE(nullptr, pLoad);
+    pLoad->click();
+    ASSERT_TRUE(waitForEnd());
+    EXPECT_EQ(kOldAudio, boxAudioAt(m_pathA));
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+}
+
+// Mixxx closed between the two renames: the old file comes back.
+TEST_F(BoxSyncReplacedFlowTest, InterruptedSwapPutsTheOldFileBack) {
+    const QString aside = m_pathA + QStringLiteral(".boxsync-old");
+    ASSERT_TRUE(QFile::rename(m_pathA, aside));
+    boxsync::recoverOldFile(m_pathA);
+    EXPECT_EQ(kOldAudio, boxAudioAt(m_pathA));
+    EXPECT_FALSE(QFile::exists(aside));
 }
 
 } // namespace

@@ -278,6 +278,7 @@ bool BoxSync::loadConfig() {
 void BoxSync::loadState() {
     m_lastRev = 0;
     m_ownRevs.clear();
+    m_declinedVersions.clear();
     QFile file(statePath(m_pConfig));
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
@@ -285,6 +286,11 @@ void BoxSync::loadState() {
         const auto ownRevs = state.value(QStringLiteral("own_revs")).toArray();
         for (const auto& rev : ownRevs) {
             m_ownRevs.insert(rev.toInteger());
+        }
+        const QJsonObject declined =
+                state.value(QStringLiteral("declined_versions")).toObject();
+        for (auto it = declined.constBegin(); it != declined.constEnd(); ++it) {
+            m_declinedVersions.insert(it.key(), it.value().toString());
         }
     }
 }
@@ -311,6 +317,12 @@ void BoxSync::saveState(qint64 lastRev) {
         ownArray.append(rev);
     }
     obj.insert(QStringLiteral("own_revs"), ownArray);
+    // CP232: box versions he said no to, one per file.
+    QJsonObject declined;
+    for (auto it = m_declinedVersions.constBegin(); it != m_declinedVersions.constEnd(); ++it) {
+        declined.insert(it.key(), it.value());
+    }
+    obj.insert(QStringLiteral("declined_versions"), declined);
     file.write(QJsonDocument(obj).toJson());
 }
 
@@ -834,7 +846,8 @@ void BoxSync::start() {
     if (m_state == State::Connecting || m_state == State::Pushing ||
             m_state == State::AwaitingPullChoice || m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
-            m_state == State::AwaitingConsent || m_state == State::CheckingUploads ||
+            m_state == State::CheckingReplaced || m_state == State::AwaitingReplaceChoice ||
+            m_state == State::Replacing || m_state == State::AwaitingConsent || m_state == State::CheckingUploads ||
             m_state == State::AwaitingUploadConsent || m_state == State::Uploading ||
             m_state == State::SideFiles || m_state == State::BackingUp) {
         showDialog();
@@ -858,6 +871,15 @@ void BoxSync::start() {
     m_declinedDownloads = 0;
     m_downloadsStopped = false;
     m_notLoadedPaths.clear();
+    m_nothingFromBox = false;
+    m_replaces.clear();
+    m_replaceIndex = 0;
+    m_replaced = 0;
+    m_replacesKept = 0;
+    m_replacesLater = 0;
+    m_failedReplaces = 0;
+    m_replacesOnDeck.clear();
+    m_replacesOtherRate.clear();
     m_uploads.clear();
     m_uploadIndex = 0;
     m_uploaded = 0;
@@ -1885,6 +1907,7 @@ void BoxSync::planPull() {
     for (const QJsonObject& song : std::as_const(m_songs)) {
         const qint64 songRev = song.value(QStringLiteral("rev")).toInteger();
         bool hasLocal = false;
+        bool replaced = false; // CP232: has a question of its own (startReplaceCheck)
         QString firstLocalPath;
         const auto files = song.value(QStringLiteral("files")).toArray();
         for (const auto& fileValue : files) {
@@ -1899,8 +1922,11 @@ void BoxSync::planPull() {
                 kLogger.warning() << "ignoring unsafe path from the box:" << relpath;
                 continue;
             }
+            boxsync::recoverOldFile(localPath); // CP232: a swap Mixxx never finished
             if (QFileInfo::exists(localPath)) {
                 hasLocal = true;
+                replaced = replaced ||
+                        !file.value(QStringLiteral("old_hashes")).toArray().isEmpty();
                 if (firstLocalPath.isEmpty()) {
                     firstLocalPath = localPath;
                 }
@@ -1931,6 +1957,9 @@ void BoxSync::planPull() {
             ++m_echoSongs;
             continue;
         }
+        if (replaced && !boxTagsWouldChangeLocal(song)) {
+            continue; // only its audio changed, no tags to load
+        }
         ++m_pullTagSongs;
         m_pullTagNames << boxSongName(song, firstLocalPath);
     }
@@ -1938,7 +1967,7 @@ void BoxSync::planPull() {
         kLogger.info() << m_echoSongs << "own edit(s) came back from the box, not offered";
     }
     if (m_pullTagSongs == 0 && m_downloads.isEmpty() && !m_controllerOffer) {
-        startUploadCheck(); // nothing new on the box (or only our own edits): no question
+        startReplaceCheck(); // nothing new on the box (or only our own edits): no question
         return;
     }
     qint64 totalBytes = 0;
@@ -2096,7 +2125,7 @@ void BoxSync::applyBatch() {
         return;
     }
     if (m_downloads.isEmpty()) {
-        startUploadCheck();
+        startReplaceCheck();
         return;
     }
     setState(State::Downloading, tr("Downloading new songs…"));
@@ -2134,8 +2163,14 @@ void BoxSync::acceptDownloads() {
             downloadNext();
         } else {
             m_pullDeclined = true;
-            startUploadCheck();
+            startReplaceCheck();
         }
+        return;
+    }
+    if (m_state == State::AwaitingReplaceChoice) {
+        m_downloadsStopped = false; // (stopping the new songs doesn't stop these)
+        setState(State::Replacing, tr("Replacing songs with the box version…"));
+        replaceNext();
         return;
     }
     if (m_state == State::AwaitingUploadConsent) {
@@ -2154,6 +2189,7 @@ void BoxSync::onSecondaryButton() {
     if (m_state == State::AwaitingPullChoice) {
         // "Not now": nothing from the box this time - tags and songs asked again next sync.
         m_installController = false; // CP196: the controller is offered again too
+        m_nothingFromBox = true;     // CP232: replaced songs are asked again as well
         m_pullTags = false;
         m_pullDeclined = true;
         m_declinedDownloads = static_cast<int>(m_downloads.size());
@@ -2161,7 +2197,7 @@ void BoxSync::onSecondaryButton() {
             leaveForNextSync(dl);
         }
         m_downloads.clear();
-        startUploadCheck();
+        startReplaceCheck();
         return; // the dialog stays: the upload question may follow
     }
     if (m_state == State::AwaitingConsent) {
@@ -2171,6 +2207,16 @@ void BoxSync::onSecondaryButton() {
             leaveForNextSync(dl);
         }
         m_downloads.clear();
+        startReplaceCheck();
+        return; // the dialog stays: the upload question may follow
+    }
+    if (m_state == State::AwaitingReplaceChoice) {
+        // "Not now": his files stay, asked again next sync ("Keep mine" = never again)
+        m_replacesLater = static_cast<int>(m_replaces.size());
+        for (const auto& song : std::as_const(m_replaces)) {
+            leaveReplaceForNextSync(song);
+        }
+        m_replaces.clear();
         startUploadCheck();
         return; // the dialog stays: the upload question may follow
     }
@@ -2191,11 +2237,16 @@ void BoxSync::leaveForNextSync(const Download& dl) {
 }
 
 void BoxSync::stopDownloads() {
-    if (m_state != State::Downloading || m_downloadsStopped) {
+    if ((m_state != State::Downloading && m_state != State::Replacing) || m_downloadsStopped) {
         return;
     }
-    kLogger.info() << "downloads stopped at song" << m_downloadIndex + 1 << "of"
-                   << m_downloads.size();
+    if (m_state == State::Replacing) {
+        kLogger.info() << "replacing stopped at song" << m_replaceIndex + 1 << "of"
+                       << m_replaces.size();
+    } else {
+        kLogger.info() << "downloads stopped at song" << m_downloadIndex + 1 << "of"
+                       << m_downloads.size();
+    }
     m_downloadsStopped = true;
     if (m_pDownloadReply && m_pDownloadReply->isRunning()) {
         m_pDownloadReply->abort(); // its finished handler goes on with downloadNext()
@@ -2210,7 +2261,7 @@ void BoxSync::downloadNext() {
         }
     }
     if (m_downloadIndex >= m_downloads.size()) {
-        startUploadCheck();
+        startReplaceCheck();
         return;
     }
     const Download& dl = m_downloads.at(m_downloadIndex);
@@ -2279,6 +2330,209 @@ void BoxSync::downloadNext() {
         ++m_downloadIndex;
         updateUi();
         downloadNext();
+    });
+}
+
+// ---------- CP232 songs whose audio was replaced on the box ----------
+
+void BoxSync::startReplaceCheck() {
+    const QList<boxsync::ReplacedSong> candidates = m_nothingFromBox
+            ? QList<boxsync::ReplacedSong>()
+            : boxsync::replacedCandidates(m_songs, m_libraryRoot, m_declinedVersions);
+    if (candidates.isEmpty()) {
+        startUploadCheck();
+        return;
+    }
+    setState(State::CheckingReplaced, tr("Comparing songs that were replaced on the box…"));
+    auto* pWatcher = new QFutureWatcher<QList<boxsync::ReplacedSong>>(this);
+    connect(pWatcher,
+            &QFutureWatcher<QList<boxsync::ReplacedSong>>::finished,
+            this,
+            [this, pWatcher] {
+                pWatcher->deleteLater();
+                askToReplace(pWatcher->result());
+            });
+    pWatcher->setFuture(QtConcurrent::run([candidates] {
+        return boxsync::olderVersionsHere(candidates);
+    }));
+}
+
+void BoxSync::askToReplace(const QList<boxsync::ReplacedSong>& songs) {
+    QStringList lines;
+    qint64 totalBytes = 0;
+    int otherLength = 0;
+    for (const auto& song : songs) {
+        if (song.otherSampleRate) {
+            // cues and beats are stored in samples: they would all sit at a wrong place
+            m_replacesOtherRate << song.name;
+            continue;
+        }
+        m_replaces.append(song);
+        totalBytes += std::max<qint64>(song.size, 0);
+        QString line = QStringLiteral("%1   (%2, %3 MB)")
+                               .arg(song.name,
+                                       QFileInfo(song.localPath).suffix(),
+                                       QString::number(std::max<qint64>(song.size, 0) / 1048576.0,
+                                               'f',
+                                               1));
+        if (song.otherLength) {
+            ++otherLength;
+            const QString seconds = QString::number(std::abs(song.secondsLonger), 'f', 1);
+            line += QStringLiteral("   ⚠ ") +
+                    (song.secondsLonger > 0 ? tr("%1 s longer, cues may be off").arg(seconds)
+                                            : tr("%1 s shorter, cues may be off").arg(seconds));
+        }
+        lines << line;
+    }
+    if (m_replaces.isEmpty()) {
+        startUploadCheck();
+        return;
+    }
+    lines.sort(Qt::CaseInsensitive);
+    QString message = tr("%n song(s) on this computer have a newer version on the box, %1 GB in "
+                         "total. Replace your files with it? Cues, loops, beat grid, playlists "
+                         "and play count stay.",
+            "",
+            static_cast<int>(m_replaces.size()))
+                              .arg(totalBytes / 1073741824.0, 0, 'f', 2);
+    if (otherLength > 0) {
+        message += QChar('\n') +
+                tr("⚠ %n of them with another length: the cues there may be off.", "", otherLength);
+    }
+    ensureDialog();
+    m_pSongsList->setPlainText(lines.join(QChar('\n')));
+    m_pSongsList->setVisible(true);
+    m_pSongsButton->setText(tr("Hide songs"));
+    kLogger.info() << m_replaces.size() << "songs were replaced on the box," << totalBytes
+                   << "bytes — asking";
+    setState(State::AwaitingReplaceChoice, message);
+    showDialog();
+}
+
+void BoxSync::keepMine() {
+    if (m_state != State::AwaitingReplaceChoice) {
+        return;
+    }
+    for (const auto& song : std::as_const(m_replaces)) {
+        m_declinedVersions.insert(song.relpath, QString::fromLatin1(song.newHash));
+    }
+    m_replacesKept = static_cast<int>(m_replaces.size());
+    m_replaces.clear();
+    startUploadCheck();
+}
+
+void BoxSync::leaveReplaceForNextSync(const boxsync::ReplacedSong& song) {
+    m_minFailedRev = std::min(m_minFailedRev, song.songRev);
+}
+
+bool BoxSync::isOnADeck(const QString& localPath) const {
+    if (!m_loadedTracksProvider) {
+        return false;
+    }
+    const TrackPointerList tracks = m_loadedTracksProvider();
+    const QString key = pendingKey(localPath);
+    return std::any_of(tracks.cbegin(), tracks.cend(), [&key](const TrackPointer& pTrack) {
+        return pTrack && pendingKey(pTrack->getLocation()) == key;
+    });
+}
+
+void BoxSync::replaceNext() {
+    if (m_downloadsStopped) {
+        for (; m_replaceIndex < m_replaces.size(); ++m_replaceIndex) {
+            ++m_replacesLater;
+            leaveReplaceForNextSync(m_replaces.at(m_replaceIndex));
+        }
+    }
+    if (m_replaceIndex >= m_replaces.size()) {
+        startUploadCheck();
+        return;
+    }
+    const boxsync::ReplacedSong& song = m_replaces.at(m_replaceIndex);
+    const auto skip = [this] {
+        leaveReplaceForNextSync(m_replaces.at(m_replaceIndex));
+        ++m_replaceIndex;
+        QTimer::singleShot(0, this, &BoxSync::replaceNext);
+    };
+    if (isOnADeck(song.localPath)) {
+        m_replacesOnDeck << song.name;
+        skip();
+        return;
+    }
+    m_pDownloadFile = new QFile(song.localPath + kPartSuffix);
+    if (!m_pDownloadFile->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        kLogger.warning() << "cannot write" << m_pDownloadFile->fileName();
+        delete m_pDownloadFile;
+        m_pDownloadFile = nullptr;
+        ++m_failedReplaces;
+        skip();
+        return;
+    }
+    QNetworkRequest request(
+            QUrl(m_baseUrl + QStringLiteral("/api/file/") + QString::number(song.fileId)));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setTransferTimeout(kStallTimeoutMs);
+    m_pDownloadReply = m_pNetwork->get(request);
+    QNetworkReply* pReply = m_pDownloadReply;
+    connect(pReply, &QNetworkReply::readyRead, this, [this, pReply] {
+        if (m_pDownloadFile) {
+            m_pDownloadFile->write(pReply->readAll());
+        }
+    });
+    connect(pReply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
+        if (m_pDetailLabel && total > 0) {
+            m_pDetailLabel->setText(tr("Song %1 of %2 — %3 of %4 MB")
+                            .arg(m_replaceIndex + 1)
+                            .arg(m_replaces.size())
+                            .arg(received / 1048576.0, 0, 'f', 1)
+                            .arg(total / 1048576.0, 0, 'f', 1));
+        }
+    });
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply] {
+        pReply->deleteLater();
+        const boxsync::ReplacedSong song = m_replaces.at(m_replaceIndex);
+        m_pDownloadFile->write(pReply->readAll());
+        m_pDownloadFile->close();
+        const QString part = m_pDownloadFile->fileName();
+        delete m_pDownloadFile;
+        m_pDownloadFile = nullptr;
+        QString problem;
+        if (pReply->error() != QNetworkReply::NoError) {
+            problem = pReply->errorString();
+        } else if (isOnADeck(song.localPath)) { // loaded while it was downloading
+            m_replacesOnDeck << song.name;
+        } else if (boxsync::swapAudioFile(part, song.localPath, song.newHash, &problem)) {
+            ++m_replaced;
+            const TrackPointer pTrack = m_pTrackCollectionManager->getTrackByRef(
+                    TrackRef::fromFilePath(song.localPath));
+            if (pTrack) {
+                auto* pCollection = m_pTrackCollectionManager->internalCollection();
+                boxsync::renewAfterSwap(
+                        pTrack, pCollection->getAnalysisDAO(), pCollection->database());
+                m_pTrackCollectionManager->saveTrack(pTrack);
+            }
+            if (!boxsync::forgetLaptopFile(m_pConfig->getSettingsPath(), song.relpath)) {
+                kLogger.warning() << "could not save the laptop file list";
+            }
+            kLogger.info() << "replaced with the box version:" << song.localPath;
+            ++m_replaceIndex;
+            updateUi();
+            replaceNext();
+            return;
+        }
+        // the old file is untouched
+        QFile::remove(part);
+        if (m_downloadsStopped) {
+            replaceNext(); // counts this song and the rest
+            return;
+        }
+        if (!problem.isEmpty()) {
+            ++m_failedReplaces;
+            kLogger.warning() << "not replaced:" << song.localPath << problem;
+        }
+        leaveReplaceForNextSync(song);
+        ++m_replaceIndex;
+        updateUi();
+        replaceNext();
     });
 }
 
@@ -2905,7 +3159,8 @@ void BoxSync::finish() {
     }
     // Failed downloads: resume just before the oldest affected song next time,
     // so it gets re-sent (re-applying tags is a no-op).
-    qint64 newRev = (m_failedDownloads > 0 || m_declinedDownloads > 0)
+    qint64 newRev = (m_failedDownloads > 0 || m_declinedDownloads > 0 || m_failedReplaces > 0 ||
+                            m_replacesLater > 0 || !m_replacesOnDeck.isEmpty())
             ? m_minFailedRev - 1
             : m_serverRev;
     if (m_pullDeclined) {
@@ -3045,6 +3300,31 @@ void BoxSync::finish() {
     if (m_declinedDownloads > 0) {
         fromBox << tr("%n new song(s) not downloaded, offered again next sync", "", m_declinedDownloads);
     }
+    // CP232: songs replaced on the box.
+    if (m_replaced > 0) {
+        fromBox << tr("%n song(s) replaced with the box version", "", m_replaced);
+    }
+    if (m_replacesKept > 0) {
+        fromBox << tr("%n song(s) keep your version, not asked again", "", m_replacesKept);
+    }
+    if (m_replacesLater > 0) {
+        fromBox << tr("%n replaced song(s) not loaded, offered again next sync", "", m_replacesLater);
+    }
+    if (m_failedReplaces > 0) {
+        fromBox << tr("%n song(s) could NOT be replaced, your file is unchanged, offered again "
+                      "next sync",
+                "",
+                m_failedReplaces);
+    }
+    if (!m_replacesOnDeck.isEmpty()) {
+        fromBox << tr("on a deck, so not replaced (offered again next sync): %1")
+                           .arg(m_replacesOnDeck.join(QStringLiteral(", ")));
+    }
+    if (!m_replacesOtherRate.isEmpty()) {
+        fromBox << tr("replaced on the box with another sample rate, NOT offered (cues and beat "
+                      "grid would be off): %1")
+                           .arg(m_replacesOtherRate.join(QStringLiteral(", ")));
+    }
     if (m_uploaded > 0) {
         toBox << tr("%n file(s) uploaded to the box", "", m_uploaded);
     }
@@ -3137,7 +3417,9 @@ void BoxSync::finish() {
             m_bpmKeyProblem.isEmpty() && m_laptopProblem.isEmpty() &&
             m_settingsProblem.isEmpty() && m_incoming.waiting.isEmpty() &&
             m_incoming.delivered.isEmpty() && m_incomingProblem.isEmpty() &&
-            m_controllerResult.isEmpty();
+            m_controllerResult.isEmpty() && m_replaced == 0 && m_replacesKept == 0 &&
+            m_replacesLater == 0 && m_failedReplaces == 0 && m_replacesOnDeck.isEmpty() &&
+            m_replacesOtherRate.isEmpty();
     const bool quiet = m_quiet;
     m_quiet = false;
     if (nothingChanged && quiet) {
@@ -3191,6 +3473,9 @@ void BoxSync::ensureDialog() {
     m_pStopButton = new QPushButton(tr("Stop downloading"), pDialog);
     m_pStopButton->setToolTip(tr("The remaining songs are offered again next sync"));
     m_pStopButton->setVisible(false);
+    m_pKeepButton = new QPushButton(tr("Keep mine"), pDialog);
+    m_pKeepButton->setToolTip(tr("Not asked again, unless the box gets yet another version"));
+    m_pKeepButton->setVisible(false);
     m_pPullTagsCheck = new QCheckBox(pDialog);
     m_pPullFilesCheck = new QCheckBox(pDialog);
     m_pControllerCheck = new QCheckBox(pDialog);
@@ -3214,10 +3499,12 @@ void BoxSync::ensureDialog() {
     connect(m_pDownloadButton, &QPushButton::clicked, this, &BoxSync::acceptDownloads);
     connect(m_pRetryButton, &QPushButton::clicked, this, &BoxSync::start);
     connect(m_pStopButton, &QPushButton::clicked, this, &BoxSync::stopDownloads);
+    connect(m_pKeepButton, &QPushButton::clicked, this, &BoxSync::keepMine);
     auto* pButtons = new QHBoxLayout;
     pButtons->addStretch();
     pButtons->addWidget(m_pRetryButton);
     pButtons->addWidget(m_pDownloadButton);
+    pButtons->addWidget(m_pKeepButton);
     pButtons->addWidget(m_pStopButton);
     pButtons->addWidget(m_pBackgroundButton);
     auto* pLayout = new QVBoxLayout(pDialog);
@@ -3299,15 +3586,19 @@ void BoxSync::updateUi() {
     const bool busy = m_state == State::Connecting || m_state == State::Pushing ||
             m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
+            m_state == State::CheckingReplaced || m_state == State::Replacing ||
             m_state == State::CheckingUploads || m_state == State::Uploading ||
             m_state == State::SideFiles || m_state == State::BackingUp;
-    const bool awaiting = m_state == State::AwaitingConsent ||
+    const bool askReplace = m_state == State::AwaitingReplaceChoice;
+    const bool awaiting = askReplace || m_state == State::AwaitingConsent ||
             m_state == State::AwaitingUploadConsent || m_state == State::AwaitingPullChoice;
     int percent = -1;
     if (m_state == State::Applying && !m_songs.isEmpty()) {
         percent = static_cast<int>(100LL * m_applyIndex / m_songs.size());
     } else if (m_state == State::Downloading && !m_downloads.isEmpty()) {
         percent = static_cast<int>(100LL * m_downloadIndex / m_downloads.size());
+    } else if (m_state == State::Replacing && !m_replaces.isEmpty()) {
+        percent = static_cast<int>(100LL * m_replaceIndex / m_replaces.size());
     } else if (m_state == State::Uploading && !m_uploads.isEmpty()) {
         percent = static_cast<int>(100LL * m_uploadIndex / m_uploads.size());
     }
@@ -3326,7 +3617,10 @@ void BoxSync::updateUi() {
             m_pDetailLabel->clear(); // (upload question: the label lists the files)
         }
         m_pRetryButton->setVisible(m_state == State::Unreachable || m_state == State::Failed);
-        m_pStopButton->setVisible(m_state == State::Downloading);
+        m_pStopButton->setVisible(m_state == State::Downloading || m_state == State::Replacing);
+        m_pStopButton->setText(m_state == State::Replacing ? tr("Stop replacing")
+                                                           : tr("Stop downloading"));
+        m_pKeepButton->setVisible(askReplace);
         const bool pushFailed = m_state == State::Failed && m_pushFailed;
         m_pDownloadButton->setVisible(awaiting || pushFailed);
         m_pDownloadButton->setText(pushFailed
@@ -3335,14 +3629,15 @@ void BoxSync::updateUi() {
                                           ? tr("Upload")
                                           : (m_state == State::AwaitingPullChoice
                                                             ? tr("Load")
-                                                            : tr("Download"))));
+                                                            : (askReplace ? tr("Replace")
+                                                                          : tr("Download")))));
         // CP196: a controller-only question shows just the controller tick box.
         const bool pullRows = m_state == State::AwaitingPullChoice &&
                 (m_pullTagSongs > 0 || !m_downloads.isEmpty());
         m_pPullTagsCheck->setVisible(pullRows);
         m_pPullFilesCheck->setVisible(pullRows);
-        m_pSongsButton->setVisible(pullRows);
-        if (!pullRows) {
+        m_pSongsButton->setVisible(pullRows || askReplace);
+        if (!pullRows && !askReplace) {
             m_pSongsList->setVisible(false);
         }
         m_pControllerCheck->setVisible(m_state == State::AwaitingPullChoice && m_controllerOffer);
@@ -3370,6 +3665,12 @@ void BoxSync::updateUi() {
         case State::Fetching:
             title = tr("Box: connecting…");
             break;
+        case State::CheckingReplaced:
+            title = tr("Box: comparing songs…");
+            break;
+        case State::AwaitingReplaceChoice:
+            title = tr("Box: replace %n song(s)?", "", m_replaces.size());
+            break;
         case State::CheckingUploads:
             title = tr("Box: checking for new files…");
             break;
@@ -3381,6 +3682,7 @@ void BoxSync::updateUi() {
             break;
         case State::Applying:
         case State::Downloading:
+        case State::Replacing:
         case State::Uploading:
             title = tr("Box: syncing %1%").arg(std::max(percent, 0));
             break;
