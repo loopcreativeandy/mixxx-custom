@@ -22,6 +22,14 @@ struct Span {
     int bottom;
 };
 
+} // namespace andytoast
+} // namespace mixxx
+
+Q_DECLARE_TYPEINFO(mixxx::andytoast::Span, Q_PRIMITIVE_TYPE);
+
+namespace mixxx {
+namespace andytoast {
+
 /// Top edge for a NEW toast: `defaultTop` when nothing else is showing, else
 /// just below the lowest visible toast (later = lower). Clamped so the toast
 /// stays inside a window `windowHeight` high (if it fits at all).

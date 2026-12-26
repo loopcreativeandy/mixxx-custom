@@ -659,7 +659,7 @@ bool isPlacedAutoMarker(MarkerKind kind, double seconds, const QSet<QString>& pl
                                                          : QStringLiteral("tempo:");
     return std::any_of(placedKeys.cbegin(), placedKeys.cend(), [&](const QString& key) {
         bool ok = false;
-        const double placedAt = key.mid(prefix.size()).toDouble(&ok);
+        const double placedAt = QStringView(key).mid(prefix.size()).toDouble(&ok);
         return key.startsWith(prefix) && ok && std::abs(placedAt - seconds) <= 3.0;
     });
 }
@@ -1156,7 +1156,7 @@ Row rowWithOneSet(const Row* pRow,
     // One ONE per beat.
     QList<double> unique;
     std::vector<long long> seen;
-    for (double frame : ones) {
+    for (double frame : std::as_const(ones)) {
         const long long index = beatIndexOf(beats, audio::FramePos(frame));
         if (std::find(seen.begin(), seen.end(), index) != seen.end()) {
             continue;
@@ -1283,7 +1283,8 @@ bool hasChangeToken(const QString& comment, QLatin1String stem) {
             continue;
         }
         bool ok = true;
-        for (const QChar c : token.mid(stem.size())) {
+        const auto rest = token.mid(stem.size());
+        for (const QChar c : rest) {
             if (!(c.isDigit() || c == QLatin1Char('+') || c == QLatin1Char('-') ||
                         c == QLatin1Char('!') || c == QLatin1Char(' ') ||
                         c == kPlusMinus.at(0))) {

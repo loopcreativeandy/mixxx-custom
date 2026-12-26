@@ -256,7 +256,8 @@ bool BoxSync::loadConfig() {
         return false;
     }
     m_urls.clear();
-    for (const auto& url : obj.value(QStringLiteral("urls")).toArray()) {
+    const auto urls = obj.value(QStringLiteral("urls")).toArray();
+    for (const auto& url : urls) {
         QString u = url.toString().trimmed();
         while (u.endsWith('/')) {
             u.chop(1);
@@ -281,7 +282,8 @@ void BoxSync::loadState() {
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
         m_lastRev = state.value(QStringLiteral("last_rev")).toInteger(0);
-        for (const auto& rev : state.value(QStringLiteral("own_revs")).toArray()) {
+        const auto ownRevs = state.value(QStringLiteral("own_revs")).toArray();
+        for (const auto& rev : ownRevs) {
             m_ownRevs.insert(rev.toInteger());
         }
     }
@@ -423,7 +425,8 @@ void boxsync::collectPushResults(const QJsonObject& answer,
         const QStringList& sentIds,
         PushOutcome* pOutcome) {
     QHash<QString, QJsonObject> byId;
-    for (const auto& value : answer.value(QStringLiteral("results")).toArray()) {
+    const auto results = answer.value(QStringLiteral("results")).toArray();
+    for (const auto& value : results) {
         const QJsonObject result = value.toObject();
         const QString id = result.value(QStringLiteral("id")).toString();
         if (!id.isEmpty()) {
@@ -438,7 +441,8 @@ void boxsync::collectPushResults(const QJsonObject& answer,
         }
         const QJsonObject& result = it.value();
         QStringList warnings;
-        for (const auto& w : result.value(QStringLiteral("warnings")).toArray()) {
+        const auto boxWarnings = result.value(QStringLiteral("warnings")).toArray();
+        for (const auto& w : boxWarnings) {
             if (!w.toString().isEmpty()) {
                 warnings << w.toString();
             }
@@ -1171,7 +1175,8 @@ void BoxSync::queueBpmKeyChanges() {
     const QDateTime now = QDateTime::currentDateTime();
     QList<QJsonObject> entries;
     QHash<TrackId, double> ownBpms; // CP162: Andy changed it → his BPM → approved
-    for (const boxsync::BpmKeyChange& change : boxsync::bpmKeyChanges(baseline, current)) {
+    const auto bpmKeyChanges = boxsync::bpmKeyChanges(baseline, current);
+    for (const boxsync::BpmKeyChange& change : bpmKeyChanges) {
         const QString relpath = boxsync::relpathOf(m_libraryRoot, change.location);
         if (relpath.isEmpty()) {
             continue; // the box can't know a file outside library_root
@@ -1291,8 +1296,8 @@ void BoxSync::pushNextBatch() {
 
 void BoxSync::refreshPendingEditPaths() {
     m_pendingEditPaths.clear();
-    for (const QString& location :
-            mixxx::trackedits::unsyncedLocations(m_pConfig->getSettingsPath())) {
+    const auto unsynced = mixxx::trackedits::unsyncedLocations(m_pConfig->getSettingsPath());
+    for (const QString& location : unsynced) {
         m_pendingEditPaths.insert(pendingKey(location));
     }
 }
@@ -1532,6 +1537,8 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
             0,
             bg::kAutoMarkerSlotCount - 1);
     const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    QList<bg::ExistingHotcue> existing;
+    QList<int> placedSlots;
     for (const Candidate& candidate : std::as_const(candidates)) {
         QSet<QString> placed = placedKeys.value(candidate.id.toVariant().toInt());
         bool anyNew = false;
@@ -1547,8 +1554,9 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
         if (!pTrack || sampleRate <= 0) {
             continue; // not analysed yet: tried again next sync
         }
-        QList<bg::ExistingHotcue> existing;
-        for (const CuePointer& pCue : pTrack->getCuePoints()) {
+        existing.clear();
+        const auto cues = pTrack->getCuePoints();
+        for (const CuePointer& pCue : cues) {
             if (!pCue || pCue->getHotCue() < 0) {
                 continue;
             }
@@ -1569,7 +1577,8 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
                 ? m_pTrackCollectionManager->getTrackById(counterpartId)
                 : TrackPointer();
         if (pCounterpart) {
-            for (const CuePointer& pCue : pCounterpart->getCuePoints()) {
+            const auto counterpartCues = pCounterpart->getCuePoints();
+            for (const CuePointer& pCue : counterpartCues) {
                 if (pCue && pCue->getHotCue() >= 0) {
                     existing.append(bg::ExistingHotcue{
                             pCue->getHotCue(), bg::MarkerKind::None, -1000.0});
@@ -1589,7 +1598,7 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
         m_autoMarkersNoFreePad += plan.noFreePad;
         m_autoMarkersFallback += plan.fallback;
         QStringList done;
-        QList<int> placedSlots;
+        placedSlots.clear();
         for (const bg::AutoMarkerPlacement& placement : plan.placements) {
             const CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::HotCue,
                     placement.slot,
@@ -1656,13 +1665,15 @@ void BoxSync::moveAutoMarkersToBankTwo(const QHash<int, QSet<QString>>& placedKe
     const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
     auto takenOf = [](const Track& track) {
         QSet<int> taken;
-        for (const CuePointer& pCue : track.getCuePoints()) {
+        const auto cues = track.getCuePoints();
+        for (const CuePointer& pCue : cues) {
             if (pCue && pCue->getHotCue() >= 0) {
                 taken.insert(pCue->getHotCue());
             }
         }
         return taken;
     };
+    QList<int> mirror;
     for (auto it = placedKeys.constBegin(); it != placedKeys.constEnd(); ++it) {
         const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(TrackId(QVariant(it.key())));
         const double sampleRate = pTrack ? pTrack->getSampleRate().toDouble() : 0.0;
@@ -1676,7 +1687,7 @@ void BoxSync::moveAutoMarkersToBankTwo(const QHash<int, QSet<QString>>& placedKe
         const TrackPointer pCounterpart = counterpartId.isValid()
                 ? m_pTrackCollectionManager->getTrackById(counterpartId)
                 : TrackPointer();
-        QList<int> mirror;
+        mirror.clear();
         for (int from = bg::kAutoMarkerFallbackSlot; from < bg::kAutoMarkerFirstSlot; ++from) {
             const CuePointer pCue = pTrack->findHotcueByIndex(from);
             if (!pCue || pCue->getType() != mixxx::CueType::HotCue) {
@@ -1788,7 +1799,8 @@ void BoxSync::fetchChanges(qint64 since) {
         }
         const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
         m_serverRev = obj.value(QStringLiteral("rev")).toInteger();
-        for (const auto& song : obj.value(QStringLiteral("songs")).toArray()) {
+        const auto songs = obj.value(QStringLiteral("songs")).toArray();
+        for (const auto& song : songs) {
             m_songs.append(song.toObject());
         }
         m_fileChangedSongIds.unite(
@@ -1822,7 +1834,8 @@ void BoxSync::fetchControllerInfo() {
         const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
         m_controllerBoxVersion = obj.value(QStringLiteral("version")).toInt(-1);
         QString scriptName;
-        for (const auto& value : obj.value(QStringLiteral("files")).toArray()) {
+        const auto files = obj.value(QStringLiteral("files")).toArray();
+        for (const auto& value : files) {
             const QJsonObject f = value.toObject();
             const QString name = f.value(QStringLiteral("name")).toString();
             const QByteArray sha = f.value(QStringLiteral("sha256")).toString().toLatin1().toLower();
@@ -1873,7 +1886,8 @@ void BoxSync::planPull() {
         const qint64 songRev = song.value(QStringLiteral("rev")).toInteger();
         bool hasLocal = false;
         QString firstLocalPath;
-        for (const auto& fileValue : song.value(QStringLiteral("files")).toArray()) {
+        const auto files = song.value(QStringLiteral("files")).toArray();
+        for (const auto& fileValue : files) {
             const QJsonObject file = fileValue.toObject();
             if (file.value(QStringLiteral("missing")).toInt() != 0) {
                 continue;
@@ -2025,7 +2039,8 @@ bool BoxSync::applySongToLocalFile(const QJsonObject& song, const QString& local
 }
 
 bool BoxSync::boxTagsWouldChangeLocal(const QJsonObject& song) {
-    for (const auto& fileValue : song.value(QStringLiteral("files")).toArray()) {
+    const auto files = song.value(QStringLiteral("files")).toArray();
+    for (const auto& fileValue : files) {
         const QJsonObject file = fileValue.toObject();
         if (file.value(QStringLiteral("missing")).toInt() != 0) {
             continue;
@@ -2061,7 +2076,8 @@ void BoxSync::applyBatch() {
     const int end = std::min(m_applyIndex + kApplyBatch, static_cast<int>(m_songs.size()));
     for (; m_applyIndex < end; ++m_applyIndex) {
         const QJsonObject& song = m_songs.at(m_applyIndex);
-        for (const auto& fileValue : song.value(QStringLiteral("files")).toArray()) {
+        const auto files = song.value(QStringLiteral("files")).toArray();
+        for (const auto& fileValue : files) {
             const QJsonObject file = fileValue.toObject();
             if (file.value(QStringLiteral("missing")).toInt() != 0) {
                 continue;
@@ -2313,7 +2329,8 @@ void BoxSync::startUploadCheck() {
         const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
         m_uploads.clear();
         qint64 totalBytes = 0;
-        for (const auto& value : obj.value(QStringLiteral("missing")).toArray()) {
+        const auto missing = obj.value(QStringLiteral("missing")).toArray();
+        for (const auto& value : missing) {
             const QString relpath = value.toString();
             if (!sizes.contains(relpath)) {
                 continue;
@@ -2787,8 +2804,9 @@ void BoxSync::backupSettingsFiles() {
         names << QStringLiteral("andys_smart_playlists.ini");
     }
     const QString logs = QStringLiteral("live_sessions");
-    for (const QString& log : QDir(settings.filePath(logs))
-                    .entryList({QStringLiteral("*.jsonl")}, QDir::Files, QDir::Name)) {
+    const auto logFiles = QDir(settings.filePath(logs))
+                                  .entryList({QStringLiteral("*.jsonl")}, QDir::Files, QDir::Name);
+    for (const QString& log : logFiles) {
         names << logs + QChar('/') + log;
     }
     if (names.isEmpty()) {
@@ -2811,10 +2829,11 @@ void BoxSync::backupSettingsFiles() {
             return;
         }
         QHash<QString, QByteArray> onBox;
-        for (const auto& value : QJsonDocument::fromJson(pReply->readAll())
-                        .object()
-                        .value(QStringLiteral("files"))
-                        .toArray()) {
+        const auto files = QJsonDocument::fromJson(pReply->readAll())
+                                   .object()
+                                   .value(QStringLiteral("files"))
+                                   .toArray();
+        for (const auto& value : files) {
             const QJsonObject f = value.toObject();
             onBox.insert(f.value(QStringLiteral("name")).toString(),
                     f.value(QStringLiteral("sha256")).toString().toLatin1());
@@ -3253,7 +3272,8 @@ void BoxSync::updateSummaryDetail() {
     QStringList lines;
     for (const QJsonObject& wire : std::as_const(m_pushQueue)) {
         const QString id = wire.value(QStringLiteral("id")).toString();
-        for (const QString& warning : m_push.warnings.value(id)) {
+        const auto warnings = m_push.warnings.value(id);
+        for (const QString& warning : warnings) {
             lines << QStringLiteral("⚠ ") + songName(id) + QStringLiteral(": ") + warning;
         }
         if (m_push.problems.contains(id)) {

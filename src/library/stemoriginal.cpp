@@ -771,7 +771,8 @@ HotcueBank hotcueBankOf(const Track& track) {
     if (!rate.isValid()) {
         return bank;
     }
-    for (const auto& pCue : track.getCuePoints()) {
+    const auto cues = track.getCuePoints();
+    for (const auto& pCue : cues) {
         if (!pCue) {
             continue;
         }

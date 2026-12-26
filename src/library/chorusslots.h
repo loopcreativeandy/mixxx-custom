@@ -30,6 +30,13 @@ struct Move {
     }
 };
 
+} // namespace mixxx::chorusslots
+
+// Not Q_PRIMITIVE_TYPE: a default Move is {-1, -1}, not all zero.
+Q_DECLARE_TYPEINFO(mixxx::chorusslots::Move, Q_RELOCATABLE_TYPE);
+
+namespace mixxx::chorusslots {
+
 struct Plan {
     QList<Move> moves;
     int stuck = 0; ///< chorus markers with no free pad from 9 up (all 36 taken)

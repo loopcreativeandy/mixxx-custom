@@ -124,6 +124,9 @@ class RubberBandSettingsTest : public RubberBandWorkerPoolTest {
             DeterministicReadAheadManager* pReadAhead,
             mixxx::audio::ChannelCount channels) {
         constexpr int kBuffers = 200;
+        // A fresh stretcher starts quietly, how long depends on the platform's
+        // library build: listen for the key only once it plays steadily.
+        constexpr int kWarmUpBuffers = 50;
         const SINT bufferSize = kOutputFrames * channels;
         mixxx::SampleBuffer buffer(bufferSize);
         const SINT readBefore = pReadAhead->samplesRead();
@@ -133,14 +136,15 @@ class RubberBandSettingsTest : public RubberBandWorkerPoolTest {
             pScaler->scaleBuffer(buffer.data(), bufferSize);
             for (SINT frame = 0; frame < kOutputFrames; ++frame) {
                 const CSAMPLE sample = buffer.data()[frame * channels];
-                if (previous < 0 && sample >= 0) {
+                if (i >= kWarmUpBuffers && previous < 0 && sample >= 0) {
                     ++risingZeroCrossings;
                 }
                 previous = sample;
             }
         }
         const double framesPlayed = static_cast<double>(kBuffers) * kOutputFrames;
-        const double seconds = framesPlayed / kSampleRate.toDouble();
+        const double seconds = (kBuffers - kWarmUpBuffers) *
+                static_cast<double>(kOutputFrames) / kSampleRate.toDouble();
         return {(pReadAhead->samplesRead() - readBefore) / channels / framesPlayed,
                 risingZeroCrossings / seconds / 110.0};
     }

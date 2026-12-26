@@ -1200,10 +1200,10 @@ void BaseTrackPlayerImpl::stopMoveSource(
     QTimer::singleShot(30, this, [src, me]() {
         copyControl(ConfigKey(src, "pitch"), ConfigKey(me, "pitch"));
     });
-    QTimer::singleShot(150, this, [src, volume]() {
+    QTimer::singleShot(150, this, [this, src, volume]() {
         ControlObject::set(ConfigKey(src, "eject"), 1.0);
         ControlObject::set(ConfigKey(src, "eject"), 0.0);
-        QTimer::singleShot(150, [src, volume]() {
+        QTimer::singleShot(150, this, [src, volume]() {
             ControlObject::set(ConfigKey(src, "volume"), volume);
         });
     });

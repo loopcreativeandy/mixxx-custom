@@ -27,10 +27,12 @@ QString UnsyncedTableModel::describeEdits(const QList<QJsonObject>& entries) {
     QString newest;
     for (const QJsonObject& entry : entries) {
         newest = std::max(newest, entry.value(QStringLiteral("time")).toString());
-        for (const auto& tag : entry.value(QStringLiteral("add")).toArray()) {
+        const auto added = entry.value(QStringLiteral("add")).toArray();
+        for (const auto& tag : added) {
             parts << QStringLiteral("+") + tag.toString();
         }
-        for (const auto& tag : entry.value(QStringLiteral("remove")).toArray()) {
+        const auto removed = entry.value(QStringLiteral("remove")).toArray();
+        for (const auto& tag : removed) {
             parts << QStringLiteral("-") + tag.toString();
         }
         const QJsonObject rates = entry.value(QStringLiteral("rates")).toObject();

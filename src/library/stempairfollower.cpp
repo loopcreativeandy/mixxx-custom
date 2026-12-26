@@ -724,10 +724,11 @@ void Follower::follow(const TrackPointer& pSource,
             [this, pSource, pTarget, key, approve, gridApproved, sourceIsStem](
                     std::optional<double> offset) {
                 if (!offset) {
-                    emit notice(tr("%1 couldn't be lined up - grid NOT copied, use Import From "
-                                   "Original Track - %2")
-                                        .arg(sourceIsStem ? tr("Original") : tr("Stem"))
-                                        .arg(labelOf(*pSource)));
+                    emit notice(tr(
+                            "%1 couldn't be lined up - grid NOT copied, use Import From "
+                            "Original Track - %2")
+                                    .arg(sourceIsStem ? tr("Original") : tr("Stem"),
+                                            labelOf(*pSource)));
                 }
                 apply(pSource, pTarget, offset.has_value(), key, approve, gridApproved, offset);
             });
@@ -737,7 +738,7 @@ void Follower::withOffset(const TrackPointer& pSource,
         const TrackPointer& pTarget,
         BeatsPointer pSourceGrid,
         bool async,
-        std::function<void(std::optional<double>)> then) {
+        const std::function<void(std::optional<double>)>& then) {
     const bool sourceIsStem = stemoriginal::isStemFileLocation(pSource->getLocation());
     const TrackPointer pStem = sourceIsStem ? pSource : pTarget;
     const TrackPointer pOriginal = sourceIsStem ? pTarget : pSource;
@@ -853,10 +854,11 @@ void Follower::onCuesChanged(
 
 void Follower::flushPendingCues() {
     const auto pending = std::exchange(m_pendingCues, {});
+    QList<int> analyzerOnly;
     for (const auto& p : pending) {
         shareHotcues(p.pTrack, p.indices, true);
         // CP216: a slot he touched himself in the same burst is his edit.
-        QList<int> analyzerOnly;
+        analyzerOnly.clear();
         for (int slot : p.analyzerIndices) {
             if (!p.indices.contains(slot)) {
                 analyzerOnly.append(slot);
@@ -910,11 +912,11 @@ void Follower::shareHotcues(const TrackPointer& pSource,
             [this, pSource, pTarget, indices, fromAnalyzer](std::optional<double> offset) {
                 if (!offset) {
                     emit notice(tr("%1 couldn't be lined up - hotcue NOT shared - %2")
-                                        .arg(stemoriginal::isStemFileLocation(
-                                                     pSource->getLocation())
-                                                        ? tr("Original")
-                                                        : tr("Stem"))
-                                        .arg(labelOf(*pSource)));
+                                    .arg(stemoriginal::isStemFileLocation(
+                                                 pSource->getLocation())
+                                                    ? tr("Original")
+                                                    : tr("Stem"),
+                                            labelOf(*pSource)));
                     return;
                 }
                 // CP216: a start marker set by an analysis never replaces a cue

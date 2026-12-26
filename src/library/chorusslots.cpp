@@ -41,7 +41,8 @@ namespace {
 Plan planFor(const Track& track, const QSet<int>& alsoTaken) {
     QList<QPair<int, QString>> hotcues;
     QSet<int> taken;
-    for (const CuePointer& pCue : track.getCuePoints()) {
+    const auto cues = track.getCuePoints();
+    for (const CuePointer& pCue : cues) {
         if (!pCue || pCue->getHotCue() < 0) {
             continue;
         }

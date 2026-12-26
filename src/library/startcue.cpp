@@ -78,7 +78,8 @@ struct TrackLook {
 
 TrackLook lookAt(const Track& track) {
     TrackLook look;
-    for (const CuePointer& pCue : track.getCuePoints()) {
+    const auto cues = track.getCuePoints();
+    for (const CuePointer& pCue : cues) {
         if (pCue && pCue->getHotCue() >= 0) {
             look.taken.insert(pCue->getHotCue());
         }

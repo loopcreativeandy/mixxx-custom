@@ -223,7 +223,7 @@ TEST_F(CrowdRatingSessionTest, MenuRatingAndResumeRestoresTint) {
     EXPECT_EQ(0.0, tint(kDeck1));
     ASSERT_TRUE(m_pSession->startSession(QStringLiteral("Test"), QStringLiteral("Zouk"), m_filePath, true));
     EXPECT_EQ(3.0, tint(kDeck1));
-    EXPECT_EQ("session_resume", entries().last()["kind"].toString());
+    EXPECT_EQ("session_resume", entries().constLast()["kind"].toString());
     PlayerInfo::instance().setTrackInfo(kDeck1, m_pTrackB);
     EXPECT_EQ(0.0, tint(kDeck1));
 }
@@ -272,7 +272,8 @@ TEST_F(CrowdRatingSessionTest, MutedDeckIsNotRated) {
     // 40 s muted: not logged as played, the audible one is
     m_pSession->advance(40 * 1000);
     int playedB = 0;
-    for (const auto& entry : entries()) {
+    const auto allEntries = entries();
+    for (const auto& entry : allEntries) {
         if (entry["track_id"].toInt() == 22) {
             playedB++;
         }
@@ -335,7 +336,8 @@ TEST_F(CrowdRatingSessionTest, StemsDownIsSilent) {
 
     ControlObject::set(ConfigKey(stemGroup(4), "mute"), 1.0);
     m_pSession->advance(40 * 1000);
-    for (const auto& entry : entries()) {
+    const auto allEntries = entries();
+    for (const auto& entry : allEntries) {
         EXPECT_NE(22, entry["track_id"].toInt());
     }
 }

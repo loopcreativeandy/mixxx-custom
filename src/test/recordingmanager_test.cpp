@@ -203,5 +203,5 @@ TEST_F(RecordingManagerTest, TracklistIsOnDiskWhileRecording) {
     ASSERT_EQ(1, sidecars().size());
     EXPECT_QSTRING_EQ(QFileInfo(wavs.first()).completeBaseName() +
                     QStringLiteral(".tracks.json"),
-            sidecars().first());
+            sidecars().constFirst());
 }

@@ -1203,7 +1203,8 @@ void Library::slotMoveChorusMarkers() {
                 it->hotcues.append({hotcue, query.value(3).toString()});
             }
         }
-        for (const auto& pair : mixxx::stempair::loadPairs(db)) {
+        const auto pairs = mixxx::stempair::loadPairs(db);
+        for (const auto& pair : pairs) {
             partners.insert(pair.stem.id, pair.original.id);
             partners.insert(pair.original.id, pair.stem.id);
         }
@@ -1212,6 +1213,7 @@ void Library::slotMoveChorusMarkers() {
     QStringList stuckLines;
     QList<QPair<TrackId, QSet<int>>> todo;
     int markers = 0;
+    QStringList moves;
     for (auto it = songs.constBegin(); it != songs.constEnd(); ++it) {
         const Song& song = it.value();
         const auto partner = songs.constFind(partners.value(it.key()));
@@ -1225,7 +1227,7 @@ void Library::slotMoveChorusMarkers() {
         if (plan.moves.isEmpty()) {
             continue;
         }
-        QStringList moves;
+        moves.clear();
         for (const cs::Move& move : plan.moves) {
             moves.append(tr("%1 -> %2").arg(move.from + 1).arg(move.to + 1));
         }
@@ -1391,7 +1393,7 @@ void Library::slotSyncStemPairs() {
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(0);
     int done = 0;
-    for (const auto& step : steps) {
+    for (const auto& step : std::as_const(steps)) {
         if (progress.wasCanceled()) {
             break;
         }
@@ -1719,8 +1721,8 @@ void Library::slotRetireDuplicateStems() {
         entries += swapped;
         const QSet<CrateId> keepCrates = pCollection->crates().collectCrateIdsOfTracks({plan.keep});
         int crateCount = 0;
-        for (const CrateId& crateId :
-                pCollection->crates().collectCrateIdsOfTracks({plan.retire})) {
+        const auto retireCrates = pCollection->crates().collectCrateIdsOfTracks({plan.retire});
+        for (const CrateId& crateId : retireCrates) {
             if (!keepCrates.contains(crateId)) {
                 pCollection->addCrateTracks(crateId, {plan.keep});
             }
@@ -1798,7 +1800,7 @@ void Library::slotRetireDuplicateStems() {
                               .arg(entries);
     if (!archiveFolders.isEmpty()) {
         message += QStringLiteral("\n") +
-                tr("Archive: %1").arg(archiveFolders.values().join(QStringLiteral(", ")));
+                tr("Archive: %1").arg(QStringList(archiveFolders.cbegin(), archiveFolders.cend()).join(QStringLiteral(", ")));
     }
     if (failed > 0) {
         message += QStringLiteral("\n") + tr("%1 song(s) left alone - see the report.").arg(failed);

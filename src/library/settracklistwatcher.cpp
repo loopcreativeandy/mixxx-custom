@@ -52,6 +52,7 @@ void SetTracklistWatcher::setTrack(const QString& group, const TrackPointer& pTr
 }
 
 void SetTracklistWatcher::slotTick() {
+    QList<mixxx::settracklist::Entry> reached;
     for (auto it = m_decks.begin(); it != m_decks.end(); ++it) {
         DeckSet& deck = *it.value();
         if (deck.pending.isEmpty() || deck.pPlay->get() == 0.0 ||
@@ -60,7 +61,7 @@ void SetTracklistWatcher::slotTick() {
         }
         const double positionMillis =
                 deck.pPosition->get() * deck.pDuration->get() * 1000.0;
-        QList<mixxx::settracklist::Entry> reached;
+        reached.clear();
         for (auto entry = deck.pending.begin(); entry != deck.pending.end();) {
             if (mixxx::settracklist::reachedAtMillis(*entry) <= positionMillis) {
                 reached.append(*entry);

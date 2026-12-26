@@ -2794,7 +2794,8 @@ void WTrackMenu::slotToggleNoOnes() {
     // andy-custom IDEA-29 step 3: QAction already flipped its check state =
     // the target for every selected track.
     const bool noOnes = m_pNoOnesAction->isChecked();
-    for (const TrackPointer& pTrack : getTrackPointers()) {
+    const auto trackPointers = getTrackPointers();
+    for (const TrackPointer& pTrack : trackPointers) {
         mixxx::bargrid::setNoOnes(pTrack, noOnes);
     }
 }

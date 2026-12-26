@@ -1143,7 +1143,8 @@ TEST(StemAudioAlignTest, realFilePairsFromEnvironment) {
         GTEST_SKIP() << "STEM_ALIGN_PAIRS not set";
     }
     ASSERT_TRUE(SoundSourceProxy::registerProviders());
-    for (const QString& pair : pairs.split(QChar(';'), Qt::SkipEmptyParts)) {
+    const auto pairList = pairs.split(QChar(';'), Qt::SkipEmptyParts);
+    for (const QString& pair : pairList) {
         const QStringList paths = pair.split(QChar('|'));
         ASSERT_EQ(2, paths.size());
         const auto offset = mixxx::stemaudioalign::measureTrackOffset(

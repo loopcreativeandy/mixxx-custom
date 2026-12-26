@@ -145,10 +145,10 @@ TEST(TagEditTest, outboxEntryHasTheWireFormat) {
     EXPECT_EQ("2026-12-03T09:15:00", entry["time"].toString());
     EXPECT_EQ(QJsonArray({"Pop!"}), entry["add"].toArray());
     EXPECT_EQ(QJsonArray({"Sad!"}), entry["remove"].toArray());
-    EXPECT_EQ("A", entry["rates"].toObject()["261203"].toString());
+    EXPECT_EQ("A", entry["rates"].toObject().value(QStringLiteral("261203")).toString());
     EXPECT_EQ("7", entry["energy"].toString());
     EXPECT_EQ("33333 low energy", entry["base_grouping"].toString());
-    EXPECT_NE(entry["id"], makeOutboxEntry(edit, {}, {}, {}, {}, {}, {}, time)["id"]);
+    EXPECT_NE(entry["id"], makeOutboxEntry(edit, {}, {}, {}, {}, {}, {}, time).value(QStringLiteral("id")));
 }
 
 TEST(TagEditTest, confirmedEntriesMoveToTheArchiveOthersStay) {
@@ -194,7 +194,7 @@ TEST(TagEditTest, confirmedEntriesMoveToTheArchiveOthersStay) {
     ASSERT_EQ(2, lines.size());
     const QJsonObject archived = QJsonDocument::fromJson(lines[0]).object();
     EXPECT_EQ(a["id"], archived["id"]);
-    EXPECT_EQ("confirmed", archived["result"].toObject()["status"].toString());
+    EXPECT_EQ("confirmed", archived["result"].toObject().value(QStringLiteral("status")).toString());
     EXPECT_EQ(0, archiveConfirmed(dir.path(), confirmed, time)); // nothing left to move
 }
 

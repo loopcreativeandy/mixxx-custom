@@ -279,7 +279,8 @@ void SimilarityIndex::matchLibrary(const QList<LibraryTrack>& tracks) {
         }
         m_excludedByTrackId.insert(track.trackId, excluded);
     }
-    for (const auto& [trackId, row] : m_paths.match(tracks)) {
+    const auto matches = m_paths.match(tracks);
+    for (const auto& [trackId, row] : matches) {
         m_rowByTrackId.insert(trackId, row);
         m_trackIdsByRow[row].append(trackId);
     }

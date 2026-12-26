@@ -85,12 +85,14 @@ QString cleanBoxName(QString name) {
 
 QList<boxsync::IncomingPlaylist> boxsync::parseIncomingPlaylists(const QJsonObject& answer) {
     QList<IncomingPlaylist> out;
-    for (const auto& value : answer.value(QStringLiteral("playlists")).toArray()) {
+    const auto playlistValues = answer.value(QStringLiteral("playlists")).toArray();
+    for (const auto& value : playlistValues) {
         const QJsonObject obj = value.toObject();
         IncomingPlaylist playlist;
         playlist.id = obj.value(QStringLiteral("id")).toInteger();
         playlist.name = cleanBoxName(obj.value(QStringLiteral("name")).toString());
-        for (const auto& relpath : obj.value(QStringLiteral("tracks")).toArray()) {
+        const auto trackValues = obj.value(QStringLiteral("tracks")).toArray();
+        for (const auto& relpath : trackValues) {
             playlist.relpaths << relpath.toString();
         }
         playlist.rev = obj.value(QStringLiteral("rev")).toInteger();
@@ -122,6 +124,7 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
         return result;
     }
     PlaylistDAO& dao = pCollection->getPlaylistDAO();
+    QList<int> positions;
     for (const IncomingPlaylist& incoming : playlists) {
         const int ownId = ownPlaylistId(db, incoming.name);
         const bool ownExists = ownId >= 0 && dao.playlistExists(ownId) &&
@@ -161,7 +164,7 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
         if (ownExists) {
             const QString shownName = dao.getPlaylistName(ownId);
             // Same playlist, contents swapped (it may have been renamed or moved since).
-            QList<int> positions;
+            positions.clear();
             const int count = dao.tracksInPlaylist(ownId);
             for (int position = 1; position <= count; ++position) {
                 positions << position;

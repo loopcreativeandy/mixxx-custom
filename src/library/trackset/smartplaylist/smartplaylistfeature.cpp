@@ -450,7 +450,7 @@ int SmartPlaylistFeature::keyLeverFromModelIndex(const QModelIndex& index) const
         return -1;
     }
     bool ok = false;
-    const int lever = text.mid(kKeyLeverPrefix.size()).toInt(&ok);
+    const int lever = QStringView(text).mid(kKeyLeverPrefix.size()).toInt(&ok);
     if (!ok || lever < 0 || lever >= andykey::kLeverCount) {
         return -1;
     }

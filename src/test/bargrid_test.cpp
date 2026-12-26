@@ -1328,7 +1328,7 @@ TEST_F(BarGridStoreTest, CP192MarkerSymbolsMigratedOncePerDatabase) {
     addCue(4, kPhraseMarker);
     EXPECT_EQ(0, migrateMarkerSymbols(dbConnection()));
     { Store store(dbConnection()); } // the Store runs it too - still nothing
-    EXPECT_EQ(kPhraseMarker, labels().last());
+    EXPECT_EQ(kPhraseMarker, labels().constLast());
 }
 
 TEST_F(BarGridStoreTest, LibraryWarningsFromCuesTableRowAndLiveDeck) {

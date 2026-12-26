@@ -531,7 +531,8 @@ void LyricsIndex::ensureLibraryMapping() {
     m_trackIdsByRow.resize(m_paths.entryCount());
     m_libraryTrackCount = tracks.size();
     m_matchedCount = 0;
-    for (const auto& [trackId, row] : m_paths.match(tracks)) {
+    const auto matches = m_paths.match(tracks);
+    for (const auto& [trackId, row] : matches) {
         m_trackIdsByRow[row].append(trackId);
         ++m_matchedCount;
     }

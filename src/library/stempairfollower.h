@@ -286,7 +286,7 @@ class Follower : public QObject {
             const TrackPointer& pTarget,
             BeatsPointer pSourceGrid,
             bool async,
-            std::function<void(std::optional<double>)> then);
+            const std::function<void(std::optional<double>)>& then);
     void applyHotcues(const TrackPointer& pSource,
             const TrackPointer& pTarget,
             const QList<int>& indices,

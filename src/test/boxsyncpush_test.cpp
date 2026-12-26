@@ -205,7 +205,8 @@ class BoxSyncPushFlowTest : public LibraryTest {
 
     void TearDown() override {
         // dialogs the sync left open
-        for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pWidget : topLevels) {
             pWidget->close();
         }
     }
@@ -251,7 +252,8 @@ class BoxSyncPushFlowTest : public LibraryTest {
 
     QStringList outboxIds() const {
         QStringList ids;
-        for (const QJsonObject& entry : te::readOutbox(settingsPath())) {
+        const auto outbox = te::readOutbox(settingsPath());
+        for (const QJsonObject& entry : outbox) {
             ids << entry.value(QStringLiteral("id")).toString();
         }
         return ids;
@@ -275,10 +277,11 @@ class BoxSyncPushFlowTest : public LibraryTest {
         QFile file(QDir(settingsPath()).filePath(QStringLiteral("boxsync_state.json")));
         QList<qint64> revs;
         if (file.open(QIODevice::ReadOnly)) {
-            for (const auto& rev : QJsonDocument::fromJson(file.readAll())
-                            .object()
-                            .value(QStringLiteral("own_revs"))
-                            .toArray()) {
+            const auto ownRevs = QJsonDocument::fromJson(file.readAll())
+                                         .object()
+                                         .value(QStringLiteral("own_revs"))
+                                         .toArray();
+            for (const auto& rev : ownRevs) {
                 revs.append(rev.toInteger());
             }
         }
@@ -286,8 +289,10 @@ class BoxSyncPushFlowTest : public LibraryTest {
     }
 
     static QPushButton* visibleButton(const QString& text) {
-        for (QWidget* pTop : QApplication::topLevelWidgets()) {
-            for (QPushButton* pButton : pTop->findChildren<QPushButton*>()) {
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pTop : topLevels) {
+            const auto buttons = pTop->findChildren<QPushButton*>();
+            for (QPushButton* pButton : buttons) {
                 if (pButton->isVisible() && pButton->text() == text) {
                     return pButton;
                 }
@@ -352,7 +357,7 @@ TEST_F(BoxSyncPushFlowTest, PushConfirmsArchivesAndTakesTheBoxValues) {
     EXPECT_EQ(QStringLiteral("/api/changes"), paths[4]);
 
     // wire format: only the box's keys, relpath filled in
-    const QJsonArray sent = QJsonDocument::fromJson(box.requests()[2].body)
+    const QJsonArray sent = QJsonDocument::fromJson(box.requests().at(2).body)
                                     .object()
                                     .value(QStringLiteral("edits"))
                                     .toArray();
@@ -781,8 +786,10 @@ TEST_F(BoxSyncPushFlowTest, OwnEditsStayKnownWhenThePullIsDeclined) {
             },
             10000));
     bool offeredOne = false;
-    for (QWidget* pTop : QApplication::topLevelWidgets()) {
-        for (QCheckBox* pCheck : pTop->findChildren<QCheckBox*>()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pTop : topLevels) {
+        const auto checks = pTop->findChildren<QCheckBox*>();
+        for (QCheckBox* pCheck : checks) {
             if (pCheck->isVisible() && pCheck->text().contains(QStringLiteral("1 song"))) {
                 offeredOne = true;
             }
@@ -892,7 +899,8 @@ TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
     m_trackA->trySetBpm(97.53);
     m_trackA->setKey(mixxx::track::io::key::A_MINOR, mixxx::track::io::key::USER);
     trackCollectionManager()->saveTrack(m_trackA);
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevels) {
         pWidget->close();
     }
     {
@@ -916,7 +924,8 @@ TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
     EXPECT_EQ(QStringLiteral("Fusion!"), m_trackA->getComment());
 
     // nothing changed since → nothing sent again
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevelsNow = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevelsNow) {
         pWidget->close();
     }
     {
@@ -930,7 +939,8 @@ TEST_F(BoxSyncPushFlowTest, BpmKeyFirstSyncOnlySnapshotsThenSendsChanges) {
     // Andy halves it: had a value, now another = high confidence, BPM only
     m_trackA->trySetBpm(97.53 / 2);
     trackCollectionManager()->saveTrack(m_trackA);
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevelsLast = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevelsLast) {
         pWidget->close();
     }
     {
@@ -981,7 +991,8 @@ TEST_F(BoxSyncPushFlowTest, SyncSavesLoadedTracksBeforeReadingBpm) {
     // Andy halves the BPM of the track in a deck - NOT saved to the DB yet
     m_trackA->trySetBpm(70.21);
     ASSERT_TRUE(m_trackA->isDirty());
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevels) {
         pWidget->close();
     }
     {
@@ -1009,11 +1020,13 @@ TEST_F(BoxSyncPushFlowTest, SummaryTextIsSelectable) {
     ASSERT_TRUE(waitForEnd());
     QTest::qWait(100);
     int textLabels = 0;
-    for (QWidget* pTop : QApplication::topLevelWidgets()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pTop : topLevels) {
         if (!pTop->isVisible()) {
             continue;
         }
-        for (QLabel* pLabel : pTop->findChildren<QLabel*>()) {
+        const auto labels = pTop->findChildren<QLabel*>();
+        for (QLabel* pLabel : labels) {
             if (!pLabel->isVisible() || pLabel->text().isEmpty()) {
                 continue;
             }
@@ -1147,7 +1160,8 @@ TEST_F(BoxSyncPushFlowTest, LaptopScanRemembersFirstThenSendsFileTagChanges) {
     // a tagger on the laptop changes song A's file
     QTest::qWait(20); // a different mtime even on coarse clocks
     writeFileTags(m_pathA, QStringLiteral("Fusion!, Pop!"), QStringLiteral("77777 high energy"));
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevels) {
         pWidget->close();
     }
     {
@@ -1170,7 +1184,8 @@ TEST_F(BoxSyncPushFlowTest, LaptopScanRemembersFirstThenSendsFileTagChanges) {
     EXPECT_EQ(QStringLiteral("77777 high energy"), m_trackA->getGrouping());
 
     // nothing changed since -> nothing sent again
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevelsNow = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevelsNow) {
         pWidget->close();
     }
     {
@@ -1276,7 +1291,8 @@ TEST_F(BoxSyncPushFlowTest, ClawyPlaylistsLandInIncomingAndAResendReplacesThem) 
     ASSERT_EQ(1, acks.size());
     EXPECT_EQ(QJsonArray{7}, acks[0]);
     // resent with other contents → the same playlist, contents swapped
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevels) {
         pWidget->close();
     }
     nextId = 8;
@@ -1292,7 +1308,8 @@ TEST_F(BoxSyncPushFlowTest, ClawyPlaylistsLandInIncomingAndAResendReplacesThem) 
     EXPECT_EQ(QList<TrackId>{m_trackB->getId()}, dao.getTrackIdsInPlaylistOrder(his));
     ASSERT_EQ(2, acks.size());
     // locked by Andy → left alone, still reported delivered
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevelsNow = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevelsNow) {
         pWidget->close();
     }
     dao.setPlaylistLocked(ours, true);
@@ -1359,8 +1376,10 @@ TEST_F(BoxSyncPushFlowTest, NewerControllerIsOfferedTickedAndInstalled) {
             },
             10000)); // nothing else changed on the box: asked for the controller alone
     QCheckBox* pCheck = nullptr;
-    for (QWidget* pTop : QApplication::topLevelWidgets()) {
-        for (QCheckBox* pBox : pTop->findChildren<QCheckBox*>()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pTop : topLevels) {
+        const auto boxes = pTop->findChildren<QCheckBox*>();
+        for (QCheckBox* pBox : boxes) {
             if (pBox->isVisible() && pBox->text().contains(QStringLiteral("controller v47"))) {
                 pCheck = pBox;
             }
@@ -1405,8 +1424,10 @@ TEST_F(BoxSyncPushFlowTest, ControllerUntickedOrSameVersionIsLeftAlone) {
                     return pLoad != nullptr;
                 },
                 10000));
-        for (QWidget* pTop : QApplication::topLevelWidgets()) {
-            for (QCheckBox* pBox : pTop->findChildren<QCheckBox*>()) {
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pTop : topLevels) {
+            const auto boxes = pTop->findChildren<QCheckBox*>();
+            for (QCheckBox* pBox : boxes) {
                 if (pBox->isVisible() && pBox->text().contains(QStringLiteral("controller"))) {
                     pBox->setChecked(false);
                 }
@@ -1419,7 +1440,8 @@ TEST_F(BoxSyncPushFlowTest, ControllerUntickedOrSameVersionIsLeftAlone) {
     EXPECT_EQ(0, reloads);
     EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/controller/myController.js")));
     // same version on both sides: no question at all
-    for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pWidget : topLevels) {
         pWidget->close();
     }
     ASSERT_TRUE(local.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -1441,8 +1463,10 @@ QPushButton* waitForButton(const QString& text) {
     QPushButton* pFound = nullptr;
     (void)QTest::qWaitFor(
             [&] {
-                for (QWidget* pTop : QApplication::topLevelWidgets()) {
-                    for (QPushButton* pButton : pTop->findChildren<QPushButton*>()) {
+                const auto topLevels = QApplication::topLevelWidgets();
+                for (QWidget* pTop : topLevels) {
+                    const auto buttons = pTop->findChildren<QPushButton*>();
+                    for (QPushButton* pButton : buttons) {
                         if (pButton->isVisible() && pButton->text() == text) {
                             pFound = pButton;
                         }
@@ -1456,8 +1480,10 @@ QPushButton* waitForButton(const QString& text) {
 
 QString dialogText() {
     QString text;
-    for (QWidget* pTop : QApplication::topLevelWidgets()) {
-        for (QLabel* pLabel : pTop->findChildren<QLabel*>()) {
+    const auto topLevels = QApplication::topLevelWidgets();
+    for (QWidget* pTop : topLevels) {
+        const auto labels = pTop->findChildren<QLabel*>();
+        for (QLabel* pLabel : labels) {
             text += pLabel->text() + QChar('\n');
         }
     }
@@ -1596,7 +1622,8 @@ TEST_F(BoxSyncPushFlowTest, ClawyPlaylistIsNeverEmptiedByAnUpdate) {
     writeConfig(box);
     PlaylistDAO& dao = internalCollection()->getPlaylistDAO();
     const auto syncOnce = [&] {
-        for (QWidget* pWidget : QApplication::topLevelWidgets()) {
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pWidget : topLevels) {
             pWidget->close();
         }
         BoxSync sync(trackCollectionManager(), config(), nullptr);
@@ -1710,7 +1737,8 @@ TEST_F(BoxSyncPushFlowTest, RatingLogsAndSmartPlaylistsAreBackedUp) {
     sync.start();
     ASSERT_TRUE(waitForEnd());
     QStringList sent;
-    for (const Request& r : box.requests()) {
+    const auto requests = box.requests();
+    for (const Request& r : requests) {
         if (r.path == QStringLiteral("/api/settings") && r.method == "PUT") {
             sent << r.query.section(QChar('&'), 0, 0) + QChar(' ') + QString::fromUtf8(r.body);
         }

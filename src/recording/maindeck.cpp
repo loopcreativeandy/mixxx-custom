@@ -44,12 +44,12 @@ void Tracker::tick(const QList<Level>& levels, qint64 tickStartMillis, qint64 no
         if (it.value() < maxGain * kTieRatio) {
             continue;
         }
-        auto since = m_candidateSince.constFind(it.key());
-        if (since == m_candidateSince.cend()) {
-            since = m_candidateSince.insert(it.key(), tickStartMillis);
+        if (!m_candidateSince.contains(it.key())) {
+            m_candidateSince.insert(it.key(), tickStartMillis);
         }
-        if (nowMillis - since.value() >= kHoldMillis && !m_mainSince.contains(it.key())) {
-            m_mainSince.insert(it.key(), since.value());
+        const qint64 since = m_candidateSince.value(it.key());
+        if (nowMillis - since >= kHoldMillis && !m_mainSince.contains(it.key())) {
+            m_mainSince.insert(it.key(), since);
         }
     }
 }

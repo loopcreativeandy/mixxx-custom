@@ -137,7 +137,8 @@ TEST_F(SimilarityIndexTest, seedIsNeverItsOwnNeighbour) {
     ASSERT_TRUE(index.openForTesting(indexPath()));
     index.setLibraryTracksForTesting(fourNeighbourLibrary());
 
-    for (const auto& result : index.nearest(trackId(1), 10)) {
+    const auto nearest = index.nearest(trackId(1), 10);
+    for (const auto& result : nearest) {
         EXPECT_NE(trackId(1), result.trackId);
     }
 }

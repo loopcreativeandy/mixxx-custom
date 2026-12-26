@@ -193,7 +193,7 @@ TEST_F(SetTracklistTest, SidecarSitsNextToTheRecording) {
 }
 
 TEST_F(SetTracklistTest, ReachedThirtySecondsInOrAtTheEnd) {
-    EXPECT_EQ(81000 + 30000, reachedAtMillis(sampleEntries()[1]));
+    EXPECT_EQ(81000 + 30000, reachedAtMillis(sampleEntries().at(1)));
     EXPECT_EQ(5000 + 12000, reachedAtMillis(Entry{{}, {}, QStringLiteral("t"), 5000, 12000}));
 }
 
