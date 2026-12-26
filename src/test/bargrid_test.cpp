@@ -1570,6 +1570,54 @@ TEST(BarGridTest, AutoMarkerPlanUsesPadNineUpAndNeverOverwrites) {
     EXPECT_EQ(1, plan.alreadyMarked);
 }
 
+// Andy: chorus markers found by the box arrive faded on pads 9 and up, pads 2-8
+// stay free for loops.
+TEST(BarGridTest, AutoChorusesGoToPadNineUpNeverToTheLoopPads) {
+    EXPECT_EQ(MarkerKind::Chorus, autoMarkerKindOf(QStringLiteral("chorus")));
+    EXPECT_EQ(MarkerKind::TempoChange, autoMarkerKindOf(QStringLiteral("tempo")));
+    EXPECT_EQ(MarkerKind::KeyChange, autoMarkerKindOf(QStringLiteral("key")));
+    EXPECT_EQ(MarkerKind::None, autoMarkerKindOf(QStringLiteral("bridge")));
+    const QList<AutoMarkerSuggestion> suggestions{
+            {MarkerKind::Chorus, 50.2, QString()},
+            {MarkerKind::Chorus, 100.0, QString()},
+            {MarkerKind::Chorus, 150.0, QString()}};
+    EXPECT_EQ(QStringLiteral("chorus:50"), autoMarkerKey(suggestions[0]));
+    const auto snap = [](double s) { return std::round(s); };
+    // pad 9 taken; his own drop + chorus marker already at 101 s
+    AutoMarkerPlan plan = planAutoMarkers(suggestions,
+            {{0, MarkerKind::Start, 0},
+                    {8, MarkerKind::TempoChange, 50},
+                    {9, MarkerKind::Drop, 101, true}},
+            {},
+            snap);
+    ASSERT_EQ(2, plan.placements.size());
+    EXPECT_EQ(10, plan.placements[0].slot);
+    EXPECT_EQ(50.0, plan.placements[0].seconds);
+    EXPECT_EQ(kUncheckedMark + QChar(' ') + kChorusMarker, plan.placements[0].label);
+    EXPECT_EQ(11, plan.placements[1].slot);
+    EXPECT_EQ(1, plan.alreadyMarked);
+    // 9-16 full: on past 16, pads 5-8 stay free
+    QList<ExistingHotcue> full;
+    for (int slot = kAutoMarkerFirstSlot; slot < kAutoMarkerSlotCount; ++slot) {
+        full.append({slot, MarkerKind::None, 1});
+    }
+    plan = planAutoMarkers(suggestions, full, {}, snap);
+    ASSERT_EQ(3, plan.placements.size());
+    EXPECT_EQ(16, plan.placements[0].slot);
+    EXPECT_EQ(18, plan.placements[2].slot);
+    EXPECT_EQ(0, plan.fallback);
+    // placed (and deleted) before, now calculated a little further on: not again.
+    // A clearly different spot is a new suggestion.
+    plan = planAutoMarkers(suggestions,
+            {},
+            {QStringLiteral("chorus:52"), QStringLiteral("chorus:92"), QStringLiteral("tempo:150")},
+            snap);
+    ASSERT_EQ(2, plan.placements.size());
+    EXPECT_EQ(100.0, plan.placements[0].seconds);
+    EXPECT_EQ(150.0, plan.placements[1].seconds);
+    EXPECT_EQ(1, plan.alreadyPlaced);
+}
+
 TEST(BarGridTest, AutoMarkerMoveTargetsAndPlacedMarkers) {
     // N3 one-off move: first slot from pad 9 free on BOTH files of a pair.
     EXPECT_EQ(8, firstFreeSlot({{}, {}}));

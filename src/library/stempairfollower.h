@@ -238,10 +238,12 @@ class Follower : public QObject {
 
     /// B3: hotcue indices `indices` (0-15) of `pSource` onto its counterpart now.
     /// `fromAnalyzer`: not his edit - only when no cue of the counterpart gets lost.
+    /// `quiet`: no deck notice when it worked (Ctrl+B does hundreds of songs).
     void shareHotcues(const TrackPointer& pSource,
             const QList<int>& indices,
             bool async,
-            bool fromAnalyzer = false);
+            bool fromAnalyzer = false,
+            bool quiet = false);
 
   signals:
     /// One line for the deck notice (e.g. "Stem follows: 97.00 BPM - Artist - Title").
@@ -292,7 +294,8 @@ class Follower : public QObject {
     void applyHotcues(const TrackPointer& pSource,
             const TrackPointer& pTarget,
             const QList<int>& indices,
-            double offset);
+            double offset,
+            bool quiet = false);
     void schedule(const TrackPointer& pTrack, const Snapshot& before, bool grid, bool key);
     void flushPending();
     void approveBoth(const TrackPointer& pSource, const TrackPointer& pTarget);

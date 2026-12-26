@@ -202,6 +202,10 @@ constexpr int kAutoMarkerSlotCount = 16;
 constexpr int kAutoMarkerFallbackSlot = 4;
 /// An existing same-kind marker this close (checked or not) = already marked.
 constexpr double kAutoMarkerNearSeconds = 15.0;
+/// CP233: the box's chorus positions are recalculated now and then. A new one this
+/// close to one that was placed before is the same chorus, so a deleted marker
+/// doesn't come back a beat further on.
+constexpr double kSameChorusSeconds = 4.0;
 
 struct AutoMarkerSuggestion {
     MarkerKind kind = MarkerKind::None;
@@ -213,6 +217,7 @@ struct ExistingHotcue {
     int slot = -1; ///< 0-based hotcue index
     MarkerKind kind = MarkerKind::None;
     double seconds = 0;
+    bool chorus = false; ///< carries the chorus type, also next to other types
 };
 
 struct AutoMarkerPlacement {
@@ -232,10 +237,15 @@ struct AutoMarkerPlan {
 
 /// "◌ ⏱ 123>102": the kind's symbol + detail, behind the unchecked mark.
 QString autoMarkerLabel(MarkerKind kind, const QString& detail);
+/// The box's word for a marker ("tempo", "key", "chorus"). None = this version
+/// doesn't know it: leave it out.
+MarkerKind autoMarkerKindOf(const QString& boxKind);
 /// Stable key of a suggestion for andy_auto_marker_placed ("tempo:18").
 QString autoMarkerKey(const AutoMarkerSuggestion& suggestion);
 /// Pure planner: which suggestions become which hotcue. `snap` maps seconds to
 /// the nearest beat (identity if no grid). Never touches a taken slot.
+/// Choruses (CP233) never use the fallback pads 5–8, those are for his loops:
+/// they go on past pad 16 instead.
 AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
         const QList<ExistingHotcue>& existing,
         const QSet<QString>& placedKeys,

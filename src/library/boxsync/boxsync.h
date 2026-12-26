@@ -15,7 +15,9 @@
 #include "library/boxsync/incoming.h"
 #include "library/boxsync/replaced.h"
 #include "preferences/usersettings.h"
+#include "track/bargrid.h"
 #include "track/track_decl.h"
+#include "track/trackid.h"
 
 class QCheckBox;
 class QPlainTextEdit;
@@ -352,9 +354,14 @@ class BoxSync : public QObject {
     // CP162 (IDEA-27): GET /api/bpms → approve BPMs that match Andy's box BPM, then fetchChanges
     void fetchBoxBpms();
     void approveFromBox(const QHash<QString, double>& boxHighBpms);
-    // CP181 AUTO MARKERS: GET /api/markers → unchecked ⏱ (later 🔑) hotcues from pad 5 up, then fetchChanges
+    // CP181 AUTO MARKERS: GET /api/markers → unchecked ⏱ 🔑 Ⓒ (CP233) hotcues from pad 9 up, then fetchChanges
     void fetchBoxMarkers();
-    void placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers);
+    /// Lists the songs with something new to place (m_markerSongs).
+    void planAutoMarkerSongs(const QHash<QString, QJsonArray>& boxMarkers);
+    /// CP233: some songs per event-loop tick (the first choruses are > 1000 songs), then fetchChanges.
+    void placeMarkerBatch();
+    void placeMarkersOn(TrackId trackId,
+            const QList<mixxx::bargrid::AutoMarkerSuggestion>& suggestions);
     /// N3 (Andy): once, every auto marker Ctrl+B placed on pads
     /// 5–8 (checked or not) moves to the first pad 9+ free on the track AND its
     /// stem/original counterpart.
@@ -452,6 +459,14 @@ class BoxSync : public QObject {
     int m_autoMarkersPlaced = 0;      // CP181: unchecked change markers placed this sync
     int m_autoMarkerTracks = 0;       // CP181: on that many tracks
     int m_keyMarkersPlaced = 0;       // CP182: of m_autoMarkersPlaced, key-change (🔑) markers
+    int m_chorusMarkersPlaced = 0;    // CP233: of m_autoMarkersPlaced, chorus (Ⓒ) markers
+    struct MarkerSong {
+        TrackId id;
+        QList<mixxx::bargrid::AutoMarkerSuggestion> suggestions;
+    };
+    QList<MarkerSong> m_markerSongs; // CP233: still to do this sync
+    int m_markerIndex = 0;
+    QHash<int, QSet<QString>> m_placedMarkerKeys; // andy_auto_marker_placed, by track id
     int m_autoMarkersNoFreePad = 0;   // CP181: skipped, pads 5–16 all taken
     int m_autoMarkersFallback = 0;    // N3: placed on pads 5–8 because 9–16 were full
     int m_autoMarkersMoved = 0;       // N3 one-off: moved from pads 5–8 to 9+

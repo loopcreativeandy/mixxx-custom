@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -30,6 +31,7 @@
 #include "library/trackedits/tagedit.h"
 #include "sources/metadatasourcetaglib.h"
 #include "test/librarytest.h"
+#include "track/bargrid.h"
 #include "track/track.h"
 #include "track/trackmetadata.h"
 
@@ -595,6 +597,80 @@ TEST_F(BoxSyncPushFlowTest, EndBackupOnlyWhenTheSyncChangedTheDb) {
     QTest::qWait(100);
     EXPECT_EQ(1, box.paths().count(QStringLiteral("/api/mixxxdb")))
             << box.paths().join(QChar(' ')).toStdString();
+}
+
+// CP233, Andy: the choruses the box found come with Ctrl+B, faded until he confirms
+// them, on pads 9 and up. More songs than one batch.
+TEST_F(BoxSyncPushFlowTest, SuggestedChorusesArriveFadedOnPadsNineUp) {
+    constexpr int kSongs = 45;
+    QStringList paths{m_pathA};
+    for (int i = 1; i < kSongs; ++i) {
+        paths << m_root.filePath(QStringLiteral("2026/c%1.mp3").arg(i));
+        mixxxtest::copyFile(m_pathA, paths.last());
+        ASSERT_TRUE(getOrAddTrackByLocation(paths.last()));
+    }
+    double shift = 0;
+    FakeBox box([&](const Request& r) {
+        if (r.path != QStringLiteral("/api/markers")) {
+            return defaultAnswer(r);
+        }
+        // like the real box: choruses only for a Mixxx that asks
+        QJsonObject markers;
+        if (r.query == QStringLiteral("chorus=1")) {
+            for (const QString& path : std::as_const(paths)) {
+                markers.insert(QStringLiteral("2026/") + QFileInfo(path).fileName(),
+                        QJsonArray{QJsonObject{{"kind", "chorus"}, {"sec", 40 + shift}},
+                                QJsonObject{{"kind", "chorus"}, {"sec", 90 + shift}},
+                                QJsonObject{{"kind", "bridge"}, {"sec", 70}}});
+            }
+        }
+        return QPair<int, QJsonObject>{200, QJsonObject{{"markers", markers}}};
+    });
+    writeConfig(box);
+    // his own loop pads
+    m_trackA->createAndAddCue(mixxx::CueType::HotCue,
+            4,
+            mixxx::audio::FramePos(1000),
+            mixxx::audio::kInvalidFramePos,
+            mixxx::bargrid::kNoTypeColor);
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    const QString faded = mixxx::bargrid::autoMarkerLabel(
+            mixxx::bargrid::MarkerKind::Chorus, QString());
+    for (const QString& path : std::as_const(paths)) {
+        const TrackPointer pTrack = getOrAddTrackByLocation(path);
+        for (int slot : {8, 9}) {
+            const CuePointer pCue = pTrack->findHotcueByIndex(slot);
+            ASSERT_TRUE(pCue) << path.toStdString() << " " << slot;
+            EXPECT_EQ(faded, pCue->getLabel());
+            EXPECT_NEAR(slot == 8 ? 40.0 : 90.0,
+                    pCue->getPosition().value() / pTrack->getSampleRate().toDouble(),
+                    0.01);
+        }
+        EXPECT_FALSE(pTrack->findHotcueByIndex(10)); // "bridge" is unknown here: left out
+        EXPECT_FALSE(pTrack->findHotcueByIndex(5));
+    }
+    EXPECT_EQ(QString(), m_trackA->findHotcueByIndex(4)->getLabel());
+
+    // One deleted, one confirmed. Calculated again on the box, a beat later: nothing comes back.
+    m_trackA->removeCue(m_trackA->findHotcueByIndex(8));
+    mixxx::bargrid::setUnchecked(m_trackA->findHotcueByIndex(9).get(), false);
+    shift = 1;
+    TearDown(); // the first sync's window
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        ASSERT_TRUE(waitForEnd());
+        QTest::qWait(100);
+    }
+    EXPECT_EQ(2, box.paths().count(QStringLiteral("/api/markers")));
+    EXPECT_FALSE(m_trackA->findHotcueByIndex(8));
+    EXPECT_EQ(mixxx::bargrid::kChorusMarker, m_trackA->findHotcueByIndex(9)->getLabel());
+    EXPECT_FALSE(m_trackA->findHotcueByIndex(10));
 }
 
 QPair<int, QJsonObject> boxWithOneChangedSong(const Request& r) {

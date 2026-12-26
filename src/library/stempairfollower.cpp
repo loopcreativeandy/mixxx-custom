@@ -914,7 +914,8 @@ bool Follower::applyHotcueLink(const HotcueLink& link) {
 void Follower::shareHotcues(const TrackPointer& pSource,
         const QList<int>& indices,
         bool async,
-        bool fromAnalyzer) {
+        bool fromAnalyzer,
+        bool quiet) {
     const TrackPointer pTarget = counterpartOf(pSource);
     if (!pTarget || indices.isEmpty()) {
         return;
@@ -923,7 +924,7 @@ void Follower::shareHotcues(const TrackPointer& pSource,
             pTarget,
             pSource->getBeats(),
             async,
-            [this, pSource, pTarget, indices, fromAnalyzer](std::optional<double> offset) {
+            [this, pSource, pTarget, indices, fromAnalyzer, quiet](std::optional<double> offset) {
                 if (!offset) {
                     emit notice(tr("%1 couldn't be lined up - hotcue NOT shared - %2")
                                     .arg(stemoriginal::isStemFileLocation(
@@ -945,14 +946,15 @@ void Follower::shareHotcues(const TrackPointer& pSource,
                                    << pTarget->getLocation();
                     return;
                 }
-                applyHotcues(pSource, pTarget, indices, *offset);
+                applyHotcues(pSource, pTarget, indices, *offset, quiet);
             });
 }
 
 void Follower::applyHotcues(const TrackPointer& pSource,
         const TrackPointer& pTarget,
         const QList<int>& indices,
-        double offset) {
+        double offset,
+        bool quiet) {
     QStringList changed;
     emit cuesAboutToArrive(pTarget);
     for (int slot : indices) {
@@ -971,6 +973,9 @@ void Follower::applyHotcues(const TrackPointer& pSource,
     }
     kLogger.info() << "hotcues" << changed << "shared" << pSource->getLocation() << "->"
                    << pTarget->getLocation();
+    if (quiet) {
+        return;
+    }
     emit notice(tr("%1 follows: hotcue %2 - %3")
                         .arg(stemoriginal::isStemFileLocation(pTarget->getLocation())
                                         ? tr("Stem")

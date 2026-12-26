@@ -45,6 +45,7 @@
 #include "library/stemoriginal.h"
 #include "library/stempairfollower.h"
 #include "library/library_prefs.h"
+#include "library/queryutil.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
 #include "library/trackcollectionmanager.h"
@@ -65,6 +66,7 @@ constexpr int kConnectTimeoutMs = 3000;   // per URL, tried once at startup
 constexpr int kStallTimeoutMs = 30000;    // no bytes for this long → abort
 constexpr int kPageSize = 2000;
 constexpr int kApplyBatch = 40;           // songs per event-loop tick (keeps the UI alive)
+constexpr int kMarkerBatch = 20;          // the same for suggested markers (loads and saves each song)
 constexpr int kPushBatch = 100;           // CP153: edits per POST /api/edits (box max 500)
 constexpr int kPushTimeoutMs = 120000;    // CP153: the box writes + proves MP3s per edit
 constexpr int kMaxListedLines = 12;       // CP153: warnings / problems listed in the dialog
@@ -930,6 +932,10 @@ void BoxSync::start() {
     m_autoMarkersPlaced = 0;
     m_autoMarkerTracks = 0;
     m_keyMarkersPlaced = 0;
+    m_chorusMarkersPlaced = 0;
+    m_markerSongs.clear();
+    m_markerIndex = 0;
+    m_placedMarkerKeys.clear();
     m_autoMarkersNoFreePad = 0;
     m_autoMarkersFallback = 0;
     m_autoMarkersMoved = 0;
@@ -1470,8 +1476,10 @@ void BoxSync::fetchBoxMarkers() {
         fetchChanges(m_lastRev);
         return;
     }
-    setState(State::Fetching, tr("Placing suggested tempo/key-change markers…"));
-    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/markers")));
+    setState(State::Fetching, tr("Placing suggested markers…"));
+    // chorus=1: the box sends choruses only to a Mixxx that asks for them, older
+    // versions would take them for tempo changes.
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/markers?chorus=1")));
     request.setRawHeader("Authorization", "Bearer " + m_token);
     request.setTransferTimeout(kStallTimeoutMs);
     QNetworkReply* pReply = m_pNetwork->get(request);
@@ -1490,13 +1498,13 @@ void BoxSync::fetchBoxMarkers() {
             for (auto it = markers.constBegin(); it != markers.constEnd(); ++it) {
                 box.insert(it.key(), it.value().toArray());
             }
-            placeAutoMarkers(box);
+            planAutoMarkerSongs(box);
         }
-        fetchChanges(m_lastRev);
+        placeMarkerBatch();
     });
 }
 
-void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
+void BoxSync::planAutoMarkerSongs(const QHash<QString, QJsonArray>& boxMarkers) {
     namespace bg = mixxx::bargrid;
     if (boxMarkers.isEmpty()) {
         return;
@@ -1512,18 +1520,12 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
         m_autoMarkerProblem = query.lastError().text();
         return;
     }
-    QHash<int, QSet<QString>> placedKeys;
     if (query.exec(QStringLiteral("SELECT track_id, suggestion FROM andy_auto_marker_placed"))) {
         while (query.next()) {
-            placedKeys[query.value(0).toInt()].insert(query.value(1).toString());
+            m_placedMarkerKeys[query.value(0).toInt()].insert(query.value(1).toString());
         }
     }
-    moveAutoMarkersToBankTwo(placedKeys);
-    struct Candidate {
-        TrackId id;
-        QList<bg::AutoMarkerSuggestion> suggestions;
-    };
-    QList<Candidate> candidates;
+    moveAutoMarkersToBankTwo(m_placedMarkerKeys);
     if (!query.exec(QStringLiteral(
                 "SELECT library.id, track_locations.location FROM library "
                 "JOIN track_locations ON track_locations.id = library.location "
@@ -1537,18 +1539,54 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
         if (it == boxMarkers.constEnd()) {
             continue;
         }
-        Candidate candidate{TrackId(query.value(0)), {}};
+        MarkerSong song{TrackId(query.value(0)), {}};
+        const QSet<QString> placed = m_placedMarkerKeys.value(song.id.toVariant().toInt());
+        bool anyNew = false;
         for (const QJsonValue& value : it.value()) {
             const QJsonObject point = value.toObject();
-            const QString kind = point.value(QStringLiteral("kind")).toString();
-            candidate.suggestions.append(bg::AutoMarkerSuggestion{
-                    kind == QLatin1String("key") ? bg::MarkerKind::KeyChange
-                                                 : bg::MarkerKind::TempoChange,
+            const bg::MarkerKind kind =
+                    bg::autoMarkerKindOf(point.value(QStringLiteral("kind")).toString());
+            if (kind == bg::MarkerKind::None) {
+                continue; // something newer than this version
+            }
+            song.suggestions.append(bg::AutoMarkerSuggestion{kind,
                     point.value(QStringLiteral("sec")).toDouble(),
                     point.value(QStringLiteral("detail")).toString()});
+            anyNew = anyNew || !placed.contains(bg::autoMarkerKey(song.suggestions.constLast()));
         }
-        candidates.append(candidate);
+        if (anyNew) { // nothing new: don't even load the track
+            m_markerSongs.append(song);
+        }
     }
+}
+
+void BoxSync::placeMarkerBatch() {
+    const int total = static_cast<int>(m_markerSongs.size());
+    const int end = std::min(m_markerIndex + kMarkerBatch, total);
+    for (; m_markerIndex < end; ++m_markerIndex) {
+        const MarkerSong& song = m_markerSongs.at(m_markerIndex);
+        placeMarkersOn(song.id, song.suggestions);
+    }
+    if (m_markerIndex < total) {
+        setState(State::Fetching,
+                tr("Placing suggested markers… song %1 of %2").arg(m_markerIndex).arg(total));
+        QTimer::singleShot(0, this, &BoxSync::placeMarkerBatch);
+        return;
+    }
+    if (total > 0) {
+        kLogger.info() << "auto markers:" << m_autoMarkersPlaced << "placed on"
+                       << m_autoMarkerTracks << "tracks," << m_autoMarkersNoFreePad
+                       << "without a free pad";
+    }
+    m_markerSongs.clear();
+    m_markerIndex = 0;
+    fetchChanges(m_lastRev);
+}
+
+void BoxSync::placeMarkersOn(
+        TrackId trackId, const QList<mixxx::bargrid::AutoMarkerSuggestion>& suggestions) {
+    namespace bg = mixxx::bargrid;
+    const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
     // Pads 1–8 stay Andy's (N3 2026-12-08: "pad nine and onwards", 5–8 only when
     // 9–16 are full); mixxx.cfg [BoxSync] auto_marker_first_pad can move it.
     const int firstSlot = std::clamp(
@@ -1558,122 +1596,115 @@ void BoxSync::placeAutoMarkers(const QHash<QString, QJsonArray>& boxMarkers) {
                     1,
             0,
             bg::kAutoMarkerSlotCount - 1);
-    const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    const QSet<QString> placed = m_placedMarkerKeys.value(trackId.toVariant().toInt());
+    // Through the Track object: a deck that has the song loaded shows it at once.
+    const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(trackId);
+    const double sampleRate = pTrack ? pTrack->getSampleRate().toDouble() : 0.0;
+    if (!pTrack || sampleRate <= 0) {
+        return; // not analysed yet: tried again next sync
+    }
     QList<bg::ExistingHotcue> existing;
-    QList<int> placedSlots;
-    for (const Candidate& candidate : std::as_const(candidates)) {
-        QSet<QString> placed = placedKeys.value(candidate.id.toVariant().toInt());
-        bool anyNew = false;
-        for (const auto& suggestion : candidate.suggestions) {
-            anyNew = anyNew || !placed.contains(bg::autoMarkerKey(suggestion));
+    const auto cues = pTrack->getCuePoints();
+    for (const CuePointer& pCue : cues) {
+        if (!pCue || pCue->getHotCue() < 0) {
+            continue;
         }
-        if (!anyNew) {
-            continue; // nothing new: don't even load the track
-        }
-        // Through the Track object: a deck that has the song loaded shows it at once.
-        const TrackPointer pTrack = m_pTrackCollectionManager->getTrackById(candidate.id);
-        const double sampleRate = pTrack ? pTrack->getSampleRate().toDouble() : 0.0;
-        if (!pTrack || sampleRate <= 0) {
-            continue; // not analysed yet: tried again next sync
-        }
-        existing.clear();
-        const auto cues = pTrack->getCuePoints();
-        for (const CuePointer& pCue : cues) {
-            if (!pCue || pCue->getHotCue() < 0) {
-                continue;
+        const auto position = pCue->getPosition();
+        existing.append(bg::ExistingHotcue{pCue->getHotCue(),
+                pCue->getType() == mixxx::CueType::HotCue ? bg::changeKindOf(pCue->getLabel())
+                                                          : bg::MarkerKind::None,
+                position.isValid() ? position.value() / sampleRate : 0.0,
+                pCue->getType() == mixxx::CueType::HotCue &&
+                        bg::hasMarkerKind(pCue->getLabel(), bg::MarkerKind::Chorus)});
+    }
+    // N2: hotcues 1–16 are one set per song (original ↔ stem) — a pad taken on
+    // the counterpart is taken here too, the marker is mirrored there below.
+    const TrackId counterpartId = mixxx::stemoriginal::findCounterpartTrackId(db,
+            *pTrack,
+            mixxx::stemoriginal::isStemFileLocation(pTrack->getLocation())
+                    ? mixxx::stemoriginal::Counterpart::Original
+                    : mixxx::stemoriginal::Counterpart::Stem);
+    const TrackPointer pCounterpart = counterpartId.isValid()
+            ? m_pTrackCollectionManager->getTrackById(counterpartId)
+            : TrackPointer();
+    if (pCounterpart) {
+        const auto counterpartCues = pCounterpart->getCuePoints();
+        for (const CuePointer& pCue : counterpartCues) {
+            if (pCue && pCue->getHotCue() >= 0) {
+                existing.append(bg::ExistingHotcue{
+                        pCue->getHotCue(), bg::MarkerKind::None, -1000.0});
             }
-            const auto position = pCue->getPosition();
-            existing.append(bg::ExistingHotcue{pCue->getHotCue(),
-                    pCue->getType() == mixxx::CueType::HotCue ? bg::changeKindOf(pCue->getLabel())
-                                                              : bg::MarkerKind::None,
-                    position.isValid() ? position.value() / sampleRate : 0.0});
-        }
-        // N2: hotcues 1–16 are one set per song (original ↔ stem) — a pad taken on
-        // the counterpart is taken here too, the marker is mirrored there below.
-        const TrackId counterpartId = mixxx::stemoriginal::findCounterpartTrackId(db,
-                *pTrack,
-                mixxx::stemoriginal::isStemFileLocation(pTrack->getLocation())
-                        ? mixxx::stemoriginal::Counterpart::Original
-                        : mixxx::stemoriginal::Counterpart::Stem);
-        const TrackPointer pCounterpart = counterpartId.isValid()
-                ? m_pTrackCollectionManager->getTrackById(counterpartId)
-                : TrackPointer();
-        if (pCounterpart) {
-            const auto counterpartCues = pCounterpart->getCuePoints();
-            for (const CuePointer& pCue : counterpartCues) {
-                if (pCue && pCue->getHotCue() >= 0) {
-                    existing.append(bg::ExistingHotcue{
-                            pCue->getHotCue(), bg::MarkerKind::None, -1000.0});
-                }
-            }
-        }
-        const mixxx::BeatsPointer pBeats = pTrack->getBeats();
-        const auto snap = [&](double seconds) {
-            if (!pBeats) {
-                return seconds;
-            }
-            const auto beat = pBeats->findClosestBeat(mixxx::audio::FramePos(seconds * sampleRate));
-            return beat.isValid() ? beat.value() / sampleRate : seconds;
-        };
-        const bg::AutoMarkerPlan plan =
-                bg::planAutoMarkers(candidate.suggestions, existing, placed, snap, firstSlot);
-        m_autoMarkersNoFreePad += plan.noFreePad;
-        m_autoMarkersFallback += plan.fallback;
-        QStringList done;
-        placedSlots.clear();
-        for (const bg::AutoMarkerPlacement& placement : plan.placements) {
-            const CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::HotCue,
-                    placement.slot,
-                    mixxx::audio::FramePos(placement.seconds * sampleRate),
-                    mixxx::audio::kInvalidFramePos,
-                    bg::markerColor(placement.suggestion.kind).value_or(bg::kNoTypeColor));
-            if (!pCue) {
-                continue;
-            }
-            pCue->setLabel(placement.label);
-            placedSlots.append(placement.slot);
-            done.append(bg::autoMarkerKey(placement.suggestion));
-            if (placement.suggestion.kind == bg::MarkerKind::KeyChange) {
-                ++m_keyMarkersPlaced;
-            }
-        }
-        // Already marked by hand near the point = handled too: never offered again.
-        for (const auto& suggestion : candidate.suggestions) {
-            const QString key = bg::autoMarkerKey(suggestion);
-            if (!placed.contains(key) && !done.contains(key)) {
-                const bool noPad = std::none_of(plan.placements.cbegin(),
-                                           plan.placements.cend(),
-                                           [&](const auto& p) {
-                                               return bg::autoMarkerKey(p.suggestion) == key;
-                                           }) &&
-                        plan.noFreePad > 0;
-                if (!noPad) {
-                    done.append(key);
-                }
-            }
-        }
-        QSqlQuery insert(db);
-        insert.prepare(QStringLiteral(
-                "INSERT OR IGNORE INTO andy_auto_marker_placed (track_id, suggestion, placed_at) "
-                "VALUES (?, ?, ?)"));
-        for (const QString& key : std::as_const(done)) {
-            insert.bindValue(0, candidate.id.toVariant());
-            insert.bindValue(1, key);
-            insert.bindValue(2, now);
-            insert.exec();
-        }
-        if (!plan.placements.isEmpty()) {
-            m_autoMarkersPlaced += static_cast<int>(plan.placements.size());
-            ++m_autoMarkerTracks;
-        }
-        // N2: same markers on the stem, moved by the audio offset (into pads free there).
-        auto* pFollower = mixxx::stempair::Follower::instance();
-        if (pCounterpart && pFollower && !placedSlots.isEmpty()) {
-            pFollower->shareHotcues(pTrack, placedSlots, true);
         }
     }
-    kLogger.info() << "auto markers:" << m_autoMarkersPlaced << "placed on" << m_autoMarkerTracks
-                   << "tracks," << m_autoMarkersNoFreePad << "without a free pad";
+    const mixxx::BeatsPointer pBeats = pTrack->getBeats();
+    const auto snap = [&](double seconds) {
+        if (!pBeats) {
+            return seconds;
+        }
+        const auto beat = pBeats->findClosestBeat(mixxx::audio::FramePos(seconds * sampleRate));
+        return beat.isValid() ? beat.value() / sampleRate : seconds;
+    };
+    const bg::AutoMarkerPlan plan =
+            bg::planAutoMarkers(suggestions, existing, placed, snap, firstSlot);
+    m_autoMarkersNoFreePad += plan.noFreePad;
+    m_autoMarkersFallback += plan.fallback;
+    QStringList done;
+    QList<int> placedSlots;
+    for (const bg::AutoMarkerPlacement& placement : plan.placements) {
+        const CuePointer pCue = pTrack->createAndAddCue(mixxx::CueType::HotCue,
+                placement.slot,
+                mixxx::audio::FramePos(placement.seconds * sampleRate),
+                mixxx::audio::kInvalidFramePos,
+                bg::markerColor(placement.suggestion.kind).value_or(bg::kNoTypeColor));
+        if (!pCue) {
+            continue;
+        }
+        pCue->setLabel(placement.label);
+        placedSlots.append(placement.slot);
+        done.append(bg::autoMarkerKey(placement.suggestion));
+        if (placement.suggestion.kind == bg::MarkerKind::KeyChange) {
+            ++m_keyMarkersPlaced;
+        } else if (placement.suggestion.kind == bg::MarkerKind::Chorus) {
+            ++m_chorusMarkersPlaced;
+        }
+    }
+    // Already marked by hand near the point = handled too: never offered again.
+    for (const auto& suggestion : suggestions) {
+        const QString key = bg::autoMarkerKey(suggestion);
+        if (!placed.contains(key) && !done.contains(key)) {
+            const bool noPad = std::none_of(plan.placements.cbegin(),
+                                       plan.placements.cend(),
+                                       [&](const auto& p) {
+                                           return bg::autoMarkerKey(p.suggestion) == key;
+                                       }) &&
+                    plan.noFreePad > 0;
+            if (!noPad) {
+                done.append(key);
+            }
+        }
+    }
+    // One transaction, the first choruses are thousands of rows.
+    ScopedTransaction transaction(db);
+    QSqlQuery insert(db);
+    insert.prepare(QStringLiteral(
+            "INSERT OR IGNORE INTO andy_auto_marker_placed (track_id, suggestion, placed_at) "
+            "VALUES (?, ?, ?)"));
+    for (const QString& key : std::as_const(done)) {
+        insert.bindValue(0, trackId.toVariant());
+        insert.bindValue(1, key);
+        insert.bindValue(2, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        insert.exec();
+    }
+    transaction.commit();
+    if (!plan.placements.isEmpty()) {
+        m_autoMarkersPlaced += static_cast<int>(plan.placements.size());
+        ++m_autoMarkerTracks;
+    }
+    // N2: same markers on the stem, moved by the audio offset (into pads free there).
+    auto* pFollower = mixxx::stempair::Follower::instance();
+    if (pCounterpart && pFollower && !placedSlots.isEmpty()) {
+        pFollower->shareHotcues(pTrack, placedSlots, true, false, true);
+    }
 }
 
 void BoxSync::moveAutoMarkersToBankTwo(const QHash<int, QSet<QString>>& placedKeys) {
@@ -3225,13 +3256,17 @@ void BoxSync::finish() {
     // CP181 AUTO MARKERS: faded = unchecked; ✓ in the hotcue menu or T confirms, delete = gone for good.
     // CP182: tempo (⏱) and key (🔑) counted separately (Andy 2026-12-08, key-change markers).
     if (m_autoMarkersPlaced > 0) {
-        const int tempo = m_autoMarkersPlaced - m_keyMarkersPlaced;
+        const int tempo =
+                m_autoMarkersPlaced - m_keyMarkersPlaced - m_chorusMarkersPlaced;
         QStringList kinds;
         if (tempo > 0) {
             kinds << tr("%1 tempo-change").arg(tempo);
         }
         if (m_keyMarkersPlaced > 0) {
             kinds << tr("%1 key-change").arg(m_keyMarkersPlaced);
+        }
+        if (m_chorusMarkersPlaced > 0) {
+            kinds << tr("%1 chorus").arg(m_chorusMarkersPlaced);
         }
         fromBox << tr("%1 suggested marker(s) placed on %2 track(s) - faded until "
                       "you confirm them (hotcue menu checkmark), delete the wrong ones")

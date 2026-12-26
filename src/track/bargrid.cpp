@@ -11,6 +11,7 @@
 
 #include "track/antiloop.h"
 #include "track/cueinfo.h"
+#include "util/defs.h"
 
 namespace mixxx::bargrid {
 
@@ -571,10 +572,38 @@ QString autoMarkerLabel(MarkerKind kind, const QString& detail) {
     return uncheckedLabel(markedLabel(kind, detail.trimmed()));
 }
 
+MarkerKind autoMarkerKindOf(const QString& boxKind) {
+    if (boxKind == QLatin1String("tempo")) {
+        return MarkerKind::TempoChange;
+    }
+    if (boxKind == QLatin1String("key")) {
+        return MarkerKind::KeyChange;
+    }
+    if (boxKind == QLatin1String("chorus")) {
+        return MarkerKind::Chorus;
+    }
+    return MarkerKind::None;
+}
+
+namespace {
+
+/// CP233: this chorus was placed before, maybe a beat or two away.
+bool wasChorusPlaced(double seconds, const QSet<QString>& placedKeys) {
+    const QString prefix = QStringLiteral("chorus:");
+    return std::any_of(placedKeys.cbegin(), placedKeys.cend(), [&](const QString& key) {
+        bool ok = false;
+        const double placedAt = QStringView(key).mid(prefix.size()).toDouble(&ok);
+        return key.startsWith(prefix) && ok &&
+                std::abs(placedAt - seconds) <= kSameChorusSeconds;
+    });
+}
+
+} // namespace
+
 QString autoMarkerKey(const AutoMarkerSuggestion& suggestion) {
-    const QString kind = suggestion.kind == MarkerKind::KeyChange
-            ? QStringLiteral("key")
-            : QStringLiteral("tempo");
+    const QString kind = suggestion.kind == MarkerKind::KeyChange ? QStringLiteral("key")
+            : suggestion.kind == MarkerKind::Chorus               ? QStringLiteral("chorus")
+                                                                  : QStringLiteral("tempo");
     return kind + QLatin1Char(':') +
             QString::number(static_cast<long long>(std::llround(suggestion.seconds)));
 }
@@ -597,11 +626,13 @@ AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
         return a.seconds < b.seconds;
     });
     for (const AutoMarkerSuggestion& suggestion : std::as_const(sorted)) {
-        if (suggestion.kind != MarkerKind::TempoChange &&
+        const bool chorus = suggestion.kind == MarkerKind::Chorus;
+        if (!chorus && suggestion.kind != MarkerKind::TempoChange &&
                 suggestion.kind != MarkerKind::KeyChange) {
             continue;
         }
-        if (placedKeys.contains(autoMarkerKey(suggestion))) {
+        if (placedKeys.contains(autoMarkerKey(suggestion)) ||
+                (chorus && wasChorusPlaced(suggestion.seconds, placedKeys))) {
             ++plan.alreadyPlaced;
             continue;
         }
@@ -609,18 +640,23 @@ AutoMarkerPlan planAutoMarkers(const QList<AutoMarkerSuggestion>& suggestions,
         const bool nearExisting = std::any_of(markers.cbegin(),
                 markers.cend(),
                 [&](const ExistingHotcue& cue) {
-                    return cue.kind == suggestion.kind &&
+                    return (cue.kind == suggestion.kind || (chorus && cue.chorus)) &&
                             std::abs(cue.seconds - seconds) <= kAutoMarkerNearSeconds;
                 });
         if (nearExisting) {
             ++plan.alreadyMarked;
             continue;
         }
+        const int endSlot = chorus ? std::max(slotCount, kMaxNumberOfHotcues) : slotCount;
         int slot = firstSlot;
-        while (slot < slotCount && taken.contains(slot)) {
+        while (slot < endSlot && taken.contains(slot)) {
             ++slot;
         }
-        if (slot >= slotCount) {
+        if (slot >= endSlot && chorus) {
+            ++plan.noFreePad;
+            continue;
+        }
+        if (slot >= endSlot) {
             // 9–16 full: the free pads 5–8, never an existing cue.
             slot = fallbackSlot;
             while (slot < firstSlot && taken.contains(slot)) {
