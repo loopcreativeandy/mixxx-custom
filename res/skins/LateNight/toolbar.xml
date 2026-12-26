@@ -31,7 +31,7 @@
             <SetVariable name="Size">80f,20f</SetVariable>
             <SetVariable name="state_0_text">WAVEFORMS</SetVariable>
             <SetVariable name="state_1_text">WAVEFORMS</SetVariable>
-            <SetVariable name="ConfigKey">[Skin],show_waveforms</SetVariable>
+            <SetVariable name="ConfigKey"><Variable name="WaveformsKey"/></SetVariable>
           </Template>
 
           <Template src="skins:LateNight/controls/button_2state_persist.xml">
@@ -316,7 +316,7 @@
 
     </Children>
     <Connection>
-      <ConfigKey>[Skin],show_waveforms</ConfigKey>
+      <ConfigKey><Variable name="WaveformsKey"/></ConfigKey>
       <BindProperty>highlight</BindProperty>
     </Connection>
   </WidgetGroup>

@@ -362,13 +362,16 @@
 
     <SetVariable name="Align">center</SetVariable>
 
-    <!-- andy-custom: which settings show the effects / sampler / mic racks. The
-         rack, toolbar and settings templates are shared with the Andy Video
-         skin, which has its own three, so neither skin switches the racks of
-         the other one. -->
+    <!-- andy-custom: which settings show the effects / sampler / mic racks, the
+         waveforms, effect units 3 + 4 and the super knobs. The templates are
+         shared with the Andy Video skin, which has its own six, so neither
+         skin changes the settings of the other one. -->
     <SetVariable name="FxRackKey">[Skin],show_effectrack</SetVariable>
     <SetVariable name="SamplersRackKey">[Skin],show_samplers</SetVariable>
     <SetVariable name="MicAuxRackKey">[Skin],show_microphones</SetVariable>
+    <SetVariable name="WaveformsKey">[Skin],show_waveforms</SetVariable>
+    <SetVariable name="Fx4UnitsKey">[Skin],show_4effectunits</SetVariable>
+    <SetVariable name="SuperKnobsKey">[Skin],show_superknobs</SetVariable>
 
     <!-- Define singletons as early in the skin as possible.
     Note that Singletons don't actually appear here, they are just instantiated

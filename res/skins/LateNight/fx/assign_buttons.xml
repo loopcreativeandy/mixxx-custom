@@ -37,7 +37,7 @@ Variables:
           </Template>
         </Children>
         <Connection>
-          <ConfigKey>[Skin],show_4effectunits</ConfigKey>
+          <ConfigKey><Variable name="Fx4UnitsKey"/></ConfigKey>
           <Transform><Not/></Transform>
           <BindProperty>visible</BindProperty>
         </Connection>
@@ -67,7 +67,7 @@ Variables:
           </Template>
         </Children>
         <Connection>
-          <ConfigKey>[Skin],show_4effectunits</ConfigKey>
+          <ConfigKey><Variable name="Fx4UnitsKey"/></ConfigKey>
           <BindProperty>visible</BindProperty>
         </Connection>
       </WidgetGroup>

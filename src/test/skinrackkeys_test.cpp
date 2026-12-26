@@ -16,6 +16,9 @@ namespace {
 const QStringList kRacks = {QStringLiteral("show_effectrack"),
         QStringLiteral("show_samplers"),
         QStringLiteral("show_microphones")};
+const QStringList kViews = {QStringLiteral("show_waveforms"),
+        QStringLiteral("show_4effectunits"),
+        QStringLiteral("show_superknobs")};
 } // namespace
 
 // Audit 2026-12-24, part 8: one visit to Andy Video switched the effects,
@@ -30,7 +33,8 @@ class SkinRackKeysTest : public MixxxTest {
         QSet<QString> forced;
         // controls used anywhere in the skin
         QSet<QString> used;
-        int empty = 0;
+        // settings without a name: "template: variable that is not set"
+        QStringList unnamed;
     };
 
     static QDomElement load(const QString& path) {
@@ -41,9 +45,19 @@ class SkinRackKeysTest : public MixxxTest {
         return doc.documentElement();
     }
 
+    // Official Mixxx leaves these two empty on purpose where a button or a
+    // waveform doesn't need them.
+    static bool isOptionalInStock(const QString& entry) {
+        return entry == QStringLiteral("LateNight/controls/button_4state_display.xml: ConfigKey") ||
+                entry.endsWith(QStringLiteral("/waveform.xml: Highlight"));
+    }
+
     // Walks a skin like LegacySkinParser: templates are followed with the
     // variables that are set at that place.
-    void walk(const QDomElement& parent, SkinContext* pContext, Keys* pKeys) {
+    void walk(const QDomElement& parent,
+            const QString& file,
+            SkinContext* pContext,
+            Keys* pKeys) {
         for (QDomElement e = parent.firstChildElement(); !e.isNull();
                 e = e.nextSiblingElement()) {
             const QString name = e.tagName();
@@ -58,7 +72,12 @@ class SkinRackKeysTest : public MixxxTest {
             } else if (name == QStringLiteral("ConfigKey")) {
                 const QString key = pContext->nodeToString(e).trimmed();
                 if (key.isEmpty()) {
-                    pKeys->empty++;
+                    const QString entry = file + QStringLiteral(": ") +
+                            e.firstChildElement(QStringLiteral("Variable"))
+                                    .attribute(QStringLiteral("name"));
+                    if (!isOptionalInStock(entry)) {
+                        pKeys->unnamed.append(entry);
+                    }
                 }
                 pKeys->used.insert(key);
             } else if (name == QStringLiteral("Template")) {
@@ -68,9 +87,10 @@ class SkinRackKeysTest : public MixxxTest {
                 }
                 SkinContext child(pContext);
                 child.updateVariables(e);
-                walk(load(m_skins.filePath(path.mid(6))), &child, pKeys);
+                path = path.mid(6);
+                walk(load(m_skins.filePath(path)), path, &child, pKeys);
             } else {
-                walk(e, pContext, pKeys);
+                walk(e, file, pContext, pKeys);
             }
         }
     }
@@ -78,7 +98,8 @@ class SkinRackKeysTest : public MixxxTest {
     Keys keysOf(const QString& skin) {
         Keys keys;
         SkinContext context(config(), m_skins.filePath(skin));
-        walk(load(m_skins.filePath(skin + QStringLiteral("/skin.xml"))), &context, &keys);
+        const QString file = skin + QStringLiteral("/skin.xml");
+        walk(load(m_skins.filePath(file)), file, &context, &keys);
         return keys;
     }
 
@@ -99,11 +120,38 @@ TEST_F(SkinRackKeysTest, AndyVideoHasItsOwnRackSettings) {
     }
 }
 
+// CP228, Andy's wish: Andy Video doesn't change the waveforms, the number of
+// effect units or the super knobs of the other skins either.
+TEST_F(SkinRackKeysTest, AndyVideoHasItsOwnViewSettings) {
+    const Keys keys = keysOf(QStringLiteral("AndyVideo"));
+    for (const QString& view : kViews) {
+        const QString shared = QStringLiteral("[Skin],") + view;
+        const QString own = QStringLiteral("[AndyVideo],") + view;
+        EXPECT_FALSE(keys.defaults.contains(shared)) << qPrintable(shared);
+        EXPECT_FALSE(keys.used.contains(shared)) << qPrintable(shared);
+        EXPECT_TRUE(keys.used.contains(own)) << qPrintable(own);
+    }
+    EXPECT_QSTRING_EQ(QString(), keys.unnamed.join(QStringLiteral(", ")));
+    // the waveforms are the video: on again at every start
+    const QString waveforms = QStringLiteral("[AndyVideo],show_waveforms");
+    EXPECT_QSTRING_EQ(QStringLiteral("1"), keys.defaults.value(waveforms));
+    EXPECT_TRUE(keys.forced.contains(waveforms));
+    // the effect settings start off and stay how he leaves them
+    for (const QString& view : {QStringLiteral("[AndyVideo],show_4effectunits"),
+                 QStringLiteral("[AndyVideo],show_superknobs")}) {
+        EXPECT_QSTRING_EQ(QStringLiteral("0"), keys.defaults.value(view));
+        EXPECT_FALSE(keys.forced.contains(view)) << qPrintable(view);
+    }
+}
+
 TEST_F(SkinRackKeysTest, LateNightKeepsTheStockSettings) {
+    const QStringList settings = kRacks + kViews;
     for (const QString& skin : {QStringLiteral("LateNight"),
                  QStringLiteral("LateNight (64 Samplers)")}) {
         const Keys keys = keysOf(skin);
-        for (const QString& rack : kRacks) {
+        EXPECT_QSTRING_EQ(QString(), keys.unnamed.join(QStringLiteral(", ")))
+                << qPrintable(skin);
+        for (const QString& rack : settings) {
             EXPECT_TRUE(keys.used.contains(QStringLiteral("[Skin],") + rack))
                     << qPrintable(skin + rack);
             EXPECT_FALSE(keys.used.contains(QStringLiteral("[AndyVideo],") + rack))

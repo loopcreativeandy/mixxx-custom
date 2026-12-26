@@ -377,7 +377,7 @@ Description:
                       </Template>
                       <Template src="skins:LateNight/helpers/skin_settings_labelbutton_2state.xml">
                         <SetVariable name="Text">Waveforms</SetVariable>
-                        <SetVariable name="Setting">[Skin],show_waveforms</SetVariable>
+                        <SetVariable name="Setting"><Variable name="WaveformsKey"/></SetVariable>
                         <SetVariable name="TooltipId">show_waveforms</SetVariable>
                         <SetVariable name="Width">174me</SetVariable>
                       </Template>
@@ -403,7 +403,7 @@ Description:
                         <Children>
                           <!-- translucent cover when waveforms are hidden -->
                           <Template src="skins:LateNight/helpers/skin_settings_cover_inverted.xml">
-                            <SetVariable name="Setting">[Skin],show_waveforms</SetVariable>
+                            <SetVariable name="Setting"><Variable name="WaveformsKey"/></SetVariable>
                           </Template>
                           <!-- translucent cover when beatgrid controls are hidden -->
                           <Template src="skins:LateNight/helpers/skin_settings_cover_inverted.xml">
@@ -424,7 +424,7 @@ Description:
                         <Children>
                           <!-- translucent cover when waveforms are hidden -->
                           <Template src="skins:LateNight/helpers/skin_settings_cover_inverted.xml">
-                            <SetVariable name="Setting">[Skin],show_waveforms</SetVariable>
+                            <SetVariable name="Setting"><Variable name="WaveformsKey"/></SetVariable>
                           </Template>
                           <Template src="skins:LateNight/helpers/skin_settings_button_2state.xml">
                             <SetVariable name="TooltipId">keep_consistent_waveform_heights</SetVariable>
@@ -683,13 +683,13 @@ Description:
                             <Children>
                               <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
                                 <SetVariable name="Text">2</SetVariable>
-                                <SetVariable name="Setting">[Skin],show_4effectunits</SetVariable>
+                                <SetVariable name="Setting"><Variable name="Fx4UnitsKey"/></SetVariable>
                                 <SetVariable name="IsEqual">0</SetVariable>
                                 <SetVariable name="Width">25f</SetVariable>
                               </Template>
                               <Template src="skins:LateNight/helpers/skin_settings_numToggle_header.xml">
                                 <SetVariable name="Text">4</SetVariable>
-                                <SetVariable name="Setting">[Skin],show_4effectunits</SetVariable>
+                                <SetVariable name="Setting"><Variable name="Fx4UnitsKey"/></SetVariable>
                                 <SetVariable name="IsEqual">1</SetVariable>
                                 <SetVariable name="Width">25f</SetVariable>
                               </Template>
@@ -720,7 +720,7 @@ Description:
 
                       <Template src="skins:LateNight/helpers/skin_settings_button_2state.xml">
                         <SetVariable name="Text">Super Knobs</SetVariable>
-                        <SetVariable name="Setting">[Skin],show_superknobs</SetVariable>
+                        <SetVariable name="Setting"><Variable name="SuperKnobsKey"/></SetVariable>
                       </Template>
                     </Children>
                   </WidgetGroup>

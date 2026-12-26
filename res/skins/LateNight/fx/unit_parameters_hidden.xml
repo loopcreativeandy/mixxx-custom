@@ -119,7 +119,7 @@
               </SingletonContainer>
             </Children>
             <Connection>
-              <ConfigKey persist="true">[Skin],show_superknobs</ConfigKey>
+              <ConfigKey persist="true"><Variable name="SuperKnobsKey"/></ConfigKey>
               <BindProperty>visible</BindProperty>
             </Connection>
           </WidgetGroup>

@@ -39,8 +39,9 @@
     <!-- Set skin defaults -->
       <attribute config_key="[App],num_decks">4</attribute>
       <attribute config_key="[App],num_samplers">16</attribute>
-      <!-- Andy Video: the waveforms ARE the video. Forced on every load. -->
-      <attribute persist="false" config_key="[Skin],show_waveforms">1</attribute>
+      <!-- Andy Video: the waveforms ARE the video. On again at every load, but
+           only here: own key, see WaveformsKey below. -->
+      <attribute persist="false" config_key="[AndyVideo],show_waveforms">1</attribute>
       <attribute persist="true" config_key="[Skin],timing_shift_buttons">0</attribute>
       <!-- Andy: spectrum analyzer default ON; user choice persists. -->
       <attribute persist="true" config_key="[Skin],show_spectrum">1</attribute>
@@ -113,8 +114,8 @@
            switching them here also switched them in LateNight and in official
            Mixxx. See FxRackKey / SamplersRackKey / MicAuxRackKey below. -->
       <attribute persist="true" config_key="[AndyVideo],show_effectrack">0</attribute>
-      <attribute persist="false" config_key="[Skin],show_4effectunits">0</attribute>
-      <attribute persist="false" config_key="[Skin],show_superknobs">0</attribute>
+      <attribute persist="true" config_key="[AndyVideo],show_4effectunits">0</attribute>
+      <attribute persist="true" config_key="[AndyVideo],show_superknobs">0</attribute>
     <!-- Samplers -->
       <attribute persist="true" config_key="[AndyVideo],show_samplers">0</attribute>
       <attribute persist="true" config_key="[LateNight],sampler_rows">1</attribute>
@@ -403,13 +404,16 @@
 
     <SetVariable name="Align">center</SetVariable>
 
-    <!-- andy-custom: which settings show the effects / sampler / mic racks. The
-         rack, toolbar and settings templates are shared with the Andy Video
-         skin, which has its own three, so neither skin switches the racks of
-         the other one. -->
+    <!-- andy-custom: which settings show the effects / sampler / mic racks, the
+         waveforms, effect units 3 + 4 and the super knobs. The templates are
+         shared with the Andy Video skin, which has its own six, so neither
+         skin changes the settings of the other one. -->
     <SetVariable name="FxRackKey">[AndyVideo],show_effectrack</SetVariable>
     <SetVariable name="SamplersRackKey">[AndyVideo],show_samplers</SetVariable>
     <SetVariable name="MicAuxRackKey">[AndyVideo],show_microphones</SetVariable>
+    <SetVariable name="WaveformsKey">[AndyVideo],show_waveforms</SetVariable>
+    <SetVariable name="Fx4UnitsKey">[AndyVideo],show_4effectunits</SetVariable>
+    <SetVariable name="SuperKnobsKey">[AndyVideo],show_superknobs</SetVariable>
 
     <!-- CP74: the preview deck is a singleton (defined in library.xml) that
          moves between the slots below; these two controls say which slot holds
@@ -670,7 +674,7 @@
                           </SingletonContainer>
                         </Children>
                         <Connection>
-                          <ConfigKey persist="true">[Skin],show_waveforms</ConfigKey>
+                          <ConfigKey persist="true"><Variable name="WaveformsKey"/></ConfigKey>
                           <BindProperty>visible</BindProperty>
                         </Connection>
                       </WidgetGroup>
@@ -711,7 +715,7 @@
                               <WidgetGroup><!-- Top spacer when waveforms are hidden -->
                                 <ObjectName>ToolbarDeckSpacer</ObjectName>
                                 <Connection>
-                                  <ConfigKey persist="true">[Skin],show_waveforms</ConfigKey>
+                                  <ConfigKey persist="true"><Variable name="WaveformsKey"/></ConfigKey>
                                   <Transform><Not/></Transform>
                                   <BindProperty>visible</BindProperty>
                                 </Connection>
@@ -1049,7 +1053,7 @@
                             </SingletonContainer>
                           </Children>
                           <Connection>
-                            <ConfigKey persist="true">[Skin],show_waveforms</ConfigKey>
+                            <ConfigKey persist="true"><Variable name="WaveformsKey"/></ConfigKey>
                             <BindProperty>visible</BindProperty>
                           </Connection>
                         </WidgetGroup>
@@ -1062,7 +1066,7 @@
                             <WidgetGroup><!-- Top spacer when waveforms are hidden -->
                               <ObjectName>ToolbarDeckSpacer</ObjectName>
                               <Connection>
-                                <ConfigKey persist="true">[Skin],show_waveforms</ConfigKey>
+                                <ConfigKey persist="true"><Variable name="WaveformsKey"/></ConfigKey>
                                 <Transform><Not/></Transform>
                                 <BindProperty>visible</BindProperty>
                               </Connection>
