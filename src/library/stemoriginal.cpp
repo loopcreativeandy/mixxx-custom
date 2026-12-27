@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "library/coverart.h"
+#include "library/drivestems.h"
 #include "track/bargrid.h"
 #include "track/beats.h"
 #include "track/cue.h"
@@ -110,10 +111,13 @@ QString stemBaseName(const QString& location) {
     return QString();
 }
 
-TrackId findCounterpartTrackId(
+namespace {
+
+TrackId findCounterpart(
         const QSqlDatabase& database,
         const Track& track,
-        Counterpart counterpart) {
+        Counterpart counterpart,
+        const QString& fileCondition) {
     const QString ownLocation = track.getLocation();
     const bool ownIsStem = isStemFileLocation(ownLocation);
     const bool wantStem = counterpart == Counterpart::Stem;
@@ -152,9 +156,8 @@ TrackId findCounterpartTrackId(
                               "INNER JOIN track_locations "
                               "ON library.location = track_locations.id "
                               "WHERE library.mixxx_deleted = 0 "
-                              "AND track_locations.fs_deleted = 0 "
-                              "AND track_locations.filename LIKE :namePattern") +
-                orderBy);
+                              "AND track_locations.filename LIKE :namePattern AND ") +
+                fileCondition + orderBy);
         query.bindValue(":namePattern", namePattern);
         if (!query.exec()) {
             kLogger.warning() << "Failed to look up the counterpart of"
@@ -191,10 +194,9 @@ TrackId findCounterpartTrackId(
                           "INNER JOIN track_locations "
                           "ON library.location = track_locations.id "
                           "WHERE library.mixxx_deleted = 0 "
-                          "AND track_locations.fs_deleted = 0 "
                           "AND library.artist = :artist COLLATE NOCASE "
-                          "AND library.title = :title COLLATE NOCASE") +
-            orderBy);
+                          "AND library.title = :title COLLATE NOCASE AND ") +
+            fileCondition + orderBy);
     query.bindValue(":artist", artist);
     query.bindValue(":title", title);
     if (!query.exec()) {
@@ -210,6 +212,30 @@ TrackId findCounterpartTrackId(
         return TrackId(query.value(0));
     }
     return {};
+}
+
+} // namespace
+
+TrackId findCounterpartTrackId(
+        const QSqlDatabase& database,
+        const Track& track,
+        Counterpart counterpart) {
+    return findCounterpart(database,
+            track,
+            counterpart,
+            QStringLiteral("track_locations.fs_deleted = 0"));
+}
+
+TrackId findStemOnAbsentDrive(const QSqlDatabase& database, const Track& original) {
+    const QString isAway = drivestems::awayCondition();
+    // Asked for every edited song without a stem: mostly there is nothing to look for.
+    QSqlQuery query(database);
+    if (!query.exec(QStringLiteral("SELECT 1 FROM track_locations WHERE ") + isAway +
+                QStringLiteral(" LIMIT 1")) ||
+            !query.next()) {
+        return {};
+    }
+    return findCounterpart(database, original, Counterpart::Stem, isAway);
 }
 
 TrackId findOriginalTrackId(

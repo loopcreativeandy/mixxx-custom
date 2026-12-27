@@ -7,6 +7,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTest>
+#include <QThreadPool>
 #include <functional>
 
 #include "analyzer/analyzerthread.h"
@@ -703,4 +704,158 @@ TEST_F(StemPairUndoTest, HisOwnOlderEditOfTheSameCueComesBack) {
     m_pUndo->slotUndo();
     EXPECT_NEAR(10.0, at(m_pStem, 0), 0.001);
     ASSERT_TRUE(waitFor([&] { return at(m_pOriginal, 0) < 15; }));
+}
+
+namespace {
+
+class StemOnDriveTest : public StemPairBeatsTest {
+  protected:
+    void SetUp() override {
+        StemPairBeatsTest::SetUp();
+        m_pStem->setKeys(KeyFactory::makeBasicKeys(
+                mixxx::track::io::key::C_MAJOR, mixxx::track::io::key::USER));
+        m_pOriginal->setKeys(KeyFactory::makeBasicKeys(
+                mixxx::track::io::key::C_MAJOR, mixxx::track::io::key::USER));
+        setBeats(m_pOriginal, 100, 0.10);
+        setBeats(m_pStem, 100, 0.10);
+        connectNotice();
+    }
+
+    void connectNotice() {
+        QObject::connect(m_pFollower.get(),
+                &Follower::notice,
+                m_pFollower.get(),
+                [this](const QString& text) { m_notices.append(text); });
+    }
+
+    /// What the drive step does with a stem that has no file on the laptop.
+    void setDriveThere(bool isThere) {
+        QSqlQuery query(dbConnection());
+        ASSERT_TRUE(query.exec(QStringLiteral("INSERT OR REPLACE INTO andy_drive_stem "
+                                              "(location_id, local_location, state) "
+                                              "SELECT location, 'x', %1 FROM library "
+                                              "WHERE id = %2")
+                                       .arg(isThere ? 0 : 1)
+                                       .arg(m_stem.toString())));
+        ASSERT_TRUE(query.exec(QStringLiteral("UPDATE track_locations SET fs_deleted = %1 "
+                                              "WHERE id = (SELECT location FROM library "
+                                              "WHERE id = %2)")
+                                       .arg(isThere ? 0 : 1)
+                                       .arg(m_stem.toString())));
+    }
+
+    bool nothingLeft() const {
+        return loadCatchUp(dbConnection(), m_original).isEmpty();
+    }
+
+    QStringList m_notices;
+};
+
+} // namespace
+
+// ANDY'S WISH (plan of 2026-12-09, built 2026-12-27): stems on the drive follow their
+// originals. What he changes on the original while the drive is away reaches the stem
+// when it is plugged in again, also after a restart of Mixxx.
+TEST_F(StemOnDriveTest, ChangesMadeWhileTheDriveWasAwayArriveWhenItIsBack) {
+    setDriveThere(false);
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pOriginal);
+    m_pOriginal->trySetBpm(mixxx::Bpm(97));
+    QCoreApplication::processEvents();
+    setBeats(m_pOriginal, 97, 0.30);
+    m_pOriginal->setKeys(KeyFactory::makeBasicKeys(
+            mixxx::track::io::key::A_MINOR, mixxx::track::io::key::USER));
+    addCue(m_pOriginal, 2, 20, QStringLiteral("drop"));
+    ASSERT_TRUE(waitFor([&] {
+        const CatchUp noted = loadCatchUp(dbConnection(), m_original);
+        return noted.grid && noted.key && noted.hotcues.contains(2);
+    }));
+    EXPECT_DOUBLE_EQ(100, m_pStem->getBpm());
+
+    // Mixxx is restarted, first without the drive
+    m_pFollower = std::make_unique<Follower>(dbConnection(), trackCollectionManager());
+    connectNotice();
+    m_pFollower->catchUp();
+    EXPECT_FALSE(nothingLeft());
+    EXPECT_DOUBLE_EQ(100, m_pStem->getBpm());
+
+    m_notices.clear();
+    setDriveThere(true);
+    m_pFollower->catchUp();
+    ASSERT_TRUE(waitFor([&] { return !m_notices.isEmpty(); }));
+    EXPECT_TRUE(nothingLeft());
+    EXPECT_NEAR(97, m_pStem->getBpm(), 0.001);
+    EXPECT_NEAR(beatNear(m_pOriginal, 60), beatNear(m_pStem, 60), 0.001);
+    EXPECT_EQ(mixxx::track::io::key::A_MINOR, m_pStem->getKeys().getGlobalKey());
+    EXPECT_NEAR(20, at(m_pStem, 2), 0.001);
+    EXPECT_TRUE(approved(m_pStem));
+    EXPECT_EQ(1, m_notices.size()) << m_notices.join('|').toStdString(); // one for all
+    saveAndReload();
+    EXPECT_NEAR(97, m_pStem->getBpm(), 0.001);
+    EXPECT_NEAR(20, at(m_pStem, 2), 0.001);
+}
+
+// A cue he deleted on the original goes away on the stem too.
+TEST_F(StemOnDriveTest, ACueDeletedMeanwhileIsDeletedOnTheStem) {
+    addCue(m_pOriginal, 1, 10);
+    addCue(m_pStem, 1, 10);
+    setDriveThere(false);
+    m_pFollower->watchDeck(QStringLiteral("[Channel1]"), m_pOriginal);
+    m_pOriginal->removeCue(m_pOriginal->findHotcueByIndex(1));
+    ASSERT_TRUE(waitFor([&] { return !nothingLeft(); }));
+    setDriveThere(true);
+    m_pFollower->catchUp();
+    ASSERT_TRUE(waitFor([&] { return nothingLeft(); }));
+    EXPECT_FALSE(m_pStem->findHotcueByIndex(1));
+}
+
+// His latest edit wins: what he sets on the stem isn't covered by the older one.
+TEST_F(StemOnDriveTest, ANewerEditOnTheStemIsNotOverwritten) {
+    setDriveThere(false);
+    addCue(m_pOriginal, 1, 10);
+    addCue(m_pOriginal, 2, 20);
+    m_pFollower->shareHotcues(m_pOriginal, {1, 2}, false);
+    setBeats(m_pOriginal, 97, 0.10);
+    m_pFollower->followApproval({m_pOriginal}, false);
+    setDriveThere(true);
+    addCue(m_pStem, 1, 15);
+    m_pFollower->shareHotcues(m_pStem, {1}, false);
+    setBeats(m_pStem, 98, 0.10);
+    m_pFollower->followApproval({m_pStem}, false);
+    m_pFollower->catchUp();
+    ASSERT_TRUE(waitFor([&] { return nothingLeft(); }));
+    EXPECT_NEAR(15, at(m_pStem, 1), 0.001);
+    EXPECT_NEAR(15, at(m_pOriginal, 1), 0.001);
+    EXPECT_NEAR(20, at(m_pStem, 2), 0.001);
+    EXPECT_NEAR(98, m_pStem->getBpm(), 0.001);
+    EXPECT_NEAR(98, m_pOriginal->getBpm(), 0.001);
+}
+
+// Pulled out before the audio could be compared: next time then.
+TEST_F(StemOnDriveTest, UnpluggedWhileCatchingUpIsTriedAgain) {
+    setDriveThere(false);
+    addCue(m_pOriginal, 1, 10);
+    m_pFollower->shareHotcues(m_pOriginal, {1}, false);
+    forgetOffset();
+    setDriveThere(true); // the file isn't there, though
+    m_pFollower->catchUp();
+    QThreadPool::globalInstance()->waitForDone();
+    for (int i = 0; i < 20; ++i) {
+        QCoreApplication::processEvents();
+    }
+    EXPECT_FALSE(nothingLeft());
+    EXPECT_FALSE(m_pStem->findHotcueByIndex(1));
+    ASSERT_TRUE(storeOffset(dbConnection(), m_stem, m_original, 0.0, 0.99));
+    m_pFollower->catchUp();
+    ASSERT_TRUE(waitFor([&] { return nothingLeft(); }));
+    EXPECT_NEAR(10, at(m_pStem, 1), 0.001);
+}
+
+// Songs without a stem, or whose stem is simply lost, leave no notes behind.
+TEST_F(StemOnDriveTest, OnlyStemsOnTheDriveAreRemembered) {
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(QStringLiteral("UPDATE track_locations SET fs_deleted = 1 "
+                                          "WHERE filename LIKE '%.stem.%'")));
+    addCue(m_pOriginal, 1, 10);
+    m_pFollower->shareHotcues(m_pOriginal, {1}, false);
+    EXPECT_TRUE(nothingLeft());
 }

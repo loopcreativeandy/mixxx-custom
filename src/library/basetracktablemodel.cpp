@@ -9,6 +9,7 @@
 #include "library/coverartcache.h"
 #include "library/practiceplays.h"
 #include "library/dao/trackschema.h"
+#include "library/externaldrive.h"
 #include "library/starrating.h"
 #include "library/tabledelegates/bpmdelegate.h"
 #include "library/tabledelegates/checkboxdelegate.h"
@@ -133,7 +134,8 @@ BaseTrackTableModel::BaseTrackTableModel(
           m_previewDeckGroup(PlayerManager::groupForPreviewDeck(0)),
           m_backgroundColorOpacity(WLibrary::kDefaultTrackTableBackgroundColorOpacity),
           m_trackPlayedColor(QColor(WTrackTableView::kDefaultTrackPlayedColor)),
-          m_trackMissingColor(QColor(WTrackTableView::kDefaultTrackMissingColor)) {
+          m_trackMissingColor(QColor(WTrackTableView::kDefaultTrackMissingColor)),
+          m_driveIcon(QStringLiteral(":/images/library/ic_library_drive.svg")) {
     connect(&pTrackCollectionManager->internalCollection()->getTrackDAO(),
             &TrackDAO::tracksRemoved,
             this,
@@ -495,6 +497,20 @@ QVariant BaseTrackTableModel::data(
             role != Qt::TextAlignmentRole &&
             role != Qt::DecorationRole) {
         return QVariant();
+    }
+
+    // andy-custom CP237: a small drive in front of the title when the file is on the
+    // external drive.
+    if ((role == Qt::DecorationRole || role == Qt::ToolTipRole) &&
+            mapColumn(index.column()) == ColumnCache::COLUMN_LIBRARYTABLE_TITLE &&
+            mixxx::externaldrive::isOnDriveInUse(
+                    rawSiblingValue(index, ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION)
+                            .toString())) {
+        if (role == Qt::DecorationRole) {
+            return m_driveIcon;
+        }
+        return QString(rawValue(index).toString() + QChar('\n') +
+                tr("On the external drive"));
     }
 
     // andy-custom CP197 (M4): "Plays this year" is computed from the History

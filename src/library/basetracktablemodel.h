@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractTableModel>
+#include <QIcon>
 #include <QList>
 #include <QPointer>
 #include <optional>
@@ -297,6 +298,7 @@ class BaseTrackTableModel : public QAbstractTableModel, public TrackModel {
     double m_backgroundColorOpacity;
     QColor m_trackPlayedColor;
     QColor m_trackMissingColor;
+    const QIcon m_driveIcon; // andy-custom CP237
 
     ColumnCache m_columnCache;
 

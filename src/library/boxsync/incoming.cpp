@@ -11,6 +11,7 @@
 
 #include "library/boxsync/boxsync.h"
 #include "library/dao/playlistdao.h"
+#include "library/drivestems.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "track/track.h"
@@ -124,6 +125,7 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
         return result;
     }
     PlaylistDAO& dao = pCollection->getPlaylistDAO();
+    const auto driveStems = mixxx::drivestems::stemsOnlyOnDrive(db); // CP237
     QList<int> positions;
     for (const IncomingPlaylist& incoming : playlists) {
         const int ownId = ownPlaylistId(db, incoming.name);
@@ -139,6 +141,11 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
         bool songsStillComing = false;
         for (const QString& relpath : incoming.relpaths) {
             const QString path = localPathInside(libraryRoot, relpath);
+            const TrackId onDrive = driveStems.value(mixxx::drivestems::pathKey(path));
+            if (onDrive.isValid()) {
+                trackIds << onDrive;
+                continue;
+            }
             if (path.isEmpty() || !QFileInfo::exists(path)) {
                 ++missing;
                 songsStillComing = songsStillComing || incoming.rev > syncedRev ||

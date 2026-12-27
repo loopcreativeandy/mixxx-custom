@@ -3,7 +3,9 @@
 #include <QHash>
 #include <QJsonObject>
 
+#include "library/drivestems.h"
 #include "library/library.h"
+#include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "library/trackedits/tagedit.h"
 #include "library/treeitem.h"
@@ -70,8 +72,13 @@ QList<QPair<TrackId, QString>> UnsyncedFeature::readRows() {
     m_count = static_cast<int>(order.size());
     QList<QPair<TrackId, QString>> rows;
     TrackCollectionManager* pManager = m_pLibrary->trackCollectionManager();
+    const auto driveStems = mixxx::drivestems::stemsOnlyOnDrive(
+            pManager->internalCollection()->database()); // CP237
     for (const QString& location : std::as_const(order)) {
-        const TrackPointer pTrack = pManager->getTrackByRef(TrackRef::fromFilePath(location));
+        const TrackId onDrive = driveStems.value(mixxx::drivestems::pathKey(location));
+        const TrackPointer pTrack = onDrive.isValid()
+                ? pManager->getTrackById(onDrive)
+                : pManager->getTrackByRef(TrackRef::fromFilePath(location));
         if (!pTrack) {
             continue; // the file is gone from the library; the entry stays in the outbox
         }

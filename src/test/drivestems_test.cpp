@@ -13,6 +13,7 @@
 
 #include "library/basetrackcache.h"
 #include "library/dao/trackschema.h"
+#include "library/externaldrive.h"
 #include "library/library_decl.h"
 #include "library/missing_hidden/missingtablemodel.h"
 #include "library/playlisttablemodel.h"
@@ -425,4 +426,83 @@ TEST_F(DriveStemsTest, ScannerAddsHidesAndSurvivesALibraryScan) {
     EXPECT_EQ(1, numTracks());
     EXPECT_EQ(onLaptop(name), locationOf(id));
     EXPECT_TRUE(isVisible(id));
+}
+
+// CP237: the box and the BPM / key list know a stem by its place on the laptop,
+// wherever its file is.
+TEST_F(DriveStemsTest, AStemKeepsItsPlaceOnTheLaptop) {
+    const QString name = QStringLiteral("Song.stem.mp4");
+    const auto placeOf = [this](TrackId id) {
+        return value(QStringLiteral("SELECT ") + laptopPathColumn() +
+                QStringLiteral(" FROM library JOIN track_locations "
+                               "ON track_locations.id = library.location WHERE library.id = ") +
+                id.toString())
+                .toString();
+    };
+    writeFile(onDrive(name));
+    const TrackId id = addTrack(onDrive(name));
+    const TrackId song = addTrack(m_dir.filePath(QStringLiteral("laptop/myLibrary/a.mp3")));
+    withDrive();
+    EXPECT_EQ(onLaptop(name), placeOf(id));
+    EXPECT_EQ(onLaptop(name), laptopPathOf(dbConnection(), onDrive(name)));
+    EXPECT_EQ(locationOf(song), placeOf(song));
+    EXPECT_EQ(locationOf(song), laptopPathOf(dbConnection(), locationOf(song)));
+    EXPECT_EQ(1, stemsOnlyOnDrive(dbConnection()).size());
+    EXPECT_EQ(id, stemsOnlyOnDrive(dbConnection()).value(pathKey(onLaptop(name))));
+    withoutDrive();
+    EXPECT_EQ(onLaptop(name), placeOf(id));
+    EXPECT_EQ(id, stemsOnlyOnDrive(dbConnection()).value(pathKey(onLaptop(name))));
+
+    // Copied to the laptop, and he worked on a second track for it: that one counts.
+    writeFile(onLaptop(name));
+    addHotcue(id);
+    addHotcue(addTrack(onLaptop(name)));
+    withDrive();
+    EXPECT_EQ(3, numTracks());
+    EXPECT_TRUE(stemsOnlyOnDrive(dbConnection()).isEmpty());
+}
+
+// ANDY'S WISH (2026-12-09): stems that are only on the drive get a small drive icon.
+TEST_F(DriveStemsTest, OnlyStemsOnTheDriveHaveTheDriveIcon) {
+    writeFile(onDrive(QStringLiteral("Only.stem.mp4")));
+    writeFile(onLaptop(QStringLiteral("Both.stem.mp4")));
+    writeFile(onDrive(QStringLiteral("Both.stem.mp4")));
+    const TrackId only = addTrack(onDrive(QStringLiteral("Only.stem.mp4")));
+    const TrackId both = addTrack(onLaptop(QStringLiteral("Both.stem.mp4")));
+    withDrive();
+    ASSERT_TRUE(sql(QStringLiteral(
+            "CREATE TEMPORARY VIEW drive_icon_test AS SELECT library.id, artist, title, "
+            "track_locations.location AS location, fs_deleted "
+            "FROM library JOIN track_locations ON track_locations.id = library.location")));
+    const QStringList columns{LIBRARYTABLE_ID,
+            LIBRARYTABLE_ARTIST,
+            LIBRARYTABLE_TITLE,
+            QStringLiteral("location"),
+            QStringLiteral("fs_deleted")};
+    internalCollection()->connectTrackSource(QSharedPointer<BaseTrackCache>::create(
+            internalCollection(),
+            QStringLiteral("drive_icon_test"),
+            LIBRARYTABLE_ID,
+            columns,
+            QStringList{LIBRARYTABLE_TITLE},
+            true));
+    auto& playlists = internalCollection()->getPlaylistDAO();
+    const int playlist = playlists.createPlaylist(QStringLiteral("P"));
+    ASSERT_TRUE(playlists.appendTrackToPlaylist(only, playlist));
+    ASSERT_TRUE(playlists.appendTrackToPlaylist(both, playlist));
+    PlaylistTableModel model(nullptr, trackCollectionManager(), "test.driveicon");
+    model.selectPlaylist(playlist);
+    model.select();
+    ASSERT_EQ(2, model.rowCount());
+    const auto iconOf = [&model](TrackId id, const QString& column) {
+        const auto rows = model.getTrackRows(id);
+        const QModelIndex index = model.index(rows.value(0), model.fieldIndex(column));
+        return model.data(index, Qt::DecorationRole).value<QIcon>();
+    };
+    EXPECT_TRUE(iconOf(only, LIBRARYTABLE_TITLE).isNull()); // no drive in use
+    mixxx::externaldrive::setMusicPathInUse(m_musicPath);
+    EXPECT_FALSE(iconOf(only, LIBRARYTABLE_TITLE).pixmap(16, 16).isNull());
+    EXPECT_TRUE(iconOf(only, LIBRARYTABLE_ARTIST).isNull());
+    EXPECT_TRUE(iconOf(both, LIBRARYTABLE_TITLE).isNull());
+    mixxx::externaldrive::setMusicPathInUse(QString());
 }

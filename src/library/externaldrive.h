@@ -31,6 +31,11 @@ constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
 QString withSlash(const QString& path);
 bool isSameOrInside(const QString& path, const QString& directory);
 
+/// CP237: the music folder on the drive that is in use, empty = none. For the drive
+/// icon in the track tables, GUI thread only.
+void setMusicPathInUse(const QString& musicPath);
+bool isOnDriveInUse(const QString& location);
+
 /// What the marker file says.
 struct Marker {
     QString id;

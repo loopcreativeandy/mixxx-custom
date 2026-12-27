@@ -59,6 +59,7 @@
 #include "library/bpmapproval/bpmapproval.h"
 #include "library/crowdrating/crowdratingstore.h"
 #include "library/dao/playlistdao.h"
+#include "library/drivestems.h"
 #include "library/stempairfollower.h"
 #include "library/stemretire.h"
 #include "library/trackedits/dlgtagtracks.h"
@@ -778,11 +779,16 @@ void Library::slotExternalDriveChanged() {
     const QString musicPath = m_pExternalDrive->drive().musicPath;
     if (m_driveMusicPath != musicPath) {
         m_driveMusicPath = musicPath;
+        mixxx::externaldrive::setMusicPathInUse(musicPath);
         m_pTrackCollectionManager->setExternalDrive(musicPath);
     }
 }
 
 void Library::slotDriveStemsUpdated(const DriveStemsSummary& summary) {
+    // CP237: before anything he does with a stem that has just come back.
+    if (m_pStemPairFollower) {
+        m_pStemPairFollower->catchUp();
+    }
     if (summary.isUnknownLayout && !m_isDriveLayoutUnknown) {
         QStringList names;
         const auto rootDirs = m_pTrackCollectionManager->internalCollection()->loadRootDirs();
@@ -1921,10 +1927,13 @@ bool Library::tagTracks(const TrackPointerList& tracks, QWidget* pParent) {
     const QString date = now.toString(QStringLiteral("yyMMdd"));
     const QString libraryRoot = boxsync::configuredLibraryRoot(settingsPath);
     QList<QJsonObject> entries;
+    const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
     for (const auto& pTrack : tracks) {
+        // CP237: the box knows a stem on the external drive by its place on the laptop.
+        const QString location = mixxx::drivestems::laptopPathOf(db, pTrack->getLocation());
         entries.append(te::makeOutboxEntry(*edit,
-                pTrack->getLocation(),
-                boxsync::relpathOf(libraryRoot, pTrack->getLocation()),
+                location,
+                boxsync::relpathOf(libraryRoot, location),
                 pTrack->getArtist(),
                 pTrack->getTitle(),
                 pTrack->getComment(),
@@ -1970,12 +1979,15 @@ int Library::approveBpm(const TrackPointerList& tracks, bool approve, QWidget* p
         const QDateTime now = QDateTime::currentDateTime();
         const QString libraryRoot = boxsync::configuredLibraryRoot(settingsPath);
         QList<QJsonObject> entries;
+        const QSqlDatabase db = m_pTrackCollectionManager->internalCollection()->database();
         for (const auto& pTrack : std::as_const(withBpm)) {
-            const QString relpath = boxsync::relpathOf(libraryRoot, pTrack->getLocation());
+            const QString location =
+                    mixxx::drivestems::laptopPathOf(db, pTrack->getLocation()); // CP237
+            const QString relpath = boxsync::relpathOf(libraryRoot, location);
             if (relpath.isEmpty()) {
                 continue; // outside library_root: the box can't know it
             }
-            entries.append(boxsync::makeApprovedBpmEntry(pTrack->getLocation(),
+            entries.append(boxsync::makeApprovedBpmEntry(location,
                     relpath,
                     pTrack->getBpm(),
                     pTrack->getArtist(),

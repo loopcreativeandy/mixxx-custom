@@ -42,6 +42,7 @@
 
 #include "controllers/defs_controllers.h"
 #include "library/bpmapproval/bpmapproval.h"
+#include "library/drivestems.h"
 #include "library/stemoriginal.h"
 #include "library/stempairfollower.h"
 #include "library/library_prefs.h"
@@ -1165,10 +1166,16 @@ void BoxSync::queueBpmKeyChanges() {
     {
         QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
         if (!query.exec(QStringLiteral(
-                    "SELECT track_locations.location, library.bpm, library.key_id, "
+                    // CP237: by its place on the laptop, a stem that moves to the
+                    // external drive is no new song. With two tracks for one stem the
+                    // last one counts, that's the one with the file.
+                    "SELECT %1, library.bpm, library.key_id, "
                     "library.artist, library.title, library.id FROM library "
                     "JOIN track_locations ON track_locations.id = library.location "
-                    "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0"))) {
+                    "WHERE library.mixxx_deleted = 0 AND %2 "
+                    "ORDER BY track_locations.fs_deleted DESC")
+                                .arg(mixxx::drivestems::laptopPathColumn(),
+                                        mixxx::drivestems::hereOrAwayCondition()))) {
             kLogger.warning() << "BPM/key query failed:" << query.lastError().text();
             m_bpmKeyProblem = tr("could not read BPM/key from the library");
             return;
@@ -1204,7 +1211,14 @@ void BoxSync::queueBpmKeyChanges() {
     QList<QJsonObject> entries;
     QHash<TrackId, double> ownBpms; // CP162: Andy changed it → his BPM → approved
     const auto bpmKeyChanges = boxsync::bpmKeyChanges(baseline, current);
+    refreshDriveStems();
     for (const boxsync::BpmKeyChange& change : bpmKeyChanges) {
+        if (!change.bpmHigh && !change.keyHigh &&
+                m_driveStems.contains(mixxx::drivestems::pathKey(change.location))) {
+            // CP237: only an analysis. The box may never have seen a stem that was
+            // made for the drive, it would wait in the outbox for good.
+            continue;
+        }
         const QString relpath = boxsync::relpathOf(m_libraryRoot, change.location);
         if (relpath.isEmpty()) {
             continue; // the box can't know a file outside library_root
@@ -1378,13 +1392,12 @@ void BoxSync::finishPush(const QString& error) {
                 }
             }
         }
+        refreshDriveStems();
         for (auto it = newestByLocation.constBegin(); it != newestByLocation.constEnd(); ++it) {
-            if (m_pendingEditPaths.contains(pendingKey(it.key())) ||
-                    !QFileInfo::exists(it.key())) {
+            if (m_pendingEditPaths.contains(pendingKey(it.key())) || !isHere(it.key())) {
                 continue;
             }
-            const TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
-                    TrackRef::fromFilePath(it.key()));
+            const TrackPointer pTrack = getOrAddTrackAt(it.key());
             if (!pTrack) {
                 continue;
             }
@@ -1527,9 +1540,10 @@ void BoxSync::planAutoMarkerSongs(const QHash<QString, QJsonArray>& boxMarkers) 
     }
     moveAutoMarkersToBankTwo(m_placedMarkerKeys);
     if (!query.exec(QStringLiteral(
-                "SELECT library.id, track_locations.location FROM library "
+                "SELECT library.id, %1 FROM library "
                 "JOIN track_locations ON track_locations.id = library.location "
-                "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0"))) {
+                "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0")
+                            .arg(mixxx::drivestems::laptopPathColumn()))) {
         m_autoMarkerProblem = query.lastError().text();
         return;
     }
@@ -1702,7 +1716,8 @@ void BoxSync::placeMarkersOn(
     }
     // N2: same markers on the stem, moved by the audio offset (into pads free there).
     auto* pFollower = mixxx::stempair::Follower::instance();
-    if (pCounterpart && pFollower && !placedSlots.isEmpty()) {
+    // CP237: without one it may be on the external drive that's away, it gets them later.
+    if (pFollower && !placedSlots.isEmpty()) {
         pFollower->shareHotcues(pTrack, placedSlots, true, false, true);
     }
 }
@@ -1793,11 +1808,12 @@ void BoxSync::approveFromBox(const QHash<QString, double>& boxHighBpms) {
     QList<ba::TrackBpm> tracks;
     QSqlQuery query(m_pTrackCollectionManager->internalCollection()->database());
     if (!query.exec(QStringLiteral(
-                "SELECT library.id, track_locations.location, library.bpm, "
+                "SELECT library.id, %1, library.bpm, "
                 "library.artist, library.title FROM library "
                 "JOIN track_locations ON track_locations.id = library.location "
                 "WHERE library.mixxx_deleted = 0 AND track_locations.fs_deleted = 0 "
-                "AND library.bpm > 0"))) {
+                "AND library.bpm > 0")
+                            .arg(mixxx::drivestems::laptopPathColumn()))) {
         m_bpmApprovalProblem = query.lastError().text();
         return;
     }
@@ -1926,6 +1942,7 @@ void BoxSync::planPull() {
     m_pullTagSongs = 0;
     m_pullTagNames.clear();
     m_pullFileNames.clear();
+    refreshDriveStems();
     // CP201: "Artist - Title" for the "Show songs" list (file name if the box has no tags).
     auto boxSongName = [](const QJsonObject& song, const QString& path) {
         const QString artist = song.value(QStringLiteral("artist")).toString().trimmed();
@@ -1954,7 +1971,7 @@ void BoxSync::planPull() {
                 continue;
             }
             boxsync::recoverOldFile(localPath); // CP232: a swap Mixxx never finished
-            if (QFileInfo::exists(localPath)) {
+            if (isHere(localPath)) {
                 hasLocal = true;
                 replaced = replaced ||
                         !file.value(QStringLiteral("old_hashes")).toArray().isEmpty();
@@ -2080,8 +2097,7 @@ bool BoxSync::applySongToLocalFile(const QJsonObject& song, const QString& local
         kLogger.info() << "not pulling tags over pending Mixxx edits:" << localPath;
         return false;
     }
-    const TrackPointer pTrack = m_pTrackCollectionManager->getOrAddTrack(
-            TrackRef::fromFilePath(localPath));
+    const TrackPointer pTrack = getOrAddTrackAt(localPath);
     if (!pTrack) {
         return false;
     }
@@ -2107,15 +2123,18 @@ bool BoxSync::boxTagsWouldChangeLocal(const QJsonObject& song) {
         }
         const QString localPath = boxsync::localPathInside(
                 m_libraryRoot, file.value(QStringLiteral("relpath")).toString());
-        if (localPath.isEmpty() || !QFileInfo::exists(localPath) ||
+        if (localPath.isEmpty() || !isHere(localPath) ||
                 m_pendingEditPaths.contains(pendingKey(localPath))) {
             continue; // applySongToLocalFile() leaves these alone as well
         }
         // Audit 2026-12-06: look up only - this runs while planning, before Andy
         // answers the pull question, so it must not add files to the library.
         // A file that isn't in the library has no Mixxx row to compare with.
-        const TrackPointer pTrack = m_pTrackCollectionManager->getTrackByRef(
-                TrackRef::fromFilePath(localPath));
+        const TrackId onDrive = m_driveStems.value(mixxx::drivestems::pathKey(localPath));
+        const TrackPointer pTrack = onDrive.isValid()
+                ? m_pTrackCollectionManager->getTrackById(onDrive)
+                : m_pTrackCollectionManager->getTrackByRef(
+                          TrackRef::fromFilePath(localPath));
         if (!pTrack) {
             continue;
         }
@@ -2128,10 +2147,30 @@ bool BoxSync::boxTagsWouldChangeLocal(const QJsonObject& song) {
     return false;
 }
 
+void BoxSync::refreshDriveStems() {
+    m_driveStems = mixxx::drivestems::stemsOnlyOnDrive(
+            m_pTrackCollectionManager->internalCollection()->database());
+}
+
+bool BoxSync::isHere(const QString& localPath) const {
+    return m_driveStems.contains(mixxx::drivestems::pathKey(localPath)) ||
+            QFileInfo::exists(localPath);
+}
+
+TrackPointer BoxSync::getOrAddTrackAt(const QString& localPath) const {
+    // The drive first: with a copy on the laptop that no scan has seen yet it stays
+    // this one track.
+    const TrackId onDrive = m_driveStems.value(mixxx::drivestems::pathKey(localPath));
+    return onDrive.isValid()
+            ? m_pTrackCollectionManager->getTrackById(onDrive)
+            : m_pTrackCollectionManager->getOrAddTrack(TrackRef::fromFilePath(localPath));
+}
+
 void BoxSync::applyBatch() {
     // Audit 2026-12-24: the pull question stays open next to Mixxx, so songs may have
     // been tagged since the push - those edits wait in the outbox now, don't cover them.
     refreshPendingEditPaths();
+    refreshDriveStems(); // plugged in or out meanwhile
     // Tags only (CP153): the downloads were listed by planPull() already.
     const int end = std::min(m_applyIndex + kApplyBatch, static_cast<int>(m_songs.size()));
     for (; m_applyIndex < end; ++m_applyIndex) {
@@ -2144,7 +2183,7 @@ void BoxSync::applyBatch() {
             }
             const QString localPath = boxsync::localPathInside(
                     m_libraryRoot, file.value(QStringLiteral("relpath")).toString());
-            if (!localPath.isEmpty() && QFileInfo::exists(localPath) &&
+            if (!localPath.isEmpty() && isHere(localPath) &&
                     applySongToLocalFile(song, localPath)) {
                 ++m_updatedTracks;
             }

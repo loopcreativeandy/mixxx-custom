@@ -399,6 +399,11 @@ class BoxSync : public QObject {
     /// "Not now", stopped, failed, or on a deck: offered again next sync.
     void leaveReplaceForNextSync(const boxsync::ReplacedSong& song);
     bool isOnADeck(const QString& localPath) const;
+    /// CP237: stems that are only on the external drive count as here, also while it
+    /// is away: never downloaded again, and their tags are kept up to date.
+    void refreshDriveStems();
+    bool isHere(const QString& localPath) const;
+    TrackPointer getOrAddTrackAt(const QString& localPath) const;
     void acceptDownloads(); // also "Upload" in AwaitingUploadConsent
     void startUploadCheck();
     void uploadNext();
@@ -525,6 +530,7 @@ class BoxSync : public QObject {
     // CP232 replaced songs
     bool m_nothingFromBox = false; // "Not now" on the pull question
     boxsync::DeclinedVersions m_declinedVersions; // kept in boxsync_state.json
+    QHash<QString, TrackId> m_driveStems; // CP237, see refreshDriveStems()
     QList<boxsync::ReplacedSong> m_replaces;
     int m_replaceIndex = 0;
     int m_replaced = 0;

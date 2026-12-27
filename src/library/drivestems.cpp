@@ -473,6 +473,57 @@ QString notHiddenCondition() {
             .arg(static_cast<int>(State::Away));
 }
 
+QString laptopPathColumn() {
+    return QStringLiteral(
+            "COALESCE((SELECT local_location FROM andy_drive_stem "
+            "WHERE location_id = track_locations.id), track_locations.location)");
+}
+
+QString awayCondition() {
+    return QStringLiteral(
+            "track_locations.id IN "
+            "(SELECT location_id FROM andy_drive_stem WHERE state = %1)")
+            .arg(static_cast<int>(State::Away));
+}
+
+QString hereOrAwayCondition() {
+    return QStringLiteral("(track_locations.fs_deleted = 0 OR ") + awayCondition() +
+            QChar(')');
+}
+
+QString laptopPathOf(const QSqlDatabase& database, const QString& location) {
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+            "SELECT andy_drive_stem.local_location FROM track_locations "
+            "JOIN andy_drive_stem ON andy_drive_stem.location_id = track_locations.id "
+            "WHERE track_locations.location = ?"));
+    query.addBindValue(location);
+    return execBound(&query, "looking up the place on the laptop") && query.next()
+            ? query.value(0).toString()
+            : location;
+}
+
+QHash<QString, TrackId> stemsOnlyOnDrive(const QSqlDatabase& database) {
+    QHash<QString, TrackId> stems;
+    QSqlQuery query(database);
+    // Not the hidden second track of a stem that has one with a file on the laptop.
+    query.prepare(QStringLiteral(
+            "SELECT andy_drive_stem.local_location, library.id FROM andy_drive_stem "
+            "JOIN library ON library.location = andy_drive_stem.location_id "
+            "WHERE andy_drive_stem.state != ? AND library.mixxx_deleted = 0 "
+            "AND NOT EXISTS (SELECT 1 FROM track_locations "
+            "WHERE track_locations.location = andy_drive_stem.local_location "
+            "AND track_locations.id != andy_drive_stem.location_id "
+            "AND track_locations.fs_deleted = 0)"));
+    query.addBindValue(static_cast<int>(State::Gone));
+    if (execBound(&query, "listing the stems on the drive")) {
+        while (query.next()) {
+            stems.insert(pathKey(query.value(0).toString()), TrackId(query.value(1)));
+        }
+    }
+    return stems;
+}
+
 Changes resolve(const QSqlDatabase& database,
         const Drive& drive,
         const QSet<TrackId>& tracksInUse) {

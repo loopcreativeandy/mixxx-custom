@@ -56,6 +56,9 @@ TrackId findCounterpartTrackId(
         const Track& track,
         Counterpart counterpart);
 
+/// CP237: the stem of `original` that is hidden because the external drive isn't in use.
+TrackId findStemOnAbsentDrive(const QSqlDatabase& database, const Track& original);
+
 /// Look up the library track that a stem track was generated from.
 /// Shorthand for `findCounterpartTrackId(..., Counterpart::Original)`.
 TrackId findOriginalTrackId(

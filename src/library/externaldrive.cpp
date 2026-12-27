@@ -31,6 +31,8 @@ const QString kMusicFolderKey = QStringLiteral("music_folder");
 
 constexpr int kVolumesChangedDelayMillis = 500;
 
+QString s_musicPathInUse;
+
 QString markerPath(const QString& rootPath) {
     return withSlash(rootPath) + kMarkerFileName;
 }
@@ -86,6 +88,14 @@ QString withSlash(const QString& path) {
 
 bool isSameOrInside(const QString& path, const QString& directory) {
     return withSlash(path).startsWith(withSlash(directory), kPathCase);
+}
+
+void setMusicPathInUse(const QString& musicPath) {
+    s_musicPathInUse = musicPath;
+}
+
+bool isOnDriveInUse(const QString& location) {
+    return !s_musicPathInUse.isEmpty() && isSameOrInside(location, s_musicPathInUse);
 }
 
 std::optional<Marker> readMarker(const QString& rootPath) {

@@ -26,6 +26,7 @@
 #include "library/boxsync/replaced.h"
 #include "library/dao/analysisdao.h"
 #include "library/dao/playlistdao.h"
+#include "library/drivestems.h"
 #include "library/stempairfollower.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
@@ -2135,3 +2136,180 @@ TEST_F(BoxSyncReplacedFlowTest, InterruptedSwapPutsTheOldFileBack) {
 }
 
 } // namespace
+
+namespace {
+
+/// 2026/a.stem.m4a is only on the external drive.
+class BoxSyncDriveStemTest : public BoxSyncPushFlowTest {
+  protected:
+    void SetUp() override {
+        BoxSyncPushFlowTest::SetUp();
+        m_drive = QDir(getTestDataDir().filePath(QStringLiteral("E")));
+        ASSERT_TRUE(QDir().mkpath(m_drive.filePath(QStringLiteral("2026"))));
+        m_onDrive = m_drive.filePath(QStringLiteral("2026/a.stem.m4a"));
+        m_onLaptop = m_root.filePath(QStringLiteral("2026/a.stem.m4a"));
+        mixxxtest::copyFile(getTestDir().filePath(QStringLiteral(
+                                    "stems/sin_AAC_256kbps_VBR.stem.mp4")),
+                m_onDrive);
+        m_pStem = getOrAddTrackByLocation(m_onDrive);
+        ASSERT_TRUE(m_pStem);
+        m_stem = m_pStem->getId();
+        m_pStem->trySetBpm(100);
+        trackCollectionManager()->saveTrack(m_pStem);
+        plugIn();
+    }
+
+    void plugIn() {
+        mixxx::drivestems::resolve(dbConnection(),
+                mixxx::drivestems::readDrive({m_root.path()}, m_drive.path()));
+    }
+
+    void unplug() {
+        m_pStem.reset();
+        ASSERT_TRUE(QFile::rename(m_onDrive, m_onDrive + QStringLiteral(".away")));
+        mixxx::drivestems::resolve(dbConnection(), mixxx::drivestems::Drive{});
+    }
+
+    QPair<int, QJsonObject> answer(const Request& r) {
+        if (r.path == QStringLiteral("/api/edits")) {
+            const QJsonArray edits =
+                    QJsonDocument::fromJson(r.body).object().value(QStringLiteral("edits")).toArray();
+            QJsonArray results;
+            for (const auto& edit : edits) {
+                m_pushed.append(edit.toObject());
+                results.append(QJsonObject{{"id", edit.toObject().value(QStringLiteral("id"))},
+                        {"status", "confirmed"},
+                        {"comment", "Confirmed!"},
+                        {"grouping", ""}});
+            }
+            return {200, QJsonObject{{"rev", 2}, {"results", results}}};
+        }
+        if (r.path == QStringLiteral("/api/markers")) {
+            return {200,
+                    QJsonObject{{"markers",
+                            QJsonObject{{"2026/a.stem.m4a",
+                                    QJsonArray{QJsonObject{
+                                            {"kind", "chorus"}, {"sec", 0.5}}}}}}}};
+        }
+        if (r.path == QStringLiteral("/api/changes")) {
+            const QJsonObject song{{"id", 7},
+                    {"rev", 5},
+                    {"comment", "Box!"},
+                    {"files",
+                            QJsonArray{QJsonObject{{"id", 70},
+                                    {"relpath", "2026/a.stem.m4a"},
+                                    {"missing", 0},
+                                    {"size", 1}}}}};
+            return {200, QJsonObject{{"rev", 5}, {"songs", QJsonArray{song}}, {"more", false}}};
+        }
+        return defaultAnswer(r);
+    }
+
+    /// Ctrl+B, "load" when it asks. The text of the question about new songs.
+    QString sync() {
+        QString files;
+        TearDown(); // windows of an earlier one
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        QPushButton* pLoad = nullptr;
+        EXPECT_TRUE(QTest::qWaitFor(
+                [&pLoad] {
+                    pLoad = visibleButton(QStringLiteral("Load"));
+                    return pLoad || visibleButton(QStringLiteral("OK")) ||
+                            visibleButton(QStringLiteral("Close"));
+                },
+                10000));
+        if (pLoad) {
+            const auto topLevels = QApplication::topLevelWidgets();
+            for (QWidget* pTop : topLevels) {
+                const auto boxes = pTop->findChildren<QCheckBox*>();
+                for (QCheckBox* pBox : boxes) {
+                    if (pBox->text().startsWith(QStringLiteral("New songs"))) {
+                        files = pBox->text();
+                    }
+                }
+            }
+            pLoad->click();
+        }
+        EXPECT_TRUE(waitForEnd());
+        QTest::qWait(100);
+        return files;
+    }
+
+    QDir m_drive;
+    QString m_onDrive;
+    QString m_onLaptop;
+    TrackPointer m_pStem;
+    TrackId m_stem;
+    QList<QJsonObject> m_pushed;
+};
+
+} // namespace
+
+// ANDY'S WISH (plan of 2026-12-09, built 2026-12-27): Ctrl+B treats a stem on the
+// external drive like one on the laptop: same tags, markers and BPM, and it isn't
+// downloaded to the laptop again.
+TEST_F(BoxSyncDriveStemTest, StemOnTheDriveSyncsLikeOneOnTheLaptop) {
+    FakeBox box([this](const Request& r) { return answer(r); });
+    writeConfig(box);
+    const QString question = sync();
+    EXPECT_TRUE(question.contains(QStringLiteral("0 file(s)"))) << question.toStdString();
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+    EXPECT_FALSE(QFile::exists(m_onLaptop));
+    EXPECT_EQ(QStringLiteral("Box!"), m_pStem->getComment());
+    EXPECT_TRUE(m_pStem->findHotcueByIndex(8)); // the chorus
+
+    // His BPM goes to the box under the path the box knows.
+    EXPECT_TRUE(m_pushed.isEmpty());
+    m_pStem->trySetBpm(97);
+    trackCollectionManager()->saveTrack(m_pStem);
+    sync();
+    ASSERT_EQ(1, m_pushed.size());
+    EXPECT_EQ(QStringLiteral("2026/a.stem.m4a"),
+            m_pushed[0].value(QStringLiteral("relpath")).toString());
+    EXPECT_NEAR(97, m_pushed[0].value(QStringLiteral("bpm")).toDouble(), 0.001);
+    EXPECT_EQ(QStringLiteral("high"), m_pushed[0].value(QStringLiteral("bpm_conf")).toString());
+
+    // Copied to the laptop: still the same song, nothing to send.
+    ASSERT_TRUE(QFile::copy(m_onDrive, m_onLaptop));
+    m_pStem.reset();
+    plugIn();
+    sync();
+    EXPECT_EQ(1, m_pushed.size());
+}
+
+// The drive is away: the box has the stem, he has it too, just not here.
+TEST_F(BoxSyncDriveStemTest, HiddenStemIsNotDownloadedAndKeepsItsTagsUpToDate) {
+    FakeBox box([this](const Request& r) { return answer(r); });
+    writeConfig(box);
+    m_pStem->trySetBpm(97);
+    trackCollectionManager()->saveTrack(m_pStem);
+    unplug();
+    const QString question = sync();
+    EXPECT_TRUE(question.contains(QStringLiteral("0 file(s)"))) << question.toStdString();
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+    EXPECT_FALSE(QFile::exists(m_onLaptop));
+    ASSERT_TRUE(QFile::rename(m_onDrive + QStringLiteral(".away"), m_onDrive));
+    plugIn();
+    m_pStem = trackCollectionManager()->getTrackById(m_stem);
+    ASSERT_TRUE(m_pStem);
+    EXPECT_EQ(QStringLiteral("Box!"), m_pStem->getComment());
+    // Coming back is no edit: nothing goes to the box.
+    sync();
+    EXPECT_TRUE(m_pushed.isEmpty());
+}
+
+// A stem that was made for the drive, the box has never seen it: the first analysis
+// must not wait in the outbox for good.
+TEST_F(BoxSyncDriveStemTest, FirstAnalysisOfADriveStemIsNotSent) {
+    FakeBox box([](const Request& r) { return defaultAnswer(r); });
+    writeConfig(box);
+    m_pStem->trySetBeats(nullptr);
+    trackCollectionManager()->saveTrack(m_pStem);
+    sync();
+    m_pStem->trySetBpm(100);
+    trackCollectionManager()->saveTrack(m_pStem);
+    sync();
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/edits")));
+    EXPECT_TRUE(outboxIds().isEmpty());
+}

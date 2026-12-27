@@ -50,6 +50,28 @@ bool storeOffset(const QSqlDatabase& db,
 /// CP232: the audio of one half was replaced, so the delay is measured again.
 void forgetOffset(const QSqlDatabase& db, TrackId trackId);
 
+/// CP237 (Andy 2026-12-27): what changed on an original while its stem was hidden
+/// with the external drive. The stem gets it when the drive is back.
+struct CatchUp {
+    bool grid = false;
+    bool key = false;
+    bool approve = false;
+    bool gridApproved = false;
+    bool beatsMoved = false; // not only the BPM: the beats go over in any case
+    QList<int> hotcues;         // his own edits, slots 0-15
+    QList<int> analyzerHotcues; // written by an analysis
+
+    bool isEmpty() const {
+        return !grid && !key && hotcues.isEmpty() && analyzerHotcues.isEmpty();
+    }
+};
+
+/// Own table: andy_stem_catch_up(original_id INTEGER PRIMARY KEY, grid, key, approve,
+/// grid_approved, beats_moved INTEGER, hotcues, analyzer_hotcues TEXT)
+CatchUp loadCatchUp(const QSqlDatabase& db, TrackId originalId);
+/// Empty = nothing left to do, the row goes.
+bool storeCatchUp(const QSqlDatabase& db, TrackId originalId, const CatchUp& catchUp);
+
 /// What a track looked like the last time the follower saw it.
 struct Snapshot {
     BeatsPointer pBeats;
@@ -245,6 +267,10 @@ class Follower : public QObject {
             bool fromAnalyzer = false,
             bool quiet = false);
 
+    /// CP237: the external drive may be back. Stems that missed something get it now,
+    /// one after the other in the background.
+    void catchUp();
+
   signals:
     /// One line for the deck notice (e.g. "Stem follows: 97.00 BPM - Artist - Title").
     void notice(const QString& text);
@@ -280,6 +306,25 @@ class Follower : public QObject {
     /// edit, read live) - so an edit he makes at the same time still counts as his.
     void onCuesChanged(TrackId id, const std::optional<stemoriginal::HotcueBank>& analysed);
     void flushPendingCues();
+    /// Everything follow() does once it is known how the two halves line up.
+    using ThenWithOffset = std::function<void(std::optional<double>)>;
+    void followOnto(const TrackPointer& pSource,
+            const TrackPointer& pTarget,
+            const CatchUp& what,
+            const std::function<void(const ThenWithOffset&)>& lineUp);
+    /// The same for shareHotcues().
+    void shareOnto(const TrackPointer& pSource,
+            const TrackPointer& pTarget,
+            const QList<int>& indices,
+            std::optional<double> offset,
+            bool fromAnalyzer,
+            bool quiet);
+    /// CP237: `pSource` has no other half within reach. Is it on the drive that's away?
+    void rememberForLater(const TrackPointer& pSource, const CatchUp& what);
+    /// CP237: his newest edit is the one on the stem, the original's older one is off.
+    void dropFromCatchUp(TrackId originalId, bool grid, bool key, const QList<int>& hotcues);
+    void catchUpNext();
+    void say(const QString& text);
     /// The other half of `pSource` (loaded), or nullptr.
     TrackPointer counterpartOf(const TrackPointer& pSource) const;
     /// How much later `pTarget`'s audio is than `pSource`'s: cached, else
@@ -290,7 +335,7 @@ class Follower : public QObject {
             const TrackPointer& pTarget,
             BeatsPointer pSourceGrid,
             bool async,
-            const std::function<void(std::optional<double>)>& then);
+            const ThenWithOffset& then);
     void applyHotcues(const TrackPointer& pSource,
             const TrackPointer& pTarget,
             const QList<int>& indices,
@@ -314,6 +359,11 @@ class Follower : public QObject {
     QHash<TrackId, PendingCues> m_pendingCues;
     QTimer* m_pDebounce;
     QTimer* m_pCueDebounce;
+    QList<TrackId> m_catchUpQueue; // originals
+    bool m_isCatchingUp = false;
+    bool m_isQuiet = false; // one line for all of them instead of one each
+    int m_numCaughtUp = 0;
+    int m_numNotLinedUp = 0;
 };
 
 } // namespace mixxx::stempair

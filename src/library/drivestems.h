@@ -79,6 +79,25 @@ Changes resolve(const QSqlDatabase& database,
 /// The stem has just been added to the library with its location on the drive.
 bool rememberNewStem(const QSqlDatabase& database, const Stem& stem);
 
+/// CP237, SQL for queries with track_locations in them: the place a track has on the
+/// laptop. For a stem that is only on the drive the place it would have there.
+/// The box and everything that is remembered by path know a stem by this one.
+QString laptopPathColumn();
+
+/// CP237, for the WHERE part: hidden because the drive isn't in use.
+QString awayCondition();
+
+/// CP237, for the WHERE part: the file is within reach, or it is only hidden because
+/// the drive isn't in use. A lost file is neither.
+QString hereOrAwayCondition();
+
+/// CP237: like laptopPathColumn() for one file.
+QString laptopPathOf(const QSqlDatabase& database, const QString& location);
+
+/// CP237: the stems that are only on the drive, also while it is away, by
+/// pathKey(place on the laptop).
+QHash<QString, TrackId> stemsOnlyOnDrive(const QSqlDatabase& database);
+
 /// The music folder on the laptop has moved.
 bool relocateLocalDirectory(const QSqlDatabase& database,
         const QString& oldDir,

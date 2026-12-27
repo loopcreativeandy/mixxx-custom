@@ -1,5 +1,6 @@
 #include "library/stempairfollower.h"
 
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -106,6 +107,101 @@ void forgetOffset(const QSqlDatabase& db, TrackId trackId) {
     if (!query.exec()) {
         kLogger.warning() << "could not forget the stem offset:" << query.lastError().text();
     }
+}
+
+namespace {
+
+bool ensureCatchUpTable(const QSqlDatabase& db) {
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral(
+                "CREATE TABLE IF NOT EXISTS andy_stem_catch_up ("
+                "original_id INTEGER PRIMARY KEY, "
+                "grid INTEGER NOT NULL, "
+                "key INTEGER NOT NULL, "
+                "approve INTEGER NOT NULL, "
+                "grid_approved INTEGER NOT NULL, "
+                "beats_moved INTEGER NOT NULL, "
+                "hotcues TEXT NOT NULL, "
+                "analyzer_hotcues TEXT NOT NULL)"))) {
+        kLogger.warning() << "could not create andy_stem_catch_up:" << query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+QString slotsToText(const QList<int>& indices) {
+    QStringList texts;
+    for (int slot : indices) {
+        texts.append(QString::number(slot));
+    }
+    // Not null, the column doesn't take that.
+    return texts.isEmpty() ? QLatin1String("") : texts.join(QChar(','));
+}
+
+QList<int> slotsFromText(const QString& text) {
+    QList<int> indices;
+    const auto parts = text.split(QChar(','), Qt::SkipEmptyParts);
+    for (const QString& part : parts) {
+        indices.append(part.toInt());
+    }
+    return indices;
+}
+
+void addSlots(QList<int>* pTo, const QList<int>& indices) {
+    for (int slot : indices) {
+        if (!pTo->contains(slot)) {
+            pTo->append(slot);
+        }
+    }
+}
+
+} // namespace
+
+CatchUp loadCatchUp(const QSqlDatabase& db, TrackId originalId) {
+    CatchUp catchUp;
+    QSqlQuery query(db);
+    query.prepare(QStringLiteral(
+            "SELECT grid, key, approve, grid_approved, beats_moved, hotcues, analyzer_hotcues "
+            "FROM andy_stem_catch_up WHERE original_id = ?"));
+    query.addBindValue(originalId.toVariant());
+    if (query.exec() && query.next()) {
+        catchUp.grid = query.value(0).toBool();
+        catchUp.key = query.value(1).toBool();
+        catchUp.approve = query.value(2).toBool();
+        catchUp.gridApproved = query.value(3).toBool();
+        catchUp.beatsMoved = query.value(4).toBool();
+        catchUp.hotcues = slotsFromText(query.value(5).toString());
+        catchUp.analyzerHotcues = slotsFromText(query.value(6).toString());
+    }
+    return catchUp;
+}
+
+bool storeCatchUp(const QSqlDatabase& db, TrackId originalId, const CatchUp& catchUp) {
+    QSqlQuery query(db);
+    if (catchUp.isEmpty()) {
+        query.prepare(QStringLiteral("DELETE FROM andy_stem_catch_up WHERE original_id = ?"));
+        query.addBindValue(originalId.toVariant());
+    } else {
+        query.prepare(QStringLiteral(
+                "INSERT OR REPLACE INTO andy_stem_catch_up (original_id, grid, key, approve, "
+                "grid_approved, beats_moved, hotcues, analyzer_hotcues) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
+        query.addBindValue(originalId.toVariant());
+        for (const bool flag : {catchUp.grid,
+                     catchUp.key,
+                     catchUp.approve,
+                     catchUp.gridApproved,
+                     catchUp.beatsMoved}) {
+            query.addBindValue(flag ? 1 : 0);
+        }
+        query.addBindValue(slotsToText(catchUp.hotcues));
+        query.addBindValue(slotsToText(catchUp.analyzerHotcues));
+    }
+    if (!query.exec()) {
+        kLogger.warning() << "could not note what a stem misses:" << query.lastError().text();
+        return false;
+    }
+    return true;
 }
 
 Snapshot snapshotOf(const Track& track) {
@@ -554,6 +650,7 @@ Follower::Follower(const QSqlDatabase& db,
           m_pDebounce(new QTimer(this)),
           m_pCueDebounce(new QTimer(this)) {
     ensureOffsetTable(m_db);
+    ensureCatchUpTable(m_db);
     m_pDebounce->setSingleShot(true);
     m_pDebounce->setInterval(kDebounceMillis);
     connect(m_pDebounce, &QTimer::timeout, this, &Follower::flushPending);
@@ -712,12 +809,38 @@ void Follower::follow(const TrackPointer& pSource,
     if (!pSource || !m_pTrackCollectionManager || (!grid && !key)) {
         return;
     }
-    const bool sourceIsStem = stemoriginal::isStemFileLocation(pSource->getLocation());
+    CatchUp what;
+    what.grid = grid;
+    what.key = key;
+    what.approve = approve;
+    what.gridApproved = gridApproved;
+    what.beatsMoved = !keepMatchingBeats;
     const TrackPointer pTarget = counterpartOf(pSource);
     if (!pTarget) {
-        return; // no other half in the library
+        rememberForLater(pSource, what);
+        return; // no other half within reach
     }
-    if (grid && keepMatchingBeats && pTarget->getBeats() && pTarget->getBpm() > 0 &&
+    if (stemoriginal::isStemFileLocation(pSource->getLocation())) {
+        dropFromCatchUp(pTarget->getId(), grid, key, {});
+    }
+    followOnto(pSource,
+            pTarget,
+            what,
+            [this, pSource, pTarget, pBeforeEdit, async](const ThenWithOffset& then) {
+                withOffset(pSource, pTarget, pBeforeEdit, async, then);
+            });
+}
+
+void Follower::followOnto(const TrackPointer& pSource,
+        const TrackPointer& pTarget,
+        const CatchUp& what,
+        const std::function<void(const ThenWithOffset&)>& lineUp) {
+    const bool sourceIsStem = stemoriginal::isStemFileLocation(pSource->getLocation());
+    bool grid = what.grid;
+    const bool key = what.key;
+    const bool approve = what.approve;
+    const bool gridApproved = what.gridApproved;
+    if (grid && !what.beatsMoved && pTarget->getBeats() && pTarget->getBpm() > 0 &&
             bpmapproval::sameBpm(pSource->getBpm(), pTarget->getBpm())) {
         if (approve) {
             approveBoth(pSource, pTarget);
@@ -731,28 +854,29 @@ void Follower::follow(const TrackPointer& pSource,
         apply(pSource, pTarget, false, key, false, false, std::nullopt);
         return;
     }
-    withOffset(pSource,
-            pTarget,
-            pBeforeEdit,
-            async,
-            [this, pSource, pTarget, key, approve, gridApproved, sourceIsStem](
-                    std::optional<double> offset) {
-                if (!offset) {
-                    emit notice(tr(
-                            "%1 couldn't be lined up - grid NOT copied, use Import From "
-                            "Original Track - %2")
-                                    .arg(sourceIsStem ? tr("Original") : tr("Stem"),
-                                            labelOf(*pSource)));
-                }
-                apply(pSource, pTarget, offset.has_value(), key, approve, gridApproved, offset);
-            });
+    lineUp([this, pSource, pTarget, key, approve, gridApproved, sourceIsStem](
+                   std::optional<double> offset) {
+        if (!offset) {
+            say(tr("%1 couldn't be lined up - grid NOT copied, use Import From "
+                   "Original Track - %2")
+                            .arg(sourceIsStem ? tr("Original") : tr("Stem"),
+                                    labelOf(*pSource)));
+        }
+        apply(pSource, pTarget, offset.has_value(), key, approve, gridApproved, offset);
+    });
+}
+
+void Follower::say(const QString& text) {
+    if (!m_isQuiet) {
+        emit notice(text);
+    }
 }
 
 void Follower::withOffset(const TrackPointer& pSource,
         const TrackPointer& pTarget,
         BeatsPointer pSourceGrid,
         bool async,
-        const std::function<void(std::optional<double>)>& then) {
+        const ThenWithOffset& then) {
     const bool sourceIsStem = stemoriginal::isStemFileLocation(pSource->getLocation());
     const TrackPointer pStem = sourceIsStem ? pSource : pTarget;
     const TrackPointer pOriginal = sourceIsStem ? pTarget : pSource;
@@ -916,38 +1040,177 @@ void Follower::shareHotcues(const TrackPointer& pSource,
         bool async,
         bool fromAnalyzer,
         bool quiet) {
-    const TrackPointer pTarget = counterpartOf(pSource);
-    if (!pTarget || indices.isEmpty()) {
+    if (!pSource || indices.isEmpty()) {
         return;
+    }
+    const TrackPointer pTarget = counterpartOf(pSource);
+    if (!pTarget) {
+        CatchUp what;
+        (fromAnalyzer ? what.analyzerHotcues : what.hotcues) = indices;
+        rememberForLater(pSource, what);
+        return;
+    }
+    if (!fromAnalyzer && stemoriginal::isStemFileLocation(pSource->getLocation())) {
+        dropFromCatchUp(pTarget->getId(), false, false, indices);
     }
     withOffset(pSource,
             pTarget,
             pSource->getBeats(),
             async,
             [this, pSource, pTarget, indices, fromAnalyzer, quiet](std::optional<double> offset) {
-                if (!offset) {
-                    emit notice(tr("%1 couldn't be lined up - hotcue NOT shared - %2")
-                                    .arg(stemoriginal::isStemFileLocation(
-                                                 pSource->getLocation())
-                                                    ? tr("Original")
-                                                    : tr("Stem"),
-                                            labelOf(*pSource)));
-                    return;
-                }
-                // CP216: a start marker set by an analysis never replaces a cue
-                // that only the other half has.
-                if (fromAnalyzer &&
-                        wouldLoseCue(stemoriginal::hotcueBankOf(*pTarget),
-                                stemoriginal::hotcueBankOf(*pSource),
-                                indices,
-                                *offset)) {
-                    kLogger.info() << "analysis changed hotcues of" << pSource->getLocation()
-                                   << "- not shared, would replace cues of"
-                                   << pTarget->getLocation();
-                    return;
-                }
-                applyHotcues(pSource, pTarget, indices, *offset, quiet);
+                shareOnto(pSource, pTarget, indices, offset, fromAnalyzer, quiet);
             });
+}
+
+void Follower::shareOnto(const TrackPointer& pSource,
+        const TrackPointer& pTarget,
+        const QList<int>& indices,
+        std::optional<double> offset,
+        bool fromAnalyzer,
+        bool quiet) {
+    if (!offset) {
+        say(tr("%1 couldn't be lined up - hotcue NOT shared - %2")
+                        .arg(stemoriginal::isStemFileLocation(pSource->getLocation())
+                                        ? tr("Original")
+                                        : tr("Stem"),
+                                labelOf(*pSource)));
+        return;
+    }
+    // CP216: a start marker set by an analysis never replaces a cue
+    // that only the other half has.
+    if (fromAnalyzer &&
+            wouldLoseCue(stemoriginal::hotcueBankOf(*pTarget),
+                    stemoriginal::hotcueBankOf(*pSource),
+                    indices,
+                    *offset)) {
+        kLogger.info() << "analysis changed hotcues of" << pSource->getLocation()
+                       << "- not shared, would replace cues of" << pTarget->getLocation();
+        return;
+    }
+    applyHotcues(pSource, pTarget, indices, *offset, quiet);
+}
+
+void Follower::rememberForLater(const TrackPointer& pSource, const CatchUp& what) {
+    if (stemoriginal::isStemFileLocation(pSource->getLocation()) ||
+            !stemoriginal::findStemOnAbsentDrive(m_db, *pSource).isValid()) {
+        return;
+    }
+    CatchUp all = loadCatchUp(m_db, pSource->getId());
+    all.grid = all.grid || what.grid;
+    all.key = all.key || what.key;
+    if (what.grid) { // these belong to the grid
+        all.approve = all.approve || what.approve;
+        all.gridApproved = all.gridApproved || what.gridApproved;
+        all.beatsMoved = all.beatsMoved || what.beatsMoved;
+    }
+    addSlots(&all.hotcues, what.hotcues);
+    addSlots(&all.analyzerHotcues, what.analyzerHotcues);
+    storeCatchUp(m_db, pSource->getId(), all);
+    kLogger.info() << "the stem is on the external drive, it gets the change later:"
+                   << pSource->getLocation();
+}
+
+void Follower::dropFromCatchUp(
+        TrackId originalId, bool grid, bool key, const QList<int>& hotcues) {
+    CatchUp left = loadCatchUp(m_db, originalId);
+    if (left.isEmpty()) {
+        return;
+    }
+    if (grid) {
+        left.grid = false;
+        left.approve = false;
+        left.gridApproved = false;
+        left.beatsMoved = false;
+    }
+    left.key = left.key && !key;
+    for (int slot : hotcues) {
+        left.hotcues.removeAll(slot);
+        left.analyzerHotcues.removeAll(slot);
+    }
+    storeCatchUp(m_db, originalId, left);
+}
+
+void Follower::catchUp() {
+    QSqlQuery query(m_db);
+    if (!query.exec(QStringLiteral("SELECT original_id FROM andy_stem_catch_up"))) {
+        return;
+    }
+    while (query.next()) {
+        const TrackId id(query.value(0));
+        if (!m_catchUpQueue.contains(id)) {
+            m_catchUpQueue.append(id);
+        }
+    }
+    if (!m_isCatchingUp) {
+        catchUpNext();
+    }
+}
+
+void Follower::catchUpNext() {
+    m_isCatchingUp = false;
+    while (!m_catchUpQueue.isEmpty() && m_pTrackCollectionManager) {
+        const TrackId originalId = m_catchUpQueue.takeFirst();
+        const TrackPointer pOriginal = m_pTrackCollectionManager->getTrackById(originalId);
+        if (!pOriginal) { // not in the library any more
+            storeCatchUp(m_db, originalId, CatchUp());
+            continue;
+        }
+        const TrackPointer pStem = counterpartOf(pOriginal);
+        const CatchUp planned = loadCatchUp(m_db, originalId);
+        if (!pStem || planned.isEmpty()) {
+            continue; // the drive is still away
+        }
+        m_isCatchingUp = true;
+        // The original's beats have moved since the two lined up: no help then.
+        withOffset(pOriginal,
+                pStem,
+                planned.grid ? nullptr : pOriginal->getBeats(),
+                true,
+                [this, originalId, pOriginal, pStem](std::optional<double> offset) {
+                    // Read again: he may have edited the stem while the audio was compared.
+                    const CatchUp what = loadCatchUp(m_db, originalId);
+                    // Without the file the offset is only a guess from the beats.
+                    if (!cachedOffset(m_db, pStem->getId(), originalId) &&
+                            !QFileInfo::exists(pStem->getLocation())) {
+                        kLogger.info() << "unplugged again, later:" << pStem->getLocation();
+                    } else if (!what.isEmpty()) {
+                        m_isQuiet = true;
+                        if (what.grid || what.key) {
+                            followOnto(pOriginal, pStem, what, [&offset](const auto& then) {
+                                then(offset);
+                            });
+                        }
+                        if (!what.hotcues.isEmpty()) {
+                            shareOnto(pOriginal, pStem, what.hotcues, offset, false, true);
+                        }
+                        QList<int> byAnalysis = what.analyzerHotcues;
+                        for (int slot : what.hotcues) {
+                            byAnalysis.removeAll(slot);
+                        }
+                        if (!byAnalysis.isEmpty()) {
+                            shareOnto(pOriginal, pStem, byAnalysis, offset, true, true);
+                        }
+                        m_isQuiet = false;
+                        storeCatchUp(m_db, originalId, CatchUp());
+                        ++(offset ? m_numCaughtUp : m_numNotLinedUp);
+                    }
+                    QTimer::singleShot(0, this, &Follower::catchUpNext);
+                });
+        return;
+    }
+    if (m_numCaughtUp > 0) {
+        emit notice(tr("%n stem(s) on the external drive caught up with the original",
+                "",
+                m_numCaughtUp));
+    }
+    if (m_numNotLinedUp > 0) {
+        emit notice(tr("%n stem(s) on the external drive couldn't be lined up, use Import "
+                       "From Original Track (which ones: mixxx.log)",
+                "",
+                m_numNotLinedUp));
+    }
+    m_numCaughtUp = 0;
+    m_numNotLinedUp = 0;
 }
 
 void Follower::applyHotcues(const TrackPointer& pSource,
@@ -1040,10 +1303,10 @@ void Follower::apply(const TrackPointer& pSource,
     }
     kLogger.info() << "followed" << pSource->getLocation() << "->" << pTarget->getLocation()
                    << what;
-    emit notice(tr("%1 follows: %2 - %3")
-                        .arg(targetIsStem ? tr("Stem") : tr("Original"),
-                                what.join(QStringLiteral(", ")),
-                                labelOf(*pTarget)));
+    say(tr("%1 follows: %2 - %3")
+                    .arg(targetIsStem ? tr("Stem") : tr("Original"),
+                            what.join(QStringLiteral(", ")),
+                            labelOf(*pTarget)));
 }
 
 } // namespace mixxx::stempair
