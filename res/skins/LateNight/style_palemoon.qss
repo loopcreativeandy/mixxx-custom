@@ -3380,16 +3380,6 @@ WKey#KeyTextSmall[highlight="1"] {
   border-radius: 3px;
 }
 
-/* andy-custom CP220: stem search mode button (ALL / STEMS / NO STEMS) next to
-   the search box; without a colour its text was black on dark grey. */
-#StemSearchMode[displayValue="0"] {
-  color: #888;
-}
-#StemSearchMode[displayValue="1"],
-#StemSearchMode[displayValue="2"] {
-  color: #ddd;
-}
-
 /* andy-custom CP146: anti-loop toggle in the cue popup (top row) */
 WCueMenuPopup #CueAntiLoopButton {
   padding: 0px;

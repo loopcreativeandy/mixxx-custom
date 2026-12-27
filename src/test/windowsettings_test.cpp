@@ -28,14 +28,12 @@
 #include "mixer/playermanager.h"
 #include "preferences/dialog/dlgpreflibrary.h"
 #include "recording/recordingmanager.h"
-#include "skin/legacy/skincontext.h"
 #include "skin/legacy/tooltips.h"
 #include "soundio/soundmanager.h"
 #include "test/mixxxdbtest.h"
 #include "test/mixxxtest.h"
 #include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
-#include "widget/wpushbutton.h"
 #include "widget/wwidgetgroup.h"
 
 using mixxx::library::prefs::kExternalDriveModeConfigKey;
@@ -73,26 +71,16 @@ TEST_F(WindowSettingsTest, HotcueBankButtonHasATooltip) {
     EXPECT_FALSE(tooltips.tooltipForId(QStringLiteral("andy_hotcue_bank")).isEmpty());
 }
 
-// The button next to the search box, in both LateNight colour schemes.
-TEST_F(WindowSettingsTest, StemSearchModeButtonIsReadable) {
-    ControlObject touchShift(ConfigKey("[Controls]", "touch_shift"));
-    SkinContext context(config(), "test");
-    for (const QString& scheme : {QStringLiteral("palemoon"), QStringLiteral("classic")}) {
-        QFile style(config()->getResourcePath() +
-                QStringLiteral("skins/LateNight/style_%1.qss").arg(scheme));
-        ASSERT_TRUE(style.open(QIODevice::ReadOnly));
-        QDomDocument doc;
-        ASSERT_TRUE(doc.setContent(QStringLiteral(
-                "<PushButton><NumberStates>1</NumberStates><State><Number>0</Number>"
-                "<Text>STEMS</Text></State></PushButton>")));
-        WPushButton button;
-        button.setObjectName(QStringLiteral("StemSearchMode"));
-        button.setup(doc.documentElement(), context);
-        button.setStyleSheet(QString::fromUtf8(style.readAll()));
-        button.ensurePolished();
-        EXPECT_GT(button.palette().color(QPalette::ButtonText).lightness(), 100)
-                << qPrintable(scheme);
-    }
+// Andy: no stem button next to the search box, it makes the box smaller. The
+// stem search mode is switched in the skin settings only (CP236).
+TEST_F(WindowSettingsTest, StemSearchModeIsInTheSkinSettingsNotNextToTheSearchBox) {
+    const auto modeSettings = [this](const QString& fileName) {
+        QFile file(config()->getResourcePath() + QStringLiteral("skins/LateNight/") + fileName);
+        EXPECT_TRUE(file.open(QIODevice::ReadOnly));
+        return QString::fromUtf8(file.readAll()).count(QStringLiteral("[Library],stem_search_mode"));
+    };
+    EXPECT_EQ(0, modeSettings(QStringLiteral("library.xml")));
+    EXPECT_EQ(3, modeSettings(QStringLiteral("skin_settings.xml"))); // All, Stems, Normal
 }
 
 namespace {

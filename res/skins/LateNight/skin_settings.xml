@@ -140,7 +140,7 @@ Description:
           </WidgetGroup>
 
 <!-- andy-custom CP170 (D3): stem search mode moved up here from the Library section
-     (same control as the ALL / STEMS / NO STEMS button next to the search box):
+     (CP236: only here, no button next to the search box any more):
      All tracks / Stems only / Normal = no stems. -->
           <WidgetGroup>
             <Layout>horizontal</Layout>
