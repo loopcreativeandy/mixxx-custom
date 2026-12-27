@@ -58,6 +58,21 @@ const ConfigKey mixxx::library::prefs::kHistoryPracticeModeConfigKey =
                 mixxx::library::prefs::kConfigGroup,
                 QStringLiteral("history_practice_mode")};
 
+const ConfigKey mixxx::library::prefs::kExternalDriveModeConfigKey =
+        ConfigKey{
+                mixxx::library::prefs::kConfigGroup,
+                QStringLiteral("external_drive_mode")};
+
+const ConfigKey mixxx::library::prefs::kExternalDriveIdConfigKey =
+        ConfigKey{
+                mixxx::library::prefs::kConfigGroup,
+                QStringLiteral("external_drive_id")};
+
+const ConfigKey mixxx::library::prefs::kExternalDriveFolderConfigKey =
+        ConfigKey{
+                mixxx::library::prefs::kConfigGroup,
+                QStringLiteral("external_drive_folder")};
+
 const ConfigKey mixxx::library::prefs::kSearchDebouncingTimeoutMillisConfigKey =
         ConfigKey{
                 mixxx::library::prefs::kConfigGroup,

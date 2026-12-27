@@ -16,6 +16,7 @@
 #include "engine/enginemixer.h"
 #include "library/coverartcache.h"
 #include "library/crowdrating/crowdratingsession.h"
+#include "library/externaldrive.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
 #include "library/trackcollection.h"
@@ -37,6 +38,7 @@
 #include "widget/wpushbutton.h"
 #include "widget/wwidgetgroup.h"
 
+using mixxx::library::prefs::kExternalDriveModeConfigKey;
 using mixxx::library::prefs::kHistoryPracticeModeConfigKey;
 
 // andy-custom CP220 (audit 2026-12-24, part 8: windows, skins, settings).
@@ -186,6 +188,34 @@ TEST_F(LibraryPreferencesTest, ApplyKeepsPracticeSwitchedMeanwhile) {
     ControlObject::set(kHistoryPracticeModeConfigKey, 1.0);
     page.slotApply();
     EXPECT_TRUE(practiceModeSaved());
+}
+
+// CP234: the same for the external drive switch, in the real skin settings file too.
+TEST_F(LibraryPreferencesTest, ExternalDriveSwitchIsInSkinSettingsAndPreferences) {
+    ExternalDrive::Hooks hooks;
+    hooks.volumes = [] { return QList<mixxx::externaldrive::Volume>{}; };
+    hooks.pickFolder = [](const QString&) { return QString(); };
+    hooks.askChooseOther = [](const QString&) { return false; };
+    hooks.showError = [](const QString&) {};
+    hooks.musicDirs = [] { return QStringList{}; };
+    m_pLibrary->externalDrive()->setHooks(hooks);
+
+    DlgPrefLibrary page(nullptr, m_pConfig, m_pLibrary);
+    page.slotUpdate();
+    ControlObject::set(kExternalDriveModeConfigKey, 1.0); // skin settings
+    page.slotApply();
+    EXPECT_TRUE(m_pConfig->getValue(kExternalDriveModeConfigKey, false));
+    ControlObject::set(kExternalDriveModeConfigKey, 0.0);
+    page.slotApply();
+    EXPECT_FALSE(m_pConfig->getValue(kExternalDriveModeConfigKey, true));
+
+    QFile skinSettings(m_pConfig->getResourcePath() +
+            QStringLiteral("skins/LateNight/skin_settings.xml"));
+    ASSERT_TRUE(skinSettings.open(QIODevice::ReadOnly));
+    QDomDocument doc;
+    const QByteArray content = skinSettings.readAll();
+    ASSERT_TRUE(doc.setContent(content));
+    EXPECT_EQ(2, content.count("[Library],external_drive_mode</SetVariable>"));
 }
 
 // andy-custom CP223: the live set rules with the real library behind them.

@@ -26,6 +26,7 @@
 #ifdef __ENGINEPRIME__
 #include "library/export/libraryexporter.h"
 #endif
+#include "library/externaldrive.h"
 #include "library/externaltrackcollection.h"
 #include "library/itunes/itunesfeature.h"
 #include "library/library_prefs.h"
@@ -144,6 +145,20 @@ Library::Library(
                         value > 0.0);
                 qInfo() << "CP170 practice mode" << (value > 0.0 ? "on" : "off");
             });
+
+    // andy-custom CP234: before the skin loads, its settings have the switch.
+    m_pExternalDrive = new ExternalDrive(
+            m_pConfig,
+            [this] {
+                QStringList dirs;
+                const auto rootDirs =
+                        m_pTrackCollectionManager->internalCollection()->loadRootDirs();
+                for (const mixxx::FileInfo& dir : rootDirs) {
+                    dirs.append(dir.location());
+                }
+                return dirs;
+            },
+            this);
 
     connect(m_pTrackCollectionManager,
             &TrackCollectionManager::libraryScanFinished,

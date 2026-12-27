@@ -12,6 +12,7 @@
 class ControlObject;
 class CrowdRatingSession;
 class LoopUndo;
+class AndyToast;
 class ControllerModeToast;
 class MarkerTypeWindow;
 class BoxSync;
@@ -167,6 +168,7 @@ class MixxxMainWindow : public QMainWindow {
     std::unique_ptr<LoopUndo> m_pLoopUndo;
     std::unique_ptr<MarkerTypeWindow> m_pMarkerTypeWindow; // andy-custom A4
     std::unique_ptr<ControllerModeToast> m_pControllerModeToast; // andy-custom IDEA-40
+    std::unique_ptr<AndyToast> m_pExternalDriveToast; // andy-custom CP234
     std::unique_ptr<SetTracklistWatcher> m_pSetTracklistWatcher;
     std::unique_ptr<BoxSync> m_pBoxSync;
 

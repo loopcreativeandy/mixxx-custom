@@ -22,6 +22,7 @@ class BrowseFeature;
 class ControlObject;
 class ControlPushButton;
 class CrateFeature;
+class ExternalDrive;
 class LibraryControl;
 class LibraryFeature;
 class LibraryTableModel;
@@ -77,6 +78,11 @@ class Library: public QObject {
     ~Library() override;
 
     void stopPendingTasks();
+
+    /// andy-custom CP234: the external drive switch and where the drive is.
+    ExternalDrive* externalDrive() const {
+        return m_pExternalDrive;
+    }
 
     const mixxx::DbConnectionPoolPtr& dbConnectionPool() const {
         return m_pDbConnectionPool;
@@ -309,6 +315,7 @@ class Library: public QObject {
     // settings can switch it next to Zouk / Fusion. Mirrors the config key that
     // SetlogFeature reads (written on every change).
     std::unique_ptr<ControlPushButton> m_pPracticeMode;
+    ExternalDrive* m_pExternalDrive = nullptr; // andy-custom CP234, child QObject
     // andy-custom CP170 (D1): the Lyrics view is showing -> search bar shows its ♪ button.
     bool m_lyricsViewActive = false;
     void setLyricsViewActive(bool active);

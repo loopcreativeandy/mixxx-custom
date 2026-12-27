@@ -1428,6 +1428,7 @@ add_library(
   src/library/stemoriginal.cpp
   src/library/stempairfollower.cpp
   src/library/stemretire.cpp
+  src/library/externaldrive.cpp
   src/library/stemswap.cpp
   src/library/tabledelegates/bpmdelegate.cpp
   src/library/tabledelegates/checkboxdelegate.cpp
@@ -2897,6 +2898,7 @@ if(BUILD_TESTING)
     src/test/wpushbutton_test.cpp
     src/test/skinrackkeys_test.cpp
     src/test/tooltipmode_test.cpp
+    src/test/externaldrive_test.cpp
     src/test/crowdratinghalves_test.cpp
     src/test/crowdratingsession_test.cpp
     src/test/trackeditlog_test.cpp

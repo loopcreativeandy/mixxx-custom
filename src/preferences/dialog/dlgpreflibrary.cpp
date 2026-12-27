@@ -15,6 +15,7 @@
 #include "defs_urls.h"
 #include "library/basetracktablemodel.h"
 #include "library/dlgtrackmetadataexport.h"
+#include "library/externaldrive.h"
 #include "library/library.h"
 #include "library/library_prefs.h"
 #include "library/searchquery.h"
@@ -43,7 +44,9 @@ DlgPrefLibrary::DlgPrefLibrary(
           m_pRateRangeDeck1(make_parented<ControlProxy>(
                   QStringLiteral("[Channel1]"), QStringLiteral("rateRange"), this)),
           m_pPracticeMode(make_parented<ControlProxy>(
-                  kHistoryPracticeModeConfigKey, this)) {
+                  kHistoryPracticeModeConfigKey, this)),
+          m_pExternalDriveMode(make_parented<ControlProxy>(
+                  kExternalDriveModeConfigKey, this)) {
     setupUi(this);
 
     connect(pushButton_add_dir,
@@ -118,6 +121,21 @@ DlgPrefLibrary::DlgPrefLibrary(
     m_pPracticeMode->connectValueChanged(this, [this](double value) {
         checkBox_history_practice_mode->setChecked(value > 0.0);
     });
+
+    // andy-custom CP234
+    m_pExternalDriveMode->connectValueChanged(this, [this](double value) {
+        checkBox_external_drive->setChecked(value > 0.0);
+    });
+    ExternalDrive* pExternalDrive = m_pLibrary->externalDrive();
+    connect(pushButton_external_drive,
+            &QPushButton::clicked,
+            pExternalDrive,
+            &ExternalDrive::chooseFolder);
+    const auto showExternalDriveStatus = [this, pExternalDrive] {
+        label_external_drive_status->setText(pExternalDrive->statusText());
+    };
+    connect(pExternalDrive, &ExternalDrive::changed, this, showExternalDriveStatus);
+    showExternalDriveStatus();
 
     updateSearchLineEditHistoryOptions();
 
@@ -253,6 +271,7 @@ void DlgPrefLibrary::populateDirList() {
 void DlgPrefLibrary::slotResetToDefaults() {
     checkBox_library_scan->setChecked(false);
     checkBox_history_practice_mode->setChecked(kHistoryPracticeModeDefault);
+    checkBox_external_drive->setChecked(false);
     spinbox_history_track_duplicate_distance->setValue(
             kHistoryTrackDuplicateDistanceDefault);
     spinbox_history_min_tracks_to_keep->setValue(1);
@@ -294,6 +313,8 @@ void DlgPrefLibrary::slotUpdate() {
 
     checkBox_history_practice_mode->setChecked(m_pConfig->getValue(
             kHistoryPracticeModeConfigKey, kHistoryPracticeModeDefault));
+    checkBox_external_drive->setChecked(m_pConfig->getValue(
+            kExternalDriveModeConfigKey, false));
     spinbox_history_track_duplicate_distance->setValue(m_pConfig->getValue(
             kHistoryTrackDuplicateDistanceConfigKey,
             kHistoryTrackDuplicateDistanceDefault));
@@ -543,6 +564,9 @@ void DlgPrefLibrary::slotApply() {
     // andy-custom CP170 (D3): keep the skin settings' Practice switch in step.
     ControlObject::set(kHistoryPracticeModeConfigKey,
             checkBox_history_practice_mode->isChecked() ? 1.0 : 0.0);
+    // Writes the config itself and looks for the drive when switched on.
+    ControlObject::set(kExternalDriveModeConfigKey,
+            checkBox_external_drive->isChecked() ? 1.0 : 0.0);
     m_pConfig->set(kHistoryTrackDuplicateDistanceConfigKey,
             ConfigValue(spinbox_history_track_duplicate_distance->value()));
     m_pConfig->set(kHistoryMinTracksToKeepConfigKey,

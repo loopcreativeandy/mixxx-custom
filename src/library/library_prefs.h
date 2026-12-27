@@ -51,6 +51,12 @@ extern const ConfigKey kHistoryPracticeModeConfigKey;
 
 const bool kHistoryPracticeModeDefault = false;
 
+/// andy-custom CP234: external drive switch, the id in the drive's marker file
+/// and the music folder on it as last seen.
+extern const ConfigKey kExternalDriveModeConfigKey;
+extern const ConfigKey kExternalDriveIdConfigKey;
+extern const ConfigKey kExternalDriveFolderConfigKey;
+
 const bool kEditMetadataSelectedClickDefault = false;
 
 extern const ConfigKey kSyncTrackMetadataConfigKey;

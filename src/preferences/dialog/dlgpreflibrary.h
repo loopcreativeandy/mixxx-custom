@@ -86,4 +86,6 @@ class DlgPrefLibrary : public DlgPreferencePage, public Ui::DlgPrefLibraryDlg  {
     // andy-custom CP220: Practice switched in the skin settings while this
     // dialog is open.
     parented_ptr<ControlProxy> m_pPracticeMode;
+    // andy-custom CP234: the same for the external drive switch.
+    parented_ptr<ControlProxy> m_pExternalDriveMode;
 };

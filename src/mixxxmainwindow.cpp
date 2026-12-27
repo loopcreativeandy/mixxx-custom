@@ -44,6 +44,8 @@
 #include "library/settracklistwatcher.h"
 #include "mixer/loopundo.h"
 #include "mixer/controllermodetoast.h"
+#include "library/externaldrive.h"
+#include "widget/andytoast.h"
 #include "mixer/markertypewindow.h"
 #include "library/library.h"
 #include "library/library_decl.h"
@@ -365,6 +367,18 @@ void MixxxMainWindow::initialize() {
     // andy-custom IDEA-40: toast when the controller's +/- mode changes. Before the
     // skin loads, so [Skin],controller_mode_highlight exists in every skin.
     m_pControllerModeToast = std::make_unique<ControllerModeToast>(this);
+    // andy-custom CP234: says whether the external drive is there.
+    m_pExternalDriveToast = std::make_unique<AndyToast>(
+            this, QStringLiteral("ExternalDriveToast"), 4000);
+    ExternalDrive* pExternalDrive = m_pCoreServices->getLibrary()->externalDrive();
+    connect(pExternalDrive,
+            &ExternalDrive::message,
+            m_pExternalDriveToast.get(),
+            [this](const QString& text, bool isProblem) {
+                m_pExternalDriveToast->show(text,
+                        isProblem ? QColor(0xFF, 0x98, 0x00) : QColor(0x4C, 0xAF, 0x50));
+            });
+    pExternalDrive->start();
     // andy-custom A4: hotcue + letter type window.
     m_pMarkerTypeWindow = std::make_unique<MarkerTypeWindow>(
             m_pCoreServices->getSettings(), this);
@@ -682,6 +696,7 @@ MixxxMainWindow::~MixxxMainWindow() {
     m_pLoopUndo.reset();
     m_pMarkerTypeWindow.reset();
     m_pControllerModeToast.reset();
+    m_pExternalDriveToast.reset();
     m_pSetTracklistWatcher.reset();
     m_pBoxSync.reset();
 
