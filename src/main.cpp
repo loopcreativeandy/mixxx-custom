@@ -26,6 +26,8 @@
 #endif
 #include "mixxxmainwindow.h"
 #if defined(__WINDOWS__)
+#include "library/externaldrive.h"
+#include "library/library.h"
 #include "nativeeventhandlerwin.h"
 #endif
 #include "sources/soundsourceproxy.h"
@@ -77,7 +79,12 @@ int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
         pApp->installEventFilter(&mainWindow);
 
 #if defined(__WINDOWS__)
-        WindowsEventHandler winEventHandler;
+        WindowsEventHandler winEventHandler([&pCoreServices] {
+            // andy-custom CP235: the external drive with the stems
+            if (const auto pLibrary = pCoreServices->getLibrary()) {
+                pLibrary->externalDrive()->volumesChanged();
+            }
+        });
         pApp->installNativeEventFilter(&winEventHandler);
 #endif
 

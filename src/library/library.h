@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QPointer>
 #include <memory>
+#include <optional>
 
 #include "analyzer/trackanalysisscheduler.h"
 #include "library/library_decl.h"
@@ -316,6 +317,11 @@ class Library: public QObject {
     // SetlogFeature reads (written on every change).
     std::unique_ptr<ControlPushButton> m_pPracticeMode;
     ExternalDrive* m_pExternalDrive = nullptr; // andy-custom CP234, child QObject
+    // CP235: what the scanner has been told, nothing before the first look.
+    std::optional<QString> m_driveMusicPath;
+    bool m_isDriveLayoutUnknown = false;
+    void slotExternalDriveChanged();
+    void slotDriveStemsUpdated(const DriveStemsSummary& summary);
     // andy-custom CP170 (D1): the Lyrics view is showing -> search bar shows its ♪ button.
     bool m_lyricsViewActive = false;
     void setLyricsViewActive(bool active);

@@ -17,6 +17,7 @@ class TrackCollection;
 class ExternalTrackCollection;
 class RelocatedTrack;
 struct LibraryScanResultSummary;
+struct DriveStemsSummary;
 
 // Manages Mixxx's internal database of tracks as well as external track collections.
 //
@@ -109,10 +110,13 @@ class TrackCollectionManager: public QObject,
     void libraryScanStarted();
     void libraryScanFinished();
     void libraryScanSummary(const LibraryScanResultSummary& result);
+    void driveStemsUpdated(const DriveStemsSummary& summary); // andy-custom CP235
 
   public slots:
     void startLibraryScan();
     void stopLibraryScan();
+    /// andy-custom CP235: where the external drive is, empty = not in use.
+    void setExternalDrive(const QString& musicPath);
 
   private:
     void afterTrackAdded(const TrackPointer& pTrack) const;

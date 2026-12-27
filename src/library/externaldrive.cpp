@@ -26,22 +26,10 @@ using mixxx::library::prefs::kExternalDriveModeConfigKey;
 
 namespace {
 
-#ifdef Q_OS_WIN
-constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
-#else
-constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
-#endif
-
 const QString kIdKey = QStringLiteral("id");
 const QString kMusicFolderKey = QStringLiteral("music_folder");
 
-QString withSlash(const QString& path) {
-    return path.endsWith(QChar('/')) ? path : path + QChar('/');
-}
-
-bool isSameOrInside(const QString& path, const QString& directory) {
-    return withSlash(path).startsWith(withSlash(directory), kPathCase);
-}
+constexpr int kVolumesChangedDelayMillis = 500;
 
 QString markerPath(const QString& rootPath) {
     return withSlash(rootPath) + kMarkerFileName;
@@ -91,6 +79,14 @@ void showError(const QString& text) {
 namespace mixxx::externaldrive {
 
 const QString kMarkerFileName = QStringLiteral("andy_stem_drive.json");
+
+QString withSlash(const QString& path) {
+    return path.endsWith(QChar('/')) ? path : path + QChar('/');
+}
+
+bool isSameOrInside(const QString& path, const QString& directory) {
+    return withSlash(path).startsWith(withSlash(directory), kPathCase);
+}
 
 std::optional<Marker> readMarker(const QString& rootPath) {
     QFile file(markerPath(rootPath));
@@ -218,6 +214,9 @@ ExternalDrive::ExternalDrive(UserSettingsPointer pConfig,
             &ControlObject::valueChanged,
             this,
             &ExternalDrive::slotModeChanged);
+    m_volumesChangedTimer.setSingleShot(true);
+    m_volumesChangedTimer.setInterval(kVolumesChangedDelayMillis);
+    connect(&m_volumesChangedTimer, &QTimer::timeout, this, &ExternalDrive::slotLookAgain);
 }
 
 ExternalDrive::~ExternalDrive() = default;
@@ -251,8 +250,29 @@ QString ExternalDrive::statusText() const {
 
 void ExternalDrive::start() {
     if (isOn()) {
-        search(false);
+        search(Reason::Start);
+    } else {
+        // The library hides what is only on the drive.
+        emit changed();
     }
+}
+
+void ExternalDrive::volumesChanged() {
+    if (isOn()) {
+        m_volumesChangedTimer.start();
+    }
+}
+
+void ExternalDrive::slotLookAgain() {
+    if (!isOn()) {
+        return;
+    }
+    if (m_searching) {
+        // That search may have been too early, and its question must not get lost.
+        m_volumesChangedTimer.start();
+        return;
+    }
+    search(Reason::VolumesChanged);
 }
 
 void ExternalDrive::slotModeChanged(double value) {
@@ -260,7 +280,7 @@ void ExternalDrive::slotModeChanged(double value) {
     m_pConfig->setValue(kExternalDriveModeConfigKey, on);
     qInfo() << "CP234 external drive mode" << (on ? "on" : "off");
     if (on) {
-        search(true);
+        search(Reason::Switch);
         return;
     }
     ++m_generation;
@@ -278,7 +298,7 @@ void ExternalDrive::setMode(bool on) {
     m_pConfig->setValue(kExternalDriveModeConfigKey, on);
 }
 
-void ExternalDrive::search(bool mayAsk) {
+void ExternalDrive::search(Reason reason) {
     const int generation = ++m_generation;
     m_searching = true;
     emit changed();
@@ -286,10 +306,10 @@ void ExternalDrive::search(bool mayAsk) {
     connect(pWatcher,
             &QFutureWatcher<Drive>::finished,
             this,
-            [this, pWatcher, generation, mayAsk] {
+            [this, pWatcher, generation, reason] {
                 pWatcher->deleteLater();
                 if (generation == m_generation) {
-                    searchFinished(pWatcher->result(), mayAsk);
+                    searchFinished(pWatcher->result(), reason);
                 }
             });
     pWatcher->setFuture(QtConcurrent::run(
@@ -298,16 +318,28 @@ void ExternalDrive::search(bool mayAsk) {
             }));
 }
 
-void ExternalDrive::searchFinished(const Drive& drive, bool mayAsk) {
+void ExternalDrive::searchFinished(const Drive& drive, Reason reason) {
     m_searching = false;
+    const bool wasFound = m_drive.isFound();
     if (drive.isFound()) {
-        useDrive(drive);
+        if (drive.id == m_drive.id && drive.musicPath == m_drive.musicPath) {
+            emit changed(); // some other drive came or went
+        } else {
+            useDrive(drive);
+        }
         return;
     }
     m_drive = {};
     emit changed();
     const QString folder = knownFolder();
-    if (!mayAsk) {
+    if (reason == Reason::VolumesChanged) {
+        if (wasFound) {
+            qInfo() << "CP235 external drive: unplugged";
+            emit message(tr("External drive unplugged"), true);
+        }
+        return;
+    }
+    if (reason == Reason::Start) {
         qInfo() << "CP234 external drive: not plugged in";
         emit message(tr("External drive isn't plugged in"), true);
         return;

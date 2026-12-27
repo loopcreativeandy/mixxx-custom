@@ -21,6 +21,18 @@ enum class FocusWidget {
              // m_pFocusedWidget in librarycontrol.cpp
 };
 
+/// andy-custom CP235: what plugging the external drive in or out did.
+struct DriveStemsSummary {
+    /// Shown, hidden or switched between laptop and drive.
+    int numChanged = 0;
+    /// New stems on the drive, adding them starts now.
+    int numToAdd = 0;
+    /// Done, that many are new in the library.
+    int numAdded = 0;
+    /// The drive is there, but doesn't look like one of the music folders.
+    bool isUnknownLayout = false;
+};
+
 struct LibraryScanResultSummary {
     QString durationString;
     bool autoscan;

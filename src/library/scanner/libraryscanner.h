@@ -14,6 +14,7 @@
 #include "library/dao/libraryhashdao.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackdao.h"
+#include "library/drivestems.h"
 #include "library/scanner/scannerglobal.h"
 #include "track/track_decl.h"
 #include "util/db/dbconnectionpool.h"
@@ -22,6 +23,7 @@ class ScannerTask;
 class LibraryScannerDlg;
 class QString;
 struct LibraryScanResultSummary;
+struct DriveStemsSummary;
 
 class LibraryScanner : public QThread {
     FRIEND_TEST(LibraryScannerTest, ScannerRoundtrip);
@@ -40,6 +42,12 @@ class LibraryScanner : public QThread {
     // it for the automatic scan during startup.
     void scan(bool autoscan = false);
 
+    // andy-custom CP235: where the external drive is, empty = not in use. Call from
+    // any thread. Updates the stems right away or after the running scan. The scanner
+    // does it, because it has the thread and the connection for adding tracks. Every
+    // scan looks at the drive as well.
+    void setExternalDrive(const QString& musicPath);
+
     // Call from any thread to cancel the scan.
     void slotCancel();
 
@@ -53,6 +61,7 @@ class LibraryScanner : public QThread {
     void trackAdded(TrackPointer pTrack);
     void tracksChanged(const QSet<TrackId>& changedTrackIds);
     void tracksRelocated(const QList<RelocatedTrack>& relocatedTracks);
+    void driveStemsUpdated(const DriveStemsSummary& summary); // CP235
 
     // Emitted by scan() to invoke slotStartScan in the scanner thread's event
     // loop.
@@ -101,6 +110,10 @@ class LibraryScanner : public QThread {
 
     void cleanUpScan();
 
+    /// beforeScan: new stems can wait for the end of the scan.
+    void updateDriveStems(bool beforeScan = false);
+    void importDriveStems();
+
     mixxx::DbConnectionPoolPtr m_pDbConnectionPool;
 
     // The pool of threads used for worker tasks.
@@ -132,4 +145,10 @@ class LibraryScanner : public QThread {
 
     bool m_canceled;
     bool m_manualScan;
+
+    // andy-custom CP235, only used in the scanner thread
+    bool m_driveKnown = false; // nobody has looked for the drive yet
+    QString m_driveMusicPath;
+    QList<mixxx::drivestems::Stem> m_driveStemsToImport;
+    int m_numDriveStemsAdded = 0;
 };

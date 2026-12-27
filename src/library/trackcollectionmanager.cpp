@@ -88,6 +88,11 @@ TrackCollectionManager::TrackCollectionManager(
                 this,
                 &TrackCollectionManager::libraryScanSummary,
                 /*signal-to-signal*/ Qt::DirectConnection);
+        connect(m_pScanner.get(),
+                &LibraryScanner::driveStemsUpdated,
+                this,
+                &TrackCollectionManager::driveStemsUpdated,
+                /*signal-to-signal*/ Qt::DirectConnection);
 
         // Handle signals
         // NOTE: The receiver's thread context `this` is required to enforce
@@ -182,6 +187,12 @@ void TrackCollectionManager::startLibraryScan() {
         return;
     }
     m_pScanner->scan();
+}
+
+void TrackCollectionManager::setExternalDrive(const QString& musicPath) {
+    if (m_pScanner) { // not in tests
+        m_pScanner->setExternalDrive(musicPath);
+    }
 }
 
 void TrackCollectionManager::stopLibraryScan() {

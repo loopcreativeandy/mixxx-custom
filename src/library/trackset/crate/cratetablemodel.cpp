@@ -3,6 +3,7 @@
 #include <QtDebug>
 
 #include "library/dao/trackschema.h"
+#include "library/drivestems.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "library/trackset/crate/crate.h"
@@ -58,14 +59,16 @@ void CrateTableModel::selectCrate(CrateId crateId) {
             QString("CREATE TEMPORARY VIEW IF NOT EXISTS %1 AS "
                     "SELECT %2 FROM %3 "
                     "WHERE %4 IN (%5) "
-                    "AND %6=0")
+                    "AND %6=0 "
+                    "AND %7") // andy-custom CP235: stems on the absent drive
                     .arg(tableName,
                             columns.join(","),
                             LIBRARY_TABLE,
                             LIBRARYTABLE_ID,
                             CrateStorage::formatSubselectQueryForCrateTrackIds(
                                     crateId),
-                            LIBRARYTABLE_MIXXXDELETED);
+                            LIBRARYTABLE_MIXXXDELETED,
+                            mixxx::drivestems::notHiddenCondition());
     FwdSqlQuery(m_database, queryString).execPrepared();
 
     columns[0] = LIBRARYTABLE_ID;

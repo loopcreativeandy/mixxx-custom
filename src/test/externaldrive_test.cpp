@@ -278,3 +278,49 @@ TEST_F(ExternalDriveTest, TheOldFolderOnlyCountsForADriveWithoutMarker) {
     EXPECT_EQ(folder, findDrive(m_volumes, {}, folder).musicPath);
     EXPECT_FALSE(findDrive(m_volumes, QStringLiteral("a"), folder).isFound());
 }
+
+// CP235, Andy's note (2026-12-08): a quick way to plug it in and out.
+TEST_F(ExternalDriveTest, PluggedInAndOutWhileMixxxRuns) {
+    m_picked = plugIn(QStringLiteral("E")) + QStringLiteral("/Stems");
+    startMixxx();
+    flipSwitch(true);
+    const auto volumes = m_volumes;
+    const auto lookAgain = [this] {
+        const auto pNumLooks = std::make_shared<int>(0);
+        const auto connection = QObject::connect(m_pDrive.get(),
+                &ExternalDrive::changed,
+                m_pDrive.get(),
+                [this, pNumLooks] { *pNumLooks += m_pDrive->isSearching() ? 0 : 1; });
+        for (int i = 0; i < 4; ++i) {
+            m_pDrive->volumesChanged(); // Windows repeats itself
+        }
+        QElapsedTimer timer;
+        timer.start();
+        while (*pNumLooks == 0 && timer.elapsed() < 30000) {
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+        }
+        QObject::disconnect(connection);
+        EXPECT_EQ(1, *pNumLooks);
+    };
+    m_news.clear();
+    m_warnings.clear();
+
+    m_volumes.append(Volume{makeDir(QStringLiteral("F")), false}); // some USB stick
+    lookAgain();
+    EXPECT_TRUE(m_pDrive->drive().isFound());
+    EXPECT_TRUE(m_news.isEmpty());
+
+    unplugAll();
+    lookAgain();
+    EXPECT_FALSE(m_pDrive->drive().isFound());
+    EXPECT_EQ(1, m_warnings.size());
+    lookAgain(); // the stick again: he knows
+    EXPECT_EQ(1, m_warnings.size());
+
+    m_volumes = volumes;
+    lookAgain();
+    EXPECT_EQ(m_picked, m_pDrive->drive().musicPath);
+    EXPECT_EQ(1, m_news.size());
+    EXPECT_EQ(0, m_questions);
+    EXPECT_EQ(1, m_pickerShown);
+}

@@ -114,9 +114,13 @@ page (Enter = next hit).</p>
 <!-- ============================================================ -->
 <a name="stems"></a>
 <h2>Stems</h2>
-<h3>External drive (being built)</h3>
+<h3>External drive</h3>
 <ul>
-<li><b>Ext. drive: Off / On</b> (skin settings (wrench), under Practice, or Preferences &rarr; Library &rarr; External Drive). The first time Mixxx asks for the folder on the drive that is built like your music folder and puts a small file <code>andy_stem_drive.json</code> at the top level of the drive. From then on it finds the drive under any drive letter. Left on, it looks again at every start and only tells you if the drive is missing. If you plug the drive in while Mixxx runs, switch it off and on once. <b>So far it only finds the drive:</b> its stems don't show up in the library yet, that is the next step. <span class="dim">CP234</span></li>
+<li><b>Ext. drive: Off / On</b> (skin settings (wrench), under Practice, or Preferences &rarr; Library &rarr; External Drive). The first time Mixxx asks for the folder on the drive that is built like your music folder and puts a small file <code>andy_stem_drive.json</code> at the top level of the drive. From then on it finds the drive under any drive letter, also when you plug it in while Mixxx runs. <span class="dim">CP234, CP235</span></li>
+<li><b>Same folders as on the laptop:</b> the folder on the drive either contains your music folders by name (<code>myLibrary</code>, <code>nuoStems</code>), or is a copy of one of them, or of a folder inside one of them (<code>stems</code>). Mixxx says so if nothing fits. <span class="dim">CP235</span></li>
+<li><b>One stem = one track,</b> wherever its file is. On the laptop: that file is played. Only on the drive: the one on the drive. Drive not there or switched off: the stem is hidden in the library, playlists and crates (not listed as missing) and comes back with its cues, grid, key and tags. History still shows it. <span class="dim">CP235</span></li>
+<li><b>Copying and moving:</b> copy a stem from the drive to the laptop, or delete it on the laptop when the drive has it, then rescan the library: the same track switches to the other file. New stems on the drive are added when it is plugged in, or at the next rescan. <span class="dim">CP235</span></li>
+<li>Only stem files are taken from the drive, normal songs on it are ignored. Official Mixxx lists drive stems as missing while the drive is away. <b>Don't purge them there.</b> <span class="dim">CP235</span></li>
 </ul>
 <h3>Look</h3>
 <ul>

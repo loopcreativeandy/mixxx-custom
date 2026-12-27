@@ -159,6 +159,15 @@ Library::Library(
                 return dirs;
             },
             this);
+    // andy-custom CP235: the library follows the drive.
+    connect(m_pExternalDrive,
+            &ExternalDrive::changed,
+            this,
+            &Library::slotExternalDriveChanged);
+    connect(m_pTrackCollectionManager,
+            &TrackCollectionManager::driveStemsUpdated,
+            this,
+            &Library::slotDriveStemsUpdated);
 
     connect(m_pTrackCollectionManager,
             &TrackCollectionManager::libraryScanFinished,
@@ -760,6 +769,56 @@ void Library::slotLoadTrackToPlayer(
 void Library::slotRefreshLibraryModels() {
     m_pMixxxLibraryFeature->refreshLibraryModels();
     m_pAnalysisFeature->refreshLibraryModels();
+}
+
+void Library::slotExternalDriveChanged() {
+    if (m_pExternalDrive->isSearching()) {
+        return;
+    }
+    const QString musicPath = m_pExternalDrive->drive().musicPath;
+    if (m_driveMusicPath != musicPath) {
+        m_driveMusicPath = musicPath;
+        m_pTrackCollectionManager->setExternalDrive(musicPath);
+    }
+}
+
+void Library::slotDriveStemsUpdated(const DriveStemsSummary& summary) {
+    if (summary.isUnknownLayout && !m_isDriveLayoutUnknown) {
+        QStringList names;
+        const auto rootDirs = m_pTrackCollectionManager->internalCollection()->loadRootDirs();
+        for (const mixxx::FileInfo& dir : rootDirs) {
+            names.append(QFileInfo(dir.location()).fileName());
+        }
+        m_pExternalDrive->say(tr("The folder on the external drive isn't built like "
+                                 "one of your music folders (%1)")
+                                      .arg(names.join(QStringLiteral(", "))),
+                true);
+    }
+    // The last message after adding stems doesn't know about the folders.
+    if (summary.numAdded == 0) {
+        m_isDriveLayoutUnknown = summary.isUnknownLayout;
+    }
+    // Below that it is done before the message could be read.
+    constexpr int kManyStems = 20;
+    if (summary.numToAdd >= kManyStems) {
+        m_pExternalDrive->say(
+                tr("Adding %1 new stems from the external drive...").arg(summary.numToAdd),
+                false);
+    }
+    if (summary.numAdded > 0) {
+        m_pExternalDrive->say(
+                tr("%n new stem(s) from the external drive", nullptr, summary.numAdded), false);
+    }
+    if (summary.numChanged == 0 && summary.numAdded == 0) {
+        return;
+    }
+    slotRefreshLibraryModels();
+    // An open playlist or crate
+    WTrackTableView* pView =
+            m_pLibraryWidget ? m_pLibraryWidget->getCurrentTrackTableView() : nullptr;
+    if (auto* pTrackModel = pView ? dynamic_cast<TrackModel*>(pView->model()) : nullptr) {
+        pTrackModel->select();
+    }
 }
 
 void Library::slotCreatePlaylist() {

@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -20,6 +21,15 @@ class ControlPushButton;
 namespace mixxx::externaldrive {
 
 extern const QString kMarkerFileName;
+
+#ifdef Q_OS_WIN
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
+#else
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
+#endif
+
+QString withSlash(const QString& path);
+bool isSameOrInside(const QString& path, const QString& directory);
 
 /// What the marker file says.
 struct Marker {
@@ -102,6 +112,15 @@ class ExternalDrive : public QObject {
     /// Looks for the drive if the switch was left on. Call once the window is there.
     void start();
 
+    /// CP235: a drive was plugged in or out. Windows reports that several times in a
+    /// row, one look shortly after the last report is enough.
+    void volumesChanged();
+
+    /// CP235: what the library has to say about the drive.
+    void say(const QString& text, bool isProblem) {
+        emit message(text, isProblem);
+    }
+
     bool isOn() const;
     bool isSearching() const {
         return m_searching;
@@ -124,9 +143,16 @@ class ExternalDrive : public QObject {
     void message(const QString& text, bool isProblem);
 
   private:
+    enum class Reason {
+        Start,
+        Switch,
+        VolumesChanged,
+    };
+
     void slotModeChanged(double value);
-    void search(bool mayAsk);
-    void searchFinished(const mixxx::externaldrive::Drive& drive, bool mayAsk);
+    void slotLookAgain();
+    void search(Reason reason);
+    void searchFinished(const mixxx::externaldrive::Drive& drive, Reason reason);
     void setupFinished(const mixxx::externaldrive::SetupResult& result);
     void setMode(bool on);
     void useDrive(const mixxx::externaldrive::Drive& drive);
@@ -140,4 +166,5 @@ class ExternalDrive : public QObject {
     /// Results of an older search are dropped.
     int m_generation = 0;
     bool m_searching = false;
+    QTimer m_volumesChangedTimer;
 };

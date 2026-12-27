@@ -18,6 +18,7 @@
 #include "library/dao/libraryhashdao.h"
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackschema.h"
+#include "library/drivestems.h"
 #include "library/library_prefs.h"
 #include "library/queryutil.h"
 #include "moc_trackdao.cpp"
@@ -322,7 +323,8 @@ QSet<QString> TrackDAO::getAllMissingTrackLocations() const {
     FwdSqlQuery query(m_database, QStringLiteral("SELECT track_locations.location "
                                                  "FROM library INNER JOIN track_locations "
                                                  "ON library.location = track_locations.id "
-                                                 "WHERE fs_deleted=1"));
+                                                 "WHERE fs_deleted=1 AND ") +
+                    mixxx::drivestems::notHiddenCondition());
     VERIFY_OR_DEBUG_ASSERT(!query.hasError() && query.execPrepared()) {
         LOG_FAILED_QUERY(query);
         return {};

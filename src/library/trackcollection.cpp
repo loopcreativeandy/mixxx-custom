@@ -1,6 +1,7 @@
 #include "library/trackcollection.h"
 
 #include "library/basetrackcache.h"
+#include "library/drivestems.h"
 #include "library/trackset/crate/crate.h"
 #include "moc_trackcollection.cpp"
 #include "track/globaltrackcache.h"
@@ -79,6 +80,8 @@ void TrackCollection::connectDatabase(const QSqlDatabase& database) {
     m_analysisDao.initialize(database);
     m_libraryHashDao.initialize(database);
     m_crates.connectDatabase(database);
+    // andy-custom CP235: before the first view that leaves out hidden stems.
+    mixxx::drivestems::ensureTable(database);
 }
 
 void TrackCollection::disconnectDatabase() {
@@ -201,6 +204,9 @@ DirectoryDAO::RelocateResult TrackCollection::relocateDirectory(
     DirectoryDAO::RelocateResult result;
     QList<RelocatedTrack> relocatedTracks;
     std::tie(result, relocatedTracks) = m_directoryDao.relocateDirectory(oldDir, newDir);
+    if (result == DirectoryDAO::RelocateResult::Ok) {
+        mixxx::drivestems::relocateLocalDirectory(m_database, oldDir, newDir);
+    }
     transaction.commit();
 
     if (result != DirectoryDAO::RelocateResult::Ok || relocatedTracks.isEmpty()) {

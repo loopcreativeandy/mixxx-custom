@@ -10,6 +10,7 @@
 #include "library/scanner/scannerutil.h"
 #include "moc_libraryscanner.cpp"
 #include "sources/soundsourceproxy.h"
+#include "track/globaltrackcache.h"
 #include "track/track.h"
 #include "util/db/dbconnectionpooled.h"
 #include "util/db/dbconnectionpooler.h"
@@ -23,6 +24,10 @@ namespace {
 
 // TODO(rryan) make configurable
 constexpr int kScannerThreadPoolSize = 1;
+
+// andy-custom CP235: stems from the external drive are added in small bites. In between
+// the rest of Mixxx can write to the database, a scan can start and Mixxx can quit.
+constexpr int kDriveStemsPerBite = 5;
 
 mixxx::Logger kLogger("LibraryScanner");
 
@@ -206,6 +211,10 @@ void LibraryScanner::slotStartScan() {
         return;
     }
     changeScannerState(SCANNING);
+
+    // andy-custom CP235: first, so a stem copied from the drive to the laptop (or
+    // moved the other way) keeps its track instead of becoming a new one.
+    updateDriveStems(true);
 
     QSet<QString> trackLocations = m_trackDao.getAllTrackLocations();
     // Store number of existing tracks so we can calculate the number
@@ -435,6 +444,8 @@ void LibraryScanner::slotFinishUnhashedScan() {
     if (!m_scannerGlobal->shouldCancel() && bScanFinishedCleanly) {
         cleanUpScan();
     }
+    // andy-custom CP235: the scan shows every file it finds, also with the switch off.
+    updateDriveStems();
 
     if (!m_scannerGlobal->shouldCancel() && bScanFinishedCleanly) {
         const auto dbConnection = mixxx::DbConnectionPooled(m_pDbConnectionPool);
@@ -509,6 +520,90 @@ void LibraryScanner::slotFinishUnhashedScan() {
 
     emit scanFinished();
     emit scanSummary(result);
+}
+
+void LibraryScanner::setExternalDrive(const QString& musicPath) {
+    QMetaObject::invokeMethod(
+            this,
+            [this, musicPath] {
+                m_driveKnown = true;
+                m_driveMusicPath = musicPath;
+                m_driveStemsToImport.clear();
+                if (!m_scannerGlobal) { // else at the end of the scan
+                    updateDriveStems();
+                }
+            },
+            Qt::QueuedConnection);
+}
+
+void LibraryScanner::updateDriveStems(bool beforeScan) {
+    if (!m_driveKnown) {
+        return;
+    }
+    const auto drive = mixxx::drivestems::readDrive(
+            m_directoryDao.getRootDirStrings(), m_driveMusicPath);
+    auto changes = mixxx::drivestems::resolve(m_libraryHashDao.database(),
+            drive,
+            GlobalTrackCacheLocker().getCachedTrackIds());
+    m_driveStemsToImport.clear();
+    if (!beforeScan) {
+        m_driveStemsToImport = std::move(changes.newStems);
+    }
+    m_numDriveStemsAdded = 0;
+    if (!changes.relocated.isEmpty()) {
+        emit tracksRelocated(changes.relocated);
+    }
+    if (!changes.updated.isEmpty()) {
+        emit tracksChanged(changes.updated);
+    }
+    DriveStemsSummary summary;
+    summary.numChanged = static_cast<int>(changes.relocated.size() + changes.updated.size());
+    summary.numToAdd = static_cast<int>(m_driveStemsToImport.size());
+    summary.isUnknownLayout = drive.isThere && drive.folders.isEmpty();
+    if (summary.numChanged > 0 || summary.numToAdd > 0) {
+        kLogger.info() << "CP235 external drive:" << changes.relocated.size()
+                       << "stems switched," << changes.numShown << "shown,"
+                       << changes.numHidden << "hidden," << summary.numToAdd << "new";
+    }
+    emit driveStemsUpdated(summary);
+    if (!m_driveStemsToImport.isEmpty()) {
+        QMetaObject::invokeMethod(
+                this, [this] { importDriveStems(); }, Qt::QueuedConnection);
+    }
+}
+
+void LibraryScanner::importDriveStems() {
+    if (m_scannerGlobal || m_driveStemsToImport.isEmpty()) {
+        return; // a scan has started, it makes a new list at its end
+    }
+    const auto bite = m_driveStemsToImport.mid(0, kDriveStemsPerBite);
+    m_driveStemsToImport.remove(0, bite.size());
+    QSet<TrackId> addedTrackIds;
+    m_trackDao.addTracksPrepare();
+    for (const auto& stem : bite) {
+        if (!QFileInfo::exists(stem.drivePath)) {
+            continue; // unplugged
+        }
+        const TrackPointer pTrack = m_trackDao.addTracksAddFile(stem.drivePath, false);
+        if (pTrack && pTrack->getId().isValid() &&
+                mixxx::drivestems::rememberNewStem(m_libraryHashDao.database(), stem)) {
+            addedTrackIds.insert(pTrack->getId());
+        }
+    }
+    m_trackDao.addTracksFinish(false);
+    m_numDriveStemsAdded += static_cast<int>(addedTrackIds.size());
+    if (!addedTrackIds.isEmpty()) {
+        emit tracksChanged(addedTrackIds);
+    }
+    if (!m_driveStemsToImport.isEmpty()) {
+        QMetaObject::invokeMethod(
+                this, [this] { importDriveStems(); }, Qt::QueuedConnection);
+        return;
+    }
+    kLogger.info() << "CP235 external drive: added" << m_numDriveStemsAdded << "stems";
+    DriveStemsSummary summary;
+    summary.numAdded = m_numDriveStemsAdded;
+    emit driveStemsUpdated(summary);
 }
 
 void LibraryScanner::scan(bool autoscan) {

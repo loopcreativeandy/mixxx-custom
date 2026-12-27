@@ -1,0 +1,428 @@
+#include "library/drivestems.h"
+
+#include <gtest/gtest.h>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QTemporaryDir>
+#include <functional>
+
+#include "library/basetrackcache.h"
+#include "library/dao/trackschema.h"
+#include "library/library_decl.h"
+#include "library/missing_hidden/missingtablemodel.h"
+#include "library/playlisttablemodel.h"
+#include "library/scanner/libraryscanner.h"
+#include "library/trackset/crate/crate.h"
+#include "library/trackset/crate/cratetablemodel.h"
+#include "test/librarytest.h"
+#include "track/track.h"
+
+using namespace mixxx::drivestems;
+
+// ANDY'S WISH (2026-12-09): an external drive with more stems, built like the music
+// folder. Unplugged, the stems that are only there disappear from the library and
+// come back with all their hotcues, grids and BPM. Never a second track for one
+// stem, the file on the laptop wins, and copying or moving a stem between laptop
+// and drive keeps everything.
+class DriveStemsTest : public LibraryTest {
+  protected:
+    void SetUp() override {
+        ASSERT_TRUE(m_dir.isValid());
+        makeDir(QStringLiteral("laptop/myLibrary/stems"));
+        makeDir(QStringLiteral("laptop/nuoStems"));
+        makeDir(QStringLiteral("E/myLibrary/stems"));
+        m_musicPath = m_dir.filePath(QStringLiteral("E"));
+        m_musicDirs = QStringList{m_dir.filePath(QStringLiteral("laptop/myLibrary")),
+                m_dir.filePath(QStringLiteral("laptop/nuoStems"))};
+    }
+
+    QString makeDir(const QString& relative) {
+        EXPECT_TRUE(QDir(m_dir.path()).mkpath(relative));
+        return m_dir.filePath(relative);
+    }
+
+    QString onLaptop(const QString& name) const {
+        return m_dir.filePath(QStringLiteral("laptop/myLibrary/stems/") + name);
+    }
+
+    QString onDrive(const QString& name) const {
+        return m_musicPath + QStringLiteral("/myLibrary/stems/") + name;
+    }
+
+    static void writeFile(const QString& path, const QByteArray& content = "stem") {
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly)) << qPrintable(path);
+        file.write(content);
+    }
+
+    bool sql(const QString& statement) const {
+        QSqlQuery query(dbConnection());
+        const bool ok = query.exec(statement);
+        EXPECT_TRUE(ok) << qPrintable(query.lastError().text());
+        return ok;
+    }
+
+    QVariant value(const QString& statement) const {
+        QSqlQuery query(dbConnection());
+        EXPECT_TRUE(query.exec(statement)) << qPrintable(query.lastError().text());
+        return query.next() ? query.value(0) : QVariant();
+    }
+
+    TrackId addTrack(const QString& path, qint64 size = 4) {
+        QSqlQuery query(dbConnection());
+        query.prepare(QStringLiteral(
+                "INSERT INTO track_locations (location, directory, filename, filesize, "
+                "fs_deleted, needs_verification) VALUES (?, ?, ?, ?, 0, 0)"));
+        query.addBindValue(path);
+        query.addBindValue(QFileInfo(path).path());
+        query.addBindValue(QFileInfo(path).fileName());
+        query.addBindValue(size);
+        EXPECT_TRUE(query.exec());
+        const QVariant locationId = query.lastInsertId();
+        query.prepare(QStringLiteral(
+                "INSERT INTO library (location, mixxx_deleted, title) VALUES (?, 0, 'x')"));
+        query.addBindValue(locationId);
+        EXPECT_TRUE(query.exec());
+        return TrackId(query.lastInsertId());
+    }
+
+    void addHotcue(TrackId id) {
+        sql(QStringLiteral("INSERT INTO cues (track_id, type, position, hotcue) "
+                           "VALUES (%1, 1, 1000, 0)")
+                        .arg(id.toString()));
+    }
+
+    int hotcuesOf(TrackId id) const {
+        return value(QStringLiteral(
+                "SELECT COUNT(*) FROM cues WHERE hotcue >= 0 AND track_id = %1")
+                        .arg(id.toString()))
+                .toInt();
+    }
+
+    QString locationOf(TrackId id) const {
+        return value(QStringLiteral(
+                "SELECT track_locations.location FROM library JOIN track_locations "
+                "ON track_locations.id = library.location WHERE library.id = %1")
+                        .arg(id.toString()))
+                .toString();
+    }
+
+    bool isVisible(TrackId id) const {
+        return value(QStringLiteral(
+                "SELECT COUNT(*) FROM library JOIN track_locations "
+                "ON track_locations.id = library.location "
+                "WHERE fs_deleted = 0 AND mixxx_deleted = 0 AND library.id = %1")
+                       .arg(id.toString()))
+                       .toInt() == 1;
+    }
+
+    int numTracks() const {
+        return value(QStringLiteral("SELECT COUNT(*) FROM library")).toInt();
+    }
+
+    Changes withDrive() const {
+        return resolve(dbConnection(), readDrive(m_musicDirs, m_musicPath));
+    }
+
+    Changes withoutDrive() const {
+        return resolve(dbConnection(), Drive{});
+    }
+
+    QTemporaryDir m_dir;
+    QString m_musicPath;
+    QStringList m_musicDirs;
+};
+
+TEST_F(DriveStemsTest, UnpluggedStemsDisappearAndComeBackWithTheirCues) {
+    const QString name = QStringLiteral("Only Drive.stem.mp4");
+    writeFile(onDrive(name));
+    writeFile(onLaptop(QStringLiteral("Both.stem.mp4")));
+    writeFile(onDrive(QStringLiteral("Both.stem.mp4")));
+    const TrackId both = addTrack(onLaptop(QStringLiteral("Both.stem.mp4")));
+
+    Changes changes = withDrive();
+    ASSERT_EQ(1, changes.newStems.size()); // "Both" is not a second track
+    EXPECT_EQ(onDrive(name), changes.newStems.first().drivePath);
+    const TrackId id = addTrack(onDrive(name));
+    ASSERT_TRUE(rememberNewStem(dbConnection(), changes.newStems.first()));
+    addHotcue(id);
+    EXPECT_TRUE(withDrive().isEmpty()); // settled
+    EXPECT_TRUE(withDrive().newStems.isEmpty());
+
+    changes = withoutDrive();
+    EXPECT_EQ(1, changes.numHidden);
+    EXPECT_FALSE(isVisible(id));
+    EXPECT_TRUE(isVisible(both));
+
+    // another letter
+    const QString newRoot = m_dir.filePath(QStringLiteral("G"));
+    ASSERT_TRUE(QDir().rename(m_musicPath, newRoot));
+    m_musicPath = newRoot;
+    changes = withDrive();
+    EXPECT_TRUE(changes.newStems.isEmpty());
+    EXPECT_TRUE(isVisible(id));
+    EXPECT_EQ(onDrive(name), locationOf(id));
+    EXPECT_EQ(1, hotcuesOf(id));
+    EXPECT_EQ(onLaptop(QStringLiteral("Both.stem.mp4")), locationOf(both));
+    EXPECT_EQ(2, numTracks());
+}
+
+TEST_F(DriveStemsTest, MovedToTheDriveAndCopiedBackStaysTheSameTrack) {
+    const QString name = QStringLiteral("Song.stem.mp4");
+    writeFile(onLaptop(name));
+    writeFile(onDrive(name));
+    const TrackId id = addTrack(onLaptop(name));
+    addHotcue(id);
+    EXPECT_TRUE(withDrive().isEmpty());
+
+    ASSERT_TRUE(QFile::remove(onLaptop(name)));
+    Changes changes = withDrive();
+    ASSERT_EQ(1, changes.relocated.size());
+    EXPECT_EQ(id, changes.relocated.first().updatedTrackRef().getId());
+    EXPECT_EQ(onDrive(name), locationOf(id));
+    EXPECT_TRUE(isVisible(id));
+    EXPECT_TRUE(changes.newStems.isEmpty());
+
+    // copied back, even if the drive is not plugged in when Mixxx looks
+    withoutDrive();
+    EXPECT_FALSE(isVisible(id));
+    writeFile(onLaptop(name));
+    withoutDrive();
+    EXPECT_EQ(onLaptop(name), locationOf(id));
+    EXPECT_TRUE(isVisible(id));
+    EXPECT_EQ(1, hotcuesOf(id));
+    EXPECT_EQ(1, numTracks());
+}
+
+// A normal lost file on the laptop has nothing to do with the drive.
+TEST_F(DriveStemsTest, OtherTracksAreLeftAlone) {
+    const TrackId lostStem = addTrack(onLaptop(QStringLiteral("Lost.stem.mp4")));
+    const TrackId song = addTrack(m_dir.filePath(QStringLiteral("laptop/myLibrary/a.mp3")));
+    writeFile(m_musicPath + QStringLiteral("/myLibrary/a.mp3"));
+    writeFile(m_musicPath + QStringLiteral("/myLibrary/b.mp3"));
+    writeFile(onDrive(QStringLiteral("._Song.stem.mp4")));
+    const Changes changes = withDrive();
+    EXPECT_TRUE(changes.isEmpty());
+    EXPECT_TRUE(changes.newStems.isEmpty());
+    EXPECT_TRUE(withoutDrive().isEmpty());
+    EXPECT_TRUE(isVisible(lostStem)); // the scanner decides about it
+    EXPECT_TRUE(isVisible(song));
+}
+
+TEST_F(DriveStemsTest, TwoTracksForOneStemBecomeOneAndKeepTheCues) {
+    const QString name = QStringLiteral("Song.stem.mp4");
+    writeFile(onDrive(name));
+    const TrackId old = addTrack(onDrive(name));
+    addHotcue(old);
+    withDrive();
+    // copied to the laptop, official Mixxx has added it there as a new song
+    writeFile(onLaptop(name));
+    const TrackId second = addTrack(onLaptop(name));
+    const Changes changes = withDrive();
+    ASSERT_EQ(1, changes.relocated.size());
+    EXPECT_EQ(second, changes.relocated.first().deletedTrackId());
+    EXPECT_EQ(1, numTracks());
+    EXPECT_EQ(onLaptop(name), locationOf(old));
+    EXPECT_EQ(1, hotcuesOf(old));
+    EXPECT_TRUE(isVisible(old));
+}
+
+TEST_F(DriveStemsTest, TwoTracksWithCuesAreBothKeptAndOnlyOneIsShown) {
+    const QString name = QStringLiteral("Song.stem.mp4");
+    writeFile(onDrive(name));
+    const TrackId old = addTrack(onDrive(name));
+    addHotcue(old);
+    withDrive();
+    writeFile(onLaptop(name));
+    const TrackId second = addTrack(onLaptop(name));
+    addHotcue(second);
+    withDrive();
+    EXPECT_EQ(2, numTracks());
+    EXPECT_FALSE(isVisible(old));
+    EXPECT_TRUE(isVisible(second));
+    EXPECT_EQ(1, hotcuesOf(old));
+    EXPECT_TRUE(withDrive().isEmpty()); // and it stays that way
+}
+
+// The one on a deck is not taken away from under his hands.
+TEST_F(DriveStemsTest, ALoadedTrackIsNeverMergedAway) {
+    const QString name = QStringLiteral("Song.stem.mp4");
+    writeFile(onDrive(name));
+    const TrackId old = addTrack(onDrive(name));
+    addHotcue(old);
+    withDrive();
+    writeFile(onLaptop(name));
+    const TrackId loaded = addTrack(onLaptop(name));
+    resolve(dbConnection(), readDrive(m_musicDirs, m_musicPath), {loaded});
+    EXPECT_EQ(2, numTracks());
+    EXPECT_TRUE(isVisible(loaded));
+    withDrive(); // unloaded
+    EXPECT_EQ(1, numTracks());
+    EXPECT_TRUE(isVisible(old));
+}
+
+TEST_F(DriveStemsTest, TidyingUpOnTheDriveKeepsTheTrack) {
+    writeFile(onDrive(QStringLiteral("Song.stem.mp4")));
+    const TrackId id = addTrack(onDrive(QStringLiteral("Song.stem.mp4")));
+    withDrive();
+    makeDir(QStringLiteral("E/myLibrary/stems/2026"));
+    const QString newPath = onDrive(QStringLiteral("2026/Song.stem.mp4"));
+    ASSERT_TRUE(QFile::rename(onDrive(QStringLiteral("Song.stem.mp4")), newPath));
+    const Changes changes = withDrive();
+    EXPECT_TRUE(changes.newStems.isEmpty());
+    EXPECT_EQ(newPath, locationOf(id));
+    EXPECT_TRUE(isVisible(id));
+}
+
+TEST_F(DriveStemsTest, PlaylistsCratesAndMissingTracksDontShowHiddenStems) {
+    const QString name = QStringLiteral("Song.stem.mp4");
+    writeFile(onDrive(name));
+    const TrackId id = addTrack(onDrive(name));
+    withDrive();
+    auto& playlists = internalCollection()->getPlaylistDAO();
+    const int playlist = playlists.createPlaylist(QStringLiteral("P"));
+    const int history = playlists.createPlaylist(
+            QStringLiteral("H"), PlaylistDAO::PLHT_SET_LOG);
+    ASSERT_TRUE(playlists.appendTrackToPlaylist(id, playlist));
+    ASSERT_TRUE(playlists.appendTrackToPlaylist(id, history));
+    Crate crate;
+    crate.setName(QStringLiteral("C"));
+    CrateId crateId;
+    ASSERT_TRUE(internalCollection()->insertCrate(crate, &crateId));
+    ASSERT_TRUE(internalCollection()->addCrateTracks(crateId, {id}));
+
+    internalCollection()->connectTrackSource(QSharedPointer<BaseTrackCache>::create(
+            internalCollection(),
+            QStringLiteral("library"),
+            LIBRARYTABLE_ID,
+            QStringList{LIBRARYTABLE_ID, LIBRARYTABLE_ARTIST, LIBRARYTABLE_TITLE},
+            QStringList{LIBRARYTABLE_TITLE},
+            true));
+    // The models create the views that are counted here.
+    PlaylistTableModel playlistModel(nullptr, trackCollectionManager(), "test.playlist");
+    playlistModel.selectPlaylist(playlist);
+    PlaylistTableModel historyModel(nullptr, trackCollectionManager(), "test.history");
+    historyModel.selectPlaylist(history);
+    CrateTableModel crateModel(nullptr, trackCollectionManager());
+    crateModel.selectCrate(crateId);
+    MissingTableModel missingModel(nullptr, trackCollectionManager());
+    const auto countIn = [this](const QString& view) {
+        return value(QStringLiteral("SELECT COUNT(*) FROM ") + view).toInt();
+    };
+    const QString playlistView = QStringLiteral("playlist_%1").arg(playlist);
+    const QString historyView = QStringLiteral("playlist_%1").arg(history);
+    const QString crateView = QStringLiteral("crate_%1").arg(crateId.toString());
+    const QString missingView = QStringLiteral("missing_songs");
+
+    EXPECT_EQ(1, countIn(playlistView));
+    EXPECT_EQ(1, countIn(crateView));
+    withoutDrive();
+    EXPECT_EQ(0, countIn(playlistView));
+    EXPECT_EQ(0, countIn(crateView));
+    EXPECT_EQ(1, countIn(historyView));
+    EXPECT_EQ(0, countIn(missingView));
+    withDrive();
+    EXPECT_EQ(1, countIn(playlistView));
+    EXPECT_EQ(1, countIn(crateView));
+
+    // Deleted on the drive too: that one is really missing.
+    ASSERT_TRUE(QFile::remove(onDrive(name)));
+    withDrive();
+    EXPECT_EQ(1, countIn(missingView));
+}
+
+TEST_F(DriveStemsTest, FindsOutWhichFolderTheDriveMirrors) {
+    const QString library = m_musicDirs.first();
+    const auto pairOf = [this](const QString& folder) {
+        const auto pairs = pairFolders(m_musicDirs, makeDir(folder));
+        return pairs.size() == 1 ? pairs.first() : FolderPair{};
+    };
+    EXPECT_EQ(library, pairOf(QStringLiteral("E")).localDir);
+    EXPECT_EQ(m_dir.filePath(QStringLiteral("E/myLibrary")),
+            pairOf(QStringLiteral("E")).driveDir);
+    EXPECT_EQ(library, pairOf(QStringLiteral("F/myLibrary")).localDir);
+    EXPECT_EQ(library + QStringLiteral("/stems"), pairOf(QStringLiteral("F/Stems")).localDir);
+    makeDir(QStringLiteral("H/Music/stems"));
+    EXPECT_EQ(library, pairOf(QStringLiteral("H/Music")).localDir);
+    makeDir(QStringLiteral("E/nuoStems"));
+    EXPECT_EQ(2, pairFolders(m_musicDirs, m_musicPath).size());
+    EXPECT_TRUE(pairFolders(m_musicDirs, makeDir(QStringLiteral("I/Photos"))).isEmpty());
+}
+
+TEST_F(DriveStemsTest, TheMusicFolderOnTheLaptopCanMove) {
+    writeFile(onDrive(QStringLiteral("Song.stem.mp4")));
+    const TrackId id = addTrack(onDrive(QStringLiteral("Song.stem.mp4")));
+    withDrive();
+    const QString newDir = m_dir.filePath(QStringLiteral("laptop/moved/myLibrary"));
+    makeDir(QStringLiteral("laptop/moved"));
+    ASSERT_TRUE(QDir().rename(m_musicDirs.first(), newDir));
+    ASSERT_TRUE(relocateLocalDirectory(dbConnection(), m_musicDirs.first(), newDir));
+    m_musicDirs[0] = newDir;
+    EXPECT_TRUE(withDrive().newStems.isEmpty());
+    EXPECT_TRUE(isVisible(id));
+}
+
+// The whole way through the scanner thread, with a real stem file.
+TEST_F(DriveStemsTest, ScannerAddsHidesAndSurvivesALibraryScan) {
+    const QString name = QStringLiteral("Real.stem.mp4");
+    ASSERT_TRUE(QFile::copy(
+            getTestDir().filePath(QStringLiteral("stems/sin_AAC_256kbps_VBR.stem.mp4")),
+            onDrive(name)));
+    for (const QString& dir : std::as_const(m_musicDirs)) {
+        ASSERT_EQ(DirectoryDAO::AddResult::Ok,
+                trackCollectionManager()->addDirectory(mixxx::FileInfo(dir)));
+    }
+
+    LibraryScanner scanner(dbConnectionPooler(), config());
+    QList<DriveStemsSummary> summaries;
+    bool scanned = false;
+    QObject context;
+    QObject::connect(&scanner,
+            &LibraryScanner::driveStemsUpdated,
+            &context,
+            [&summaries](const DriveStemsSummary& summary) { summaries.append(summary); });
+    QObject::connect(&scanner, &LibraryScanner::scanFinished, &context, [&scanned] {
+        scanned = true;
+    });
+    const auto waitFor = [](const std::function<bool()>& isDone) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!isDone() && timer.elapsed() < 30000) {
+            QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+        }
+        return isDone();
+    };
+    scanner.start();
+
+    scanner.setExternalDrive(m_musicPath);
+    ASSERT_TRUE(waitFor([&summaries] {
+        return !summaries.isEmpty() && summaries.constLast().numAdded == 1;
+    }));
+    const TrackId id(value(QStringLiteral("SELECT id FROM library")));
+    ASSERT_TRUE(id.isValid());
+    EXPECT_TRUE(isVisible(id));
+    EXPECT_EQ(onDrive(name), locationOf(id));
+
+    // Switched off, but still plugged in: a scan must not bring it back.
+    summaries.clear();
+    scanner.setExternalDrive(QString());
+    ASSERT_TRUE(waitFor([&summaries] { return !summaries.isEmpty(); }));
+    EXPECT_FALSE(isVisible(id));
+    scanner.scan(true);
+    ASSERT_TRUE(waitFor([&scanned] { return scanned; }));
+    EXPECT_FALSE(isVisible(id));
+
+    // Copied to the laptop: the scan finds the file, no second track.
+    ASSERT_TRUE(QFile::copy(onDrive(name), onLaptop(name)));
+    scanned = false;
+    scanner.scan(true);
+    ASSERT_TRUE(waitFor([&scanned] { return scanned; }));
+    EXPECT_EQ(1, numTracks());
+    EXPECT_EQ(onLaptop(name), locationOf(id));
+    EXPECT_TRUE(isVisible(id));
+}

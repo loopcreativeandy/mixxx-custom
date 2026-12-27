@@ -1,6 +1,7 @@
 #include "library/missing_hidden/missingtablemodel.h"
 
 #include "library/dao/trackschema.h"
+#include "library/drivestems.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "moc_missingtablemodel.cpp"
@@ -31,7 +32,9 @@ void MissingTableModel::setTableModel() {
             " FROM library "
             "INNER JOIN track_locations "
             "ON library.location=track_locations.id "
-            "WHERE fs_deleted=1");
+            "WHERE fs_deleted=1 "
+            // andy-custom CP235: waiting for the external drive is not missing
+            "AND " + mixxx::drivestems::notHiddenCondition());
     if (!query.exec()) {
         qDebug() << query.executedQuery() << query.lastError();
     }

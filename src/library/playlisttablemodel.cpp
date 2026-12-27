@@ -4,6 +4,7 @@
 
 #include "library/dao/playlistdao.h"
 #include "library/dao/trackschema.h"
+#include "library/drivestems.h"
 #include "library/practiceplays.h"
 #include "library/queryutil.h"
 #include "library/stemoriginal.h"
@@ -189,6 +190,12 @@ void PlaylistTableModel::selectPlaylist(int playlistId) {
                                   .arg(escaper.escapeString(playlistTableName),
                                           columns.join(","),
                                           QString::number(playlistId));
+    // andy-custom CP235: stems on the absent drive. History shows what was played,
+    // Auto DJ skips what it can't load by itself.
+    if (m_pTrackCollectionManager->internalCollection()->getPlaylistDAO().getHiddenType(
+                playlistId) == PlaylistDAO::PLHT_NOT_HIDDEN) {
+        queryString += QStringLiteral(" AND ") + mixxx::drivestems::notHiddenCondition();
+    }
     query.prepare(queryString);
     if (!query.exec()) {
         LOG_FAILED_QUERY(query);
