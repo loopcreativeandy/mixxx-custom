@@ -1917,7 +1917,17 @@ bool TrackDAO::detectMovedTracks(
             "SELECT library.id as %1, track_locations.id as %2, "
             "track_locations.location, filename, duration "
             "FROM library INNER JOIN track_locations ON library.location=track_locations.id "
-            "WHERE fs_deleted=1")
+            "WHERE fs_deleted=1 "
+            // A hidden track takes no part when a visible missing one has the
+            // same file name. Otherwise the moved file ends up on the hidden
+            // one, or one of the two rows is deleted with its play history.
+            "AND NOT (mixxx_deleted=1 AND filename IN ("
+            "SELECT visible_locations.filename FROM library AS visible "
+            "INNER JOIN track_locations AS visible_locations "
+            "ON visible.location=visible_locations.id "
+            "WHERE visible_locations.fs_deleted=1 AND visible.mixxx_deleted=0)) "
+            // Of several the newest one gets the file, see relocatedLocationIds.
+            "ORDER BY library.id DESC")
                     .arg(TRACK_ID, LOCATION_ID));
     if (!oldTrackQuery.exec()) {
         LOG_FAILED_QUERY(oldTrackQuery);
@@ -1930,6 +1940,10 @@ bool TrackDAO::detectMovedTracks(
     const int oldLocationColumn = oldTrackQueryRecord.indexOf(LIBRARYTABLE_LOCATION);
     const int filenameColumn = oldTrackQueryRecord.indexOf(TRACKLOCATIONSTABLE_FILENAME);
     const int durationColumn = oldTrackQueryRecord.indexOf(LIBRARYTABLE_DURATION);
+
+    // A file belongs to one track. A second one with the same file name would take
+    // it away and delete the row of the first one with its play history.
+    QSet<DbId> relocatedLocationIds;
 
     // For each track that's been "deleted" on disk...
     while (oldTrackQuery.next()) {
@@ -1966,6 +1980,10 @@ bool TrackDAO::detectMovedTracks(
             const auto nextTrackLocation =
                     newTrackQuery.value(newTrackLocationColumn).toString();
             VERIFY_OR_DEBUG_ASSERT(nextTrackLocation != oldTrackLocation) {
+                continue;
+            }
+            if (relocatedLocationIds.contains(
+                        DbId(newTrackQuery.value(newTrackLocationIdColumn)))) {
                 continue;
             }
             kLogger.info()
@@ -2061,6 +2079,7 @@ bool TrackDAO::detectMovedTracks(
             }
         }
 
+        relocatedLocationIds.insert(newTrackLocationId);
         if (pRelocatedTracks) {
             pRelocatedTracks->append(std::move(relocatedTrack));
         }
