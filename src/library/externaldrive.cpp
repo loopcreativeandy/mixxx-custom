@@ -95,7 +95,13 @@ void setMusicPathInUse(const QString& musicPath) {
 }
 
 bool isOnDriveInUse(const QString& location) {
-    return !s_musicPathInUse.isEmpty() && isSameOrInside(location, s_musicPathInUse);
+    if (s_musicPathInUse.isEmpty()) {
+        return false;
+    }
+    // The track tables cache the location with native separators, on Windows "\\".
+    QString path = location;
+    path.replace(QChar('\\'), QChar('/'));
+    return isSameOrInside(path, s_musicPathInUse);
 }
 
 std::optional<Marker> readMarker(const QString& rootPath) {

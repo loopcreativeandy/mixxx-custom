@@ -2511,6 +2511,31 @@ TEST_F(BoxSyncMovedFlowTest, FileMovedOnTheBoxIsMovedHere) {
     EXPECT_FALSE(files.contains(QStringLiteral("2026/a.mp3")));
 }
 
+// Ctrl+B again while the files are being moved only shows the window, it doesn't start a
+// second sync in the middle.
+TEST_F(BoxSyncMovedFlowTest, SyncAgainWhileMovingStartsNoSecondOne) {
+    FakeBox box(handler());
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    QPushButton* pLoad = nullptr;
+    ASSERT_TRUE(QTest::qWaitFor(
+            [&] {
+                pLoad = visibleButton(QStringLiteral("Load"));
+                return pLoad != nullptr;
+            },
+            10000));
+    ASSERT_TRUE(movedBox());
+    pLoad->click(); // the first file is moved in the next round of the event loop
+    ASSERT_TRUE(QFile::exists(m_pathA));
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    EXPECT_EQ(1, box.paths().count(QStringLiteral("/api/info")));
+    EXPECT_FALSE(QFile::exists(m_pathA));
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    expectHisWork();
+}
+
 // Andy: no = asked again next time. Until then the song works as before.
 TEST_F(BoxSyncMovedFlowTest, NoLeavesTheFileAndAsksAgain) {
     FakeBox box(handler());

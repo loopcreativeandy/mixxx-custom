@@ -849,7 +849,7 @@ void BoxSync::start() {
     // A manual "Sync with box now" (or retry) always shows the dialog.
     const bool quiet = m_quiet;
     m_quiet = false;
-    if (m_state == State::Connecting || m_state == State::Pushing ||
+    if (m_state == State::Connecting || m_state == State::Pushing || m_state == State::Moving ||
             m_state == State::AwaitingPullChoice || m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
             m_state == State::CheckingReplaced || m_state == State::AwaitingReplaceChoice ||

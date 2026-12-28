@@ -280,6 +280,18 @@ TEST_F(ExternalDriveTest, TheOldFolderOnlyCountsForADriveWithoutMarker) {
 }
 
 // CP235, Andy's note (2026-12-08): a quick way to plug it in and out.
+// The track tables know the place of a file as Windows writes it, with backslashes. The
+// drive icon was missing there because only the other spelling was compared.
+TEST_F(ExternalDriveTest, FileOnTheDriveIsKnownInWindowsSpellingToo) {
+    setMusicPathInUse(QStringLiteral("E:/Stems"));
+    EXPECT_TRUE(isOnDriveInUse(QStringLiteral("E:/Stems/new/a.stem.m4a")));
+    EXPECT_TRUE(isOnDriveInUse(QStringLiteral("E:\\Stems\\new\\a.stem.m4a")));
+    EXPECT_FALSE(isOnDriveInUse(QStringLiteral("E:\\Stems 2\\a.stem.m4a")));
+    EXPECT_FALSE(isOnDriveInUse(QStringLiteral("C:\\Stems\\new\\a.stem.m4a")));
+    setMusicPathInUse(QString());
+    EXPECT_FALSE(isOnDriveInUse(QStringLiteral("E:\\Stems\\new\\a.stem.m4a")));
+}
+
 TEST_F(ExternalDriveTest, PluggedInAndOutWhileMixxxRuns) {
     m_picked = plugIn(QStringLiteral("E")) + QStringLiteral("/Stems");
     startMixxx();
