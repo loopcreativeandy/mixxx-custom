@@ -301,6 +301,7 @@ class BoxSync : public QObject {
         Idle,
         Connecting,
         Pushing,            // CP153: sending the outbox (Mixxx tag edits) to the box
+        AwaitingPlaceChoice, // CP240: "you moved files here, move them on the box too?"
         AwaitingPullChoice, // CP153: "load tags / new songs from the box?"
         Moving,             // CP239: files that were moved on the box
         Fetching,
@@ -368,6 +369,16 @@ class BoxSync : public QObject {
     /// 5–8 (checked or not) moves to the first pad 9+ free on the track AND its
     /// stem/original counterpart.
     void moveAutoMarkersToBankTwo(const QHash<int, QSet<QString>>& placedKeys);
+    /// CP240 (Andy): files he moved or renamed on this computer. Before the push, so his
+    /// edits, BPMs and the change list find them. Then scanLaptopFilesThenPush().
+    void findMovesHere();
+    void onPlacesCompared(const boxsync::PlacesAnswer& answer,
+            const QList<boxsync::PlaceHere>& sameAudio);
+    /// His answer, some files per request.
+    void sendPlaces(const QList<boxsync::PlaceHere>& places, const QString& answer);
+    void sendPlacesNext();
+    /// The audio files under library_root: relpath -> size.
+    QHash<QString, qint64> audioFilesHere() const;
     // CP156: laptop MP3 scan (worker thread), then queueBpmKeyChanges + push.
     void scanLaptopFilesThenPush();
     void onLaptopScanDone(const boxsync::LaptopScan& scan, bool remember);
@@ -408,7 +419,7 @@ class BoxSync : public QObject {
     // CP232 (Andy): songs whose audio was replaced on the box, between downloads and uploads.
     void startReplaceCheck();
     void askToReplace(const QList<boxsync::ReplacedSong>& songs);
-    void keepMine(); // his no: never asked again for these versions
+    void keepMine(); // his no: never asked again for these versions / places
     void replaceNext();
     /// "Not now", stopped, failed, or on a deck: offered again next sync.
     void leaveReplaceForNextSync(const boxsync::ReplacedSong& song);
@@ -553,6 +564,13 @@ class BoxSync : public QObject {
     int m_movesLater = 0;                  // all that are offered again
     int m_failedMoves = 0;                 // of those
     QStringList m_movesInUse;              // of those, names
+    QList<boxsync::PlaceHere> m_placesHere; // CP240: moved here, to ask about
+    QList<QPair<boxsync::PlaceHere, QString>> m_placeAnswers; // still to send: "moves" / "keep" / "later"
+    QSet<QString> m_movedToBox;             // pathKeys: the box has them there now
+    int m_placesKept = 0;                   // his no
+    int m_placesLater = 0;                  // not now
+    QStringList m_failedPlaces;             // names, with the reason
+    QString m_placesProblem;
     QList<boxsync::ReplacedSong> m_replaces;
     int m_replaceIndex = 0;
     int m_replaced = 0;

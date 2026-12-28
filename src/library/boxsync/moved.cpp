@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QSet>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <optional>
@@ -269,6 +270,140 @@ bool moveRememberedPaths(const QString& settingsPath,
         ok = writeLaptopFiles(settingsPath, laptopFiles) && ok;
     }
     return ok;
+}
+
+PlacesAnswer readPlacesAnswer(
+        const QJsonObject& answer, const QHash<QString, qint64>& sizesHere) {
+    const auto read = [&sizesHere](const QJsonObject& json) {
+        PlaceHere place;
+        place.boxId = json.value(QStringLiteral("id")).toInt();
+        place.boxRelpath = json.value(QStringLiteral("relpath")).toString();
+        place.relpath = json.value(QStringLiteral("path")).toString();
+        place.wasRelpath = json.value(QStringLiteral("was")).toString(place.boxRelpath);
+        place.name = songName(json, place.boxRelpath);
+        place.size = sizesHere.value(place.relpath);
+        place.isKept = json.value(QStringLiteral("kept")).toBool();
+        return place;
+    };
+    PlacesAnswer out;
+    const auto readList = [&](const QString& key, QList<PlaceHere>* pList) {
+        const auto entries = answer.value(key).toArray();
+        for (const auto& entry : entries) {
+            const PlaceHere place = read(entry.toObject());
+            if (!place.boxRelpath.isEmpty() && sizesHere.contains(place.relpath)) {
+                pList->append(place);
+            }
+        }
+    };
+    readList(QStringLiteral("kept"), &out.kept);
+    readList(QStringLiteral("moved"), &out.moved);
+    const auto unknown = answer.value(QStringLiteral("unknown")).toArray();
+    for (const auto& relpath : unknown) {
+        if (sizesHere.contains(relpath.toString())) {
+            out.unknown.append(relpath.toString());
+        }
+    }
+    const auto absent = answer.value(QStringLiteral("absent")).toArray();
+    for (const auto& entry : absent) {
+        const QJsonObject json = entry.toObject();
+        QList<QByteArray> hashes;
+        const auto values = json.value(QStringLiteral("hashes")).toArray();
+        for (const auto& hash : values) {
+            hashes.append(hash.toString().toLatin1());
+        }
+        out.absent.append({read(json), hashes});
+    }
+    return out;
+}
+
+QList<PlaceHere> sameAudioHere(const PlacesAnswer& answer, const QString& libraryRoot) {
+    QHash<QByteArray, int> byHash;
+    for (int i = 0; i < answer.absent.size(); ++i) {
+        for (const QByteArray& hash : answer.absent.at(i).second) {
+            if (!hash.isEmpty()) {
+                byHash.insert(hash, i);
+            }
+        }
+    }
+    QList<PlaceHere> out;
+    QSet<int> found; // of two copies here the first one counts
+    for (const QString& relpath : answer.unknown) {
+        const QString path = localPathInside(libraryRoot, relpath);
+        const auto it = byHash.constFind(path.isEmpty() ? QByteArray() : audioHash(path));
+        if (it == byHash.constEnd() || found.contains(it.value())) {
+            continue;
+        }
+        found.insert(it.value());
+        PlaceHere place = answer.absent.at(it.value()).first;
+        place.relpath = relpath;
+        place.size = QFileInfo(path).size();
+        out.append(place);
+    }
+    return out;
+}
+
+QJsonObject placeEntry(const PlaceHere& place, bool askAgain) {
+    QJsonObject entry{{QStringLiteral("id"), place.boxId},
+            {QStringLiteral("relpath"), place.boxRelpath},
+            {QStringLiteral("path"), place.relpath},
+            {QStringLiteral("size"), place.size}};
+    if (askAgain) {
+        entry[QStringLiteral("later")] = true;
+    }
+    return entry;
+}
+
+QList<RelocatedTrack> followMovesHere(const QSqlDatabase& db,
+        const QString& settingsPath,
+        const QString& libraryRoot,
+        const QList<PlaceHere>& places,
+        const std::function<bool(TrackId)>& isInUse) {
+    QList<RelocatedTrack> relocated;
+    QList<MovedFile> files;
+    QList<MoveResult> results;
+    for (const PlaceHere& place : places) {
+        MovedFile file;
+        file.oldRelpath = place.wasRelpath;
+        file.newRelpath = place.relpath;
+        file.oldPath = localPathInside(libraryRoot, place.wasRelpath);
+        file.newPath = localPathInside(libraryRoot, place.relpath);
+        file.trackOnly = true;
+        if (file.oldPath.isEmpty() || file.newPath.isEmpty() ||
+                file.oldRelpath == file.newRelpath || QFileInfo::exists(file.oldPath)) {
+            continue; // he did that before, or it is a second copy
+        }
+        const auto before = rowAt(db, file.oldPath);
+        const auto now = rowAt(db, file.newPath);
+        MoveResult result;
+        if (now && now->trackId.isValid()) {
+            // a library scan has followed already
+            result.moved = true;
+            result.trackId = now->trackId;
+            result.newLocation = now->location;
+            result.oldLocation =
+                    now->location.endsWith(QChar('/') + file.newRelpath, Qt::CaseInsensitive)
+                    ? now->location.chopped(file.newRelpath.size()) + file.oldRelpath
+                    : file.oldPath;
+        } else if (before && before->trackId.isValid()) {
+            if (isInUse(before->trackId)) {
+                continue;
+            }
+            result = moveFile(db, file);
+            if (result.moved && result.trackId.isValid()) {
+                relocated.append(RelocatedTrack(
+                        TrackRef::fromFilePath(result.oldLocation, result.trackId),
+                        TrackRef::fromFilePath(result.newLocation)));
+            }
+        } else {
+            result.moved = true; // not in the library
+        }
+        files.append(file);
+        results.append(result);
+    }
+    if (!files.isEmpty() && !moveRememberedPaths(settingsPath, files, results)) {
+        kLogger.warning() << "could not save the new paths in the sync files";
+    }
+    return relocated;
 }
 
 } // namespace boxsync

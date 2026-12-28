@@ -70,6 +70,7 @@ constexpr int kStallTimeoutMs = 30000;    // no bytes for this long → abort
 constexpr int kPageSize = 2000;
 constexpr int kApplyBatch = 40;           // songs per event-loop tick (keeps the UI alive)
 constexpr int kMoveBatch = 20;            // the same for files moved on the box
+constexpr int kPlaceBatch = 500;          // moved files per request to the box
 constexpr int kMarkerBatch = 20;          // the same for suggested markers (loads and saves each song)
 constexpr int kPushBatch = 100;           // CP153: edits per POST /api/edits (box max 500)
 constexpr int kPushTimeoutMs = 120000;    // CP153: the box writes + proves MP3s per edit
@@ -849,7 +850,8 @@ void BoxSync::start() {
     // A manual "Sync with box now" (or retry) always shows the dialog.
     const bool quiet = m_quiet;
     m_quiet = false;
-    if (m_state == State::Connecting || m_state == State::Pushing || m_state == State::Moving ||
+    if (m_state == State::Connecting || m_state == State::Pushing ||
+            m_state == State::AwaitingPlaceChoice || m_state == State::Moving ||
             m_state == State::AwaitingPullChoice || m_state == State::Fetching ||
             m_state == State::Applying || m_state == State::Downloading ||
             m_state == State::CheckingReplaced || m_state == State::AwaitingReplaceChoice ||
@@ -886,6 +888,13 @@ void BoxSync::start() {
     m_movesLater = 0;
     m_failedMoves = 0;
     m_movesInUse.clear();
+    m_placesHere.clear();
+    m_placeAnswers.clear();
+    m_movedToBox.clear();
+    m_placesKept = 0;
+    m_placesLater = 0;
+    m_failedPlaces.clear();
+    m_placesProblem.clear();
     m_replaces.clear();
     m_replaceIndex = 0;
     m_replaced = 0;
@@ -1090,6 +1099,237 @@ void BoxSync::requestInfo(const QString& base) {
         kLogger.info() << "url #" << m_urlIndex + 1 << "not reachable:" << pReply->errorString();
         ++m_urlIndex;
         tryNextUrl();
+    });
+}
+
+// ---------- CP240 files that were moved on this computer ----------
+
+QHash<QString, qint64> BoxSync::audioFilesHere() const {
+    // B6b (Andy 2026-11-18): only files inside library_root.
+    QHash<QString, qint64> sizes;
+    const QString rootPrefix = m_libraryRoot + QChar('/');
+    QDirIterator it(m_libraryRoot, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        const QFileInfo info = it.fileInfo();
+        if (info.isSymLink() || !kAudioExtensions.contains(info.suffix().toLower())) {
+            continue;
+        }
+        const QString path = QDir::fromNativeSeparators(info.absoluteFilePath());
+        if (!path.startsWith(rootPrefix, Qt::CaseInsensitive)) {
+            continue;
+        }
+        const QString relpath = path.mid(rootPrefix.size());
+        if (relpath.startsWith('.') || relpath.contains(QStringLiteral("/."))) {
+            continue; // hidden files/folders: the box refuses them anyway
+        }
+        sizes.insert(relpath, info.size());
+    }
+    return sizes;
+}
+
+void BoxSync::findMovesHere() {
+    if (m_libraryRoot.isEmpty()) {
+        scanLaptopFilesThenPush();
+        return;
+    }
+    setState(State::Pushing, tr("Looking for files that were moved on this computer…"));
+    const QHash<QString, qint64> sizes = audioFilesHere();
+    QJsonArray files;
+    for (auto it = sizes.constBegin(); it != sizes.constEnd(); ++it) {
+        files.append(QJsonObject{{QStringLiteral("relpath"), it.key()},
+                {QStringLiteral("size"), it.value()}});
+    }
+    const QJsonObject body{{QStringLiteral("rev"), m_lastRev}, {QStringLiteral("files"), files}};
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/places")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply =
+            m_pNetwork->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, sizes] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            // an older box server (404) or a hiccup: asked next time
+            kLogger.info() << "moved files not compared:" << status << pReply->errorString();
+            if (status != 404) {
+                m_placesProblem = pReply->errorString();
+            }
+            scanLaptopFilesThenPush();
+            return;
+        }
+        const boxsync::PlacesAnswer answer = boxsync::readPlacesAnswer(
+                QJsonDocument::fromJson(pReply->readAll()).object(), sizes);
+        if (answer.unknown.isEmpty() || answer.absent.isEmpty()) {
+            onPlacesCompared(answer, {});
+            return;
+        }
+        auto* pWatcher = new QFutureWatcher<QList<boxsync::PlaceHere>>(this);
+        connect(pWatcher,
+                &QFutureWatcher<QList<boxsync::PlaceHere>>::finished,
+                this,
+                [this, pWatcher, answer] {
+                    pWatcher->deleteLater();
+                    onPlacesCompared(answer, pWatcher->result());
+                });
+        const QString root = m_libraryRoot;
+        pWatcher->setFuture(QtConcurrent::run([answer, root] {
+            return boxsync::sameAudioHere(answer, root);
+        }));
+    });
+}
+
+void BoxSync::onPlacesCompared(const boxsync::PlacesAnswer& answer,
+        const QList<boxsync::PlaceHere>& sameAudio) {
+    refreshDriveStems();
+    QList<boxsync::PlaceHere> places;
+    QList<boxsync::PlaceHere> stillKept;
+    const QList<boxsync::PlaceHere> all = answer.kept + answer.moved + sameAudio;
+    for (const boxsync::PlaceHere& place : all) {
+        const QString boxPath = boxsync::localPathInside(m_libraryRoot, place.boxRelpath);
+        const QString path = boxsync::localPathInside(m_libraryRoot, place.relpath);
+        const bool isRename = mixxx::drivestems::pathKey(boxPath) ==
+                mixxx::drivestems::pathKey(path); // upper / lower case only
+        if (boxPath.isEmpty() || path.isEmpty() || (!isRename && isHere(boxPath))) {
+            continue; // a second copy (or the first one is on the external drive)
+        }
+        // Until the box has moved it this is where the box's file is here: not loaded
+        // again, not offered as an upload, its tags arrive.
+        m_oldPlaces.insert(mixxx::drivestems::pathKey(boxPath), path);
+        places.append(place);
+    }
+    const QSet<TrackId> tracksInUse = GlobalTrackCacheLocker().getCachedTrackIds();
+    auto* pCollection = m_pTrackCollectionManager->internalCollection();
+    const QList<RelocatedTrack> relocated = boxsync::followMovesHere(pCollection->database(),
+            m_pConfig->getSettingsPath(),
+            m_libraryRoot,
+            places,
+            [&tracksInUse](TrackId id) { return tracksInUse.contains(id); });
+    if (!relocated.isEmpty()) {
+        pCollection->getTrackDAO().slotDatabaseTracksRelocated(relocated);
+    }
+    if (!places.isEmpty()) {
+        refreshPendingEditPaths();
+        emit outboxChanged(); // the Unsynced list goes by path
+    }
+    const qsizetype known = answer.kept.size();
+    for (const boxsync::PlaceHere& place : std::as_const(places)) {
+        const bool isKnown = std::any_of(answer.kept.cbegin(),
+                answer.kept.cend(),
+                [&place](const boxsync::PlaceHere& kept) { return kept.boxId == place.boxId; });
+        if (isKnown) {
+            continue;
+        }
+        // The file changed since his no, but it didn't move.
+        (place.isKept && place.relpath == place.wasRelpath ? stillKept : m_placesHere)
+                .append(place);
+    }
+    kLogger.info() << "at another place than on the box:" << m_placesHere.size() << "to ask about,"
+                   << known << "known";
+    if (m_placesHere.isEmpty()) {
+        sendPlaces(stillKept, QStringLiteral("keep"));
+        return;
+    }
+    for (const auto& place : std::as_const(stillKept)) {
+        m_placeAnswers.append({place, QStringLiteral("keep")});
+    }
+    QStringList lines;
+    for (const auto& place : std::as_const(m_placesHere)) {
+        lines << QStringLiteral("%1   (%2 → %3)")
+                         .arg(place.name, place.boxRelpath, place.relpath);
+    }
+    lines.sort(Qt::CaseInsensitive);
+    ensureDialog();
+    m_pSongsList->setPlainText(lines.join(QChar('\n')));
+    m_pSongsList->setVisible(true);
+    m_pSongsButton->setText(tr("Hide songs"));
+    m_pKeepButton->setText(tr("No, leave the box as it is"));
+    m_pKeepButton->setToolTip(tr("Not asked again, unless you move these files once more"));
+    setState(State::AwaitingPlaceChoice,
+            tr("You moved or renamed %n file(s) on this computer, the box still has them at the "
+               "old place. Move them on the box too?",
+                    "",
+                    static_cast<int>(m_placesHere.size())));
+    showDialog();
+}
+
+void BoxSync::sendPlaces(const QList<boxsync::PlaceHere>& places, const QString& answer) {
+    for (const auto& place : places) {
+        m_placeAnswers.append({place, answer});
+    }
+    m_placesHere.clear();
+    if (!m_placeAnswers.isEmpty()) {
+        setState(State::Pushing, tr("Telling the box where the files are…"));
+    }
+    sendPlacesNext();
+}
+
+void BoxSync::sendPlacesNext() {
+    if (m_placeAnswers.isEmpty()) {
+        scanLaptopFilesThenPush();
+        return;
+    }
+    const auto batch = m_placeAnswers.mid(0, kPlaceBatch);
+    m_placeAnswers.remove(0, batch.size());
+    QJsonArray moves;
+    QJsonArray keep;
+    for (const auto& [place, answer] : batch) {
+        if (answer == QStringLiteral("moves")) {
+            moves.append(boxsync::placeEntry(place, false));
+        } else {
+            keep.append(boxsync::placeEntry(place, answer == QStringLiteral("later")));
+        }
+    }
+    QNetworkRequest request(QUrl(m_baseUrl + QStringLiteral("/api/moves")));
+    request.setRawHeader("Authorization", "Bearer " + m_token);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    request.setTransferTimeout(kStallTimeoutMs);
+    QNetworkReply* pReply = m_pNetwork->post(request,
+            QJsonDocument(QJsonObject{{QStringLiteral("moves"), moves},
+                                  {QStringLiteral("keep"), keep}})
+                    .toJson(QJsonDocument::Compact));
+    connect(pReply, &QNetworkReply::finished, this, [this, pReply, batch] {
+        pReply->deleteLater();
+        const int status = pReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (pReply->error() != QNetworkReply::NoError || status != 200) {
+            // Whatever the box did: next sync the lists are compared again.
+            kLogger.warning() << "moved files not sent:" << status << pReply->errorString();
+            m_placesProblem = pReply->errorString();
+            m_placeAnswers.clear();
+            scanLaptopFilesThenPush();
+            return;
+        }
+        const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
+        const auto moved = obj.value(QStringLiteral("moved")).toArray();
+        const auto failed = obj.value(QStringLiteral("failed")).toArray();
+        for (const auto& [place, answer] : batch) {
+            if (answer != QStringLiteral("moves")) {
+                continue;
+            }
+            if (moved.contains(QJsonValue(place.boxId))) {
+                m_oldPlaces.remove(mixxx::drivestems::pathKey(
+                        boxsync::localPathInside(m_libraryRoot, place.boxRelpath)));
+                m_movedToBox.insert(mixxx::drivestems::pathKey(
+                        boxsync::localPathInside(m_libraryRoot, place.relpath)));
+                if (const auto it = m_declinedVersions.constFind(place.boxRelpath);
+                        it != m_declinedVersions.constEnd()) {
+                    const QString version = it.value();
+                    m_declinedVersions.erase(it);
+                    m_declinedVersions.insert(place.relpath, version);
+                }
+                continue;
+            }
+            QString why;
+            for (const auto& value : failed) {
+                if (value.toObject().value(QStringLiteral("id")).toInt() == place.boxId) {
+                    why = value.toObject().value(QStringLiteral("why")).toString();
+                }
+            }
+            kLogger.warning() << "not moved on the box:" << place.boxRelpath << why;
+            m_failedPlaces << QStringLiteral("%1 (%2)").arg(place.name, why);
+        }
+        sendPlacesNext();
     });
 }
 
@@ -2109,6 +2349,8 @@ void BoxSync::planPull() {
                 }
             } else if (isHere(localPath)) {
                 hasLocal = true;
+                moved = moved || // CP240: just now, by his answer
+                        m_movedToBox.contains(mixxx::drivestems::pathKey(localPath));
                 replaced = replaced ||
                         !file.value(QStringLiteral("old_hashes")).toArray().isEmpty();
                 if (firstLocalPath.isEmpty()) {
@@ -2369,6 +2611,10 @@ void BoxSync::acceptDownloads() {
         fetchBoxBpms();
         return;
     }
+    if (m_state == State::AwaitingPlaceChoice) {
+        sendPlaces(m_placesHere, QStringLiteral("moves"));
+        return;
+    }
     if (m_state == State::AwaitingPullChoice) {
         m_installController =
                 m_controllerOffer && m_pControllerCheck && m_pControllerCheck->isChecked();
@@ -2426,6 +2672,12 @@ void BoxSync::loadFromBox() {
 }
 
 void BoxSync::onSecondaryButton() {
+    if (m_state == State::AwaitingPlaceChoice) {
+        // "Not now": the box is told where they are, but asks again next sync.
+        m_placesLater = static_cast<int>(m_placesHere.size());
+        sendPlaces(m_placesHere, QStringLiteral("later"));
+        return; // the dialog stays: the pull question may follow
+    }
     if (m_state == State::AwaitingPullChoice) {
         // "Not now": nothing from the box this time - tags and songs asked again next sync.
         m_installController = false; // CP196: the controller is offered again too
@@ -2646,6 +2898,8 @@ void BoxSync::askToReplace(const QList<boxsync::ReplacedSong>& songs) {
     m_pSongsList->setPlainText(lines.join(QChar('\n')));
     m_pSongsList->setVisible(true);
     m_pSongsButton->setText(tr("Hide songs"));
+    m_pKeepButton->setText(tr("Keep mine"));
+    m_pKeepButton->setToolTip(tr("Not asked again, unless the box gets yet another version"));
     kLogger.info() << m_replaces.size() << "songs were replaced on the box," << totalBytes
                    << "bytes — asking";
     setState(State::AwaitingReplaceChoice, message);
@@ -2653,6 +2907,11 @@ void BoxSync::askToReplace(const QList<boxsync::ReplacedSong>& songs) {
 }
 
 void BoxSync::keepMine() {
+    if (m_state == State::AwaitingPlaceChoice) {
+        m_placesKept = static_cast<int>(m_placesHere.size());
+        sendPlaces(m_placesHere, QStringLiteral("keep"));
+        return;
+    }
     if (m_state != State::AwaitingReplaceChoice) {
         return;
     }
@@ -2780,38 +3039,20 @@ void BoxSync::replaceNext() {
 }
 
 void BoxSync::startUploadCheck() {
-    // B6b (Andy 2026-11-18): only files inside library_root go up.
     setState(State::CheckingUploads, tr("Looking for new files on this computer…"));
-    QJsonArray files;
-    QHash<QString, qint64> sizes;
-    const QString rootPrefix = m_libraryRoot + QChar('/');
-    QSet<QString> oldPlaces; // CP239: not moved this time
+    QSet<QString> oldPlaces; // CP239 / CP240: the box has them at another place
     for (const QString& path : std::as_const(m_oldPlaces)) {
         oldPlaces.insert(mixxx::drivestems::pathKey(path));
     }
-    QDirIterator it(m_libraryRoot, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        const QFileInfo info = it.fileInfo();
-        if (info.isSymLink() || !kAudioExtensions.contains(info.suffix().toLower())) {
+    const QHash<QString, qint64> sizes = audioFilesHere();
+    QJsonArray files;
+    for (auto it = sizes.constBegin(); it != sizes.constEnd(); ++it) {
+        if (oldPlaces.contains(mixxx::drivestems::pathKey(
+                    m_libraryRoot + QChar('/') + it.key()))) {
             continue;
         }
-        const QString path = QDir::fromNativeSeparators(info.absoluteFilePath());
-        if (!path.startsWith(rootPrefix, Qt::CaseInsensitive)) {
-            continue;
-        }
-        if (oldPlaces.contains(mixxx::drivestems::pathKey(path))) {
-            continue; // the box has it at its new place
-        }
-        const QString relpath = path.mid(rootPrefix.size());
-        if (relpath.startsWith('.') || relpath.contains(QStringLiteral("/."))) {
-            continue; // hidden files/folders: the box refuses them anyway
-        }
-        QJsonObject f;
-        f.insert(QStringLiteral("relpath"), relpath);
-        f.insert(QStringLiteral("size"), info.size());
-        files.append(f);
-        sizes.insert(relpath, info.size());
+        files.append(QJsonObject{{QStringLiteral("relpath"), it.key()},
+                {QStringLiteral("size"), it.value()}});
     }
     kLogger.info() << files.size() << "audio files under library_root — asking the box which are new";
     QJsonObject body;
@@ -3314,7 +3555,7 @@ void BoxSync::backupSettingsFiles() {
         names << logs + QChar('/') + log;
     }
     if (names.isEmpty()) {
-        scanLaptopFilesThenPush();
+        findMovesHere();
         return;
     }
     setState(State::BackingUp, tr("Backing up rating logs and smart playlists to the box…"));
@@ -3329,7 +3570,7 @@ void BoxSync::backupSettingsFiles() {
             if (status != 404) { // 404 = older box server: nothing to say
                 m_settingsProblem = pReply->errorString();
             }
-            scanLaptopFilesThenPush();
+            findMovesHere();
             return;
         }
         QHash<QString, QByteArray> onBox;
@@ -3360,7 +3601,7 @@ void BoxSync::backupSettingsFiles() {
 
 void BoxSync::uploadSettingsFileNext() {
     if (m_settingsFiles.isEmpty()) {
-        scanLaptopFilesThenPush();
+        findMovesHere();
         return;
     }
     const SettingsFile file = m_settingsFiles.takeFirst();
@@ -3600,6 +3841,28 @@ void BoxSync::finish() {
                       "grid would be off): %1")
                            .arg(m_replacesOtherRate.join(QStringLiteral(", ")));
     }
+    // CP240: files he moved here.
+    if (!m_movedToBox.isEmpty()) {
+        toBox << tr("%n file(s) moved on the box like here", "", static_cast<int>(m_movedToBox.size()));
+    }
+    if (m_placesKept > 0) {
+        toBox << tr("%n file(s) you moved stay where they are on the box, not asked again",
+                "",
+                m_placesKept);
+    }
+    if (m_placesLater > 0) {
+        toBox << tr("%n file(s) you moved NOT moved on the box, asked again next sync",
+                "",
+                m_placesLater);
+    }
+    if (!m_failedPlaces.isEmpty()) {
+        toBox << tr("could not be moved on the box, asked again next sync: %1")
+                         .arg(m_failedPlaces.join(QStringLiteral(", ")));
+    }
+    if (!m_placesProblem.isEmpty()) {
+        toBox << tr("files moved here not compared with the box, tried again next sync (%1)")
+                         .arg(m_placesProblem);
+    }
     if (m_uploaded > 0) {
         toBox << tr("%n file(s) uploaded to the box", "", m_uploaded);
     }
@@ -3695,7 +3958,8 @@ void BoxSync::finish() {
             m_controllerResult.isEmpty() && m_replaced == 0 && m_replacesKept == 0 &&
             m_replacesLater == 0 && m_failedReplaces == 0 && m_replacesOnDeck.isEmpty() &&
             m_replacesOtherRate.isEmpty() && m_moved == 0 && m_movesLater == 0 &&
-            m_movesAtBothPlaces.isEmpty();
+            m_movesAtBothPlaces.isEmpty() && m_movedToBox.isEmpty() && m_placesKept == 0 &&
+            m_placesLater == 0 && m_failedPlaces.isEmpty() && m_placesProblem.isEmpty();
     const bool quiet = m_quiet;
     m_quiet = false;
     if (nothingChanged && quiet) {
@@ -3750,7 +4014,6 @@ void BoxSync::ensureDialog() {
     m_pStopButton->setToolTip(tr("The remaining songs are offered again next sync"));
     m_pStopButton->setVisible(false);
     m_pKeepButton = new QPushButton(tr("Keep mine"), pDialog);
-    m_pKeepButton->setToolTip(tr("Not asked again, unless the box gets yet another version"));
     m_pKeepButton->setVisible(false);
     m_pPullTagsCheck = new QCheckBox(pDialog);
     m_pPullFilesCheck = new QCheckBox(pDialog);
@@ -3867,8 +4130,9 @@ void BoxSync::updateUi() {
             m_state == State::CheckingReplaced || m_state == State::Replacing ||
             m_state == State::CheckingUploads || m_state == State::Uploading ||
             m_state == State::SideFiles || m_state == State::BackingUp;
+    const bool askPlaces = m_state == State::AwaitingPlaceChoice;
     const bool askReplace = m_state == State::AwaitingReplaceChoice;
-    const bool awaiting = askReplace || m_state == State::AwaitingConsent ||
+    const bool awaiting = askPlaces || askReplace || m_state == State::AwaitingConsent ||
             m_state == State::AwaitingUploadConsent || m_state == State::AwaitingPullChoice;
     int percent = -1;
     if (m_state == State::Applying && !m_songs.isEmpty()) {
@@ -3902,7 +4166,7 @@ void BoxSync::updateUi() {
         m_pStopButton->setVisible(m_state == State::Downloading || m_state == State::Replacing);
         m_pStopButton->setText(m_state == State::Replacing ? tr("Stop replacing")
                                                            : tr("Stop downloading"));
-        m_pKeepButton->setVisible(askReplace);
+        m_pKeepButton->setVisible(askReplace || askPlaces);
         const bool pushFailed = m_state == State::Failed && m_pushFailed;
         m_pDownloadButton->setVisible(awaiting || pushFailed);
         m_pDownloadButton->setText(pushFailed
@@ -3911,8 +4175,9 @@ void BoxSync::updateUi() {
                                           ? tr("Upload")
                                           : (m_state == State::AwaitingPullChoice
                                                             ? tr("Load")
-                                                            : (askReplace ? tr("Replace")
-                                                                          : tr("Download")))));
+                                                            : (askPlaces ? tr("Move on the box")
+                                                                         : (askReplace ? tr("Replace")
+                                                                                       : tr("Download"))))));
         // CP196: a controller-only question shows just the controller tick box.
         const bool pullRows = m_state == State::AwaitingPullChoice &&
                 (m_pullTagSongs > 0 || !m_downloads.isEmpty());
@@ -3920,8 +4185,8 @@ void BoxSync::updateUi() {
         m_pPullFilesCheck->setVisible(pullRows);
         const bool movesRow = m_state == State::AwaitingPullChoice && !m_moves.isEmpty();
         m_pPullMovesCheck->setVisible(movesRow);
-        m_pSongsButton->setVisible(pullRows || movesRow || askReplace);
-        if (!pullRows && !movesRow && !askReplace) {
+        m_pSongsButton->setVisible(pullRows || movesRow || askReplace || askPlaces);
+        if (!pullRows && !movesRow && !askReplace && !askPlaces) {
             m_pSongsList->setVisible(false);
         }
         m_pControllerCheck->setVisible(m_state == State::AwaitingPullChoice && m_controllerOffer);
@@ -3941,6 +4206,9 @@ void BoxSync::updateUi() {
             break;
         case State::Pushing:
             title = tr("Box: sending edits…");
+            break;
+        case State::AwaitingPlaceChoice:
+            title = tr("Box: move %n file(s) there too?", "", static_cast<int>(m_placesHere.size()));
             break;
         case State::AwaitingPullChoice:
             title = tr("Box: load changes?");
