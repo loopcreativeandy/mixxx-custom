@@ -13,6 +13,7 @@
 #include <QNetworkReply>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSqlQuery>
 #include <QUrlQuery>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -2312,4 +2313,343 @@ TEST_F(BoxSyncDriveStemTest, FirstAnalysisOfADriveStemIsNotSent) {
     sync();
     EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/edits")));
     EXPECT_TRUE(outboxIds().isEmpty());
+}
+
+namespace {
+
+/// Song A was moved on the box from 2026/a.mp3 to stems/NUO/a2.mp3.
+class BoxSyncMovedFlowTest : public BoxSyncPushFlowTest {
+  protected:
+    void SetUp() override {
+        BoxSyncPushFlowTest::SetUp();
+        m_newPath = m_root.filePath(QStringLiteral("stems/NUO/a2.mp3"));
+        m_id = m_trackA->getId();
+        m_trackA->trySetBpm(97);
+        m_trackA->createAndAddCue(mixxx::CueType::HotCue,
+                2,
+                mixxx::audio::FramePos(1000),
+                mixxx::audio::kInvalidFramePos);
+        trackCollectionManager()->saveTrack(m_trackA);
+        m_trackA.reset();
+        m_trackB.reset();
+        PlaylistDAO& playlists = internalCollection()->getPlaylistDAO();
+        m_playlist = playlists.createPlaylist(QStringLiteral("Set"));
+        m_history = playlists.createPlaylist(QStringLiteral("History"), PlaylistDAO::PLHT_SET_LOG);
+        ASSERT_TRUE(playlists.appendTrackToPlaylist(m_id, m_playlist));
+        ASSERT_TRUE(playlists.appendTrackToPlaylist(m_id, m_history));
+        m_boxFile = QJsonObject{{"id", 70},
+                {"relpath", "stems/NUO/a2.mp3"},
+                {"old_paths", QJsonArray{"older/a.mp3", "2026/a.mp3"}},
+                {"missing", 0},
+                {"rev", 9},
+                {"size", QFileInfo(m_pathA).size()},
+                {"audio_hash", QString::fromLatin1(kOldAudio)},
+                {"old_hashes", QJsonArray()}};
+    }
+
+    FakeBox::Handler handler() {
+        return [this](const Request& r) -> QPair<int, QJsonObject> {
+            if (r.path == QStringLiteral("/api/changes")) {
+                const qint64 since =
+                        QUrlQuery(r.query).queryItemValue(QStringLiteral("since")).toLongLong();
+                QJsonArray songs;
+                if (since < m_rev) {
+                    // the song itself is older, only its file row changed
+                    songs << QJsonObject{{"id", 7},
+                            {"rev", 3},
+                            {"artist", "Artist A"},
+                            {"title", "Title A"},
+                            {"comment", m_boxComment},
+                            {"files", QJsonArray{m_boxFile}}};
+                }
+                return {200,
+                        QJsonObject{{"rev", m_rev},
+                                {"songs", songs},
+                                {"files", QJsonArray{QJsonObject{{"song_id", 7}}}},
+                                {"more", false}}};
+            }
+            if (r.path == QStringLiteral("/api/missing")) {
+                m_askedForUpload = r.body;
+                return defaultAnswer(r);
+            }
+            if (r.path == QStringLiteral("/api/edits")) {
+                const QJsonArray edits = QJsonDocument::fromJson(r.body)
+                                                 .object()
+                                                 .value(QStringLiteral("edits"))
+                                                 .toArray();
+                QJsonArray results;
+                for (const auto& edit : edits) {
+                    m_pushed.append(edit.toObject());
+                    results.append(QJsonObject{{"id", edit.toObject().value(QStringLiteral("id"))},
+                            {"status", "failed"},
+                            {"error", "not now"}});
+                }
+                return {200, QJsonObject{{"rev", m_rev}, {"results", results}}};
+            }
+            return defaultAnswer(r);
+        };
+    }
+
+    static QCheckBox* movedBox() {
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pTop : topLevels) {
+            const auto boxes = pTop->findChildren<QCheckBox*>();
+            for (QCheckBox* pBox : boxes) {
+                if (pBox->isVisible() && pBox->text().startsWith(QStringLiteral("Moved on"))) {
+                    return pBox;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    /// One Ctrl+B. `button` = his answer, empty = there must be no question.
+    void syncAndAnswer(const QString& button, bool tickMoves = true) {
+        TearDown(); // windows of an earlier one
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.start();
+        m_question.clear();
+        if (!button.isEmpty()) {
+            QPushButton* pButton = nullptr;
+            ASSERT_TRUE(QTest::qWaitFor(
+                    [&] {
+                        pButton = visibleButton(button);
+                        return pButton != nullptr;
+                    },
+                    10000));
+            if (QCheckBox* pBox = movedBox()) {
+                EXPECT_TRUE(pBox->isChecked());
+                m_question = pBox->text();
+                pBox->setChecked(tickMoves);
+            }
+            pButton->click();
+        }
+        ASSERT_TRUE(waitForEnd());
+        m_summary.clear();
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pTop : topLevels) {
+            const auto labels = pTop->findChildren<QLabel*>();
+            for (QLabel* pLabel : labels) {
+                m_summary += pLabel->text() + QChar('\n');
+            }
+        }
+    }
+
+    QString value(const QString& sql) {
+        QSqlQuery query(dbConnection());
+        EXPECT_TRUE(query.exec(sql)) << qPrintable(sql);
+        return query.next() ? query.value(0).toString() : QString();
+    }
+    QString locationOf(TrackId id) {
+        return value(QStringLiteral(
+                "SELECT location || '|' || directory || '|' || filename || '|' || fs_deleted "
+                "FROM track_locations WHERE id = (SELECT location FROM library WHERE id = %1)")
+                        .arg(id.toString()));
+    }
+    QString placed(const QString& path) {
+        const QFileInfo info(path);
+        return path + QChar('|') + info.absolutePath() + QChar('|') + info.fileName() +
+                QStringLiteral("|0");
+    }
+
+    /// Everything he has on the song is still there, on the same track.
+    void expectHisWork() {
+        const TrackPointer pTrack = trackCollectionManager()->getTrackById(m_id);
+        ASSERT_TRUE(pTrack);
+        EXPECT_TRUE(pTrack->findHotcueByIndex(2));
+        EXPECT_NEAR(97, pTrack->getBpm(), 0.001);
+        PlaylistDAO& playlists = internalCollection()->getPlaylistDAO();
+        EXPECT_TRUE(playlists.isTrackInPlaylist(m_id, m_playlist));
+        EXPECT_TRUE(playlists.isTrackInPlaylist(m_id, m_history));
+    }
+
+    QString m_newPath;
+    TrackId m_id;
+    int m_playlist = -1;
+    int m_history = -1;
+    qint64 m_rev = 9;
+    QString m_boxComment = QStringLiteral("Fusion!");
+    QJsonObject m_boxFile;
+    QByteArray m_askedForUpload;
+    QList<QJsonObject> m_pushed;
+    QString m_question;
+    QString m_summary;
+};
+
+} // namespace
+
+// ANDY'S WISH: "if you move something on the box, then Ctrl+B would sync that too." The
+// file is moved, not loaded again, and stays the same track with everything on it.
+TEST_F(BoxSyncMovedFlowTest, FileMovedOnTheBoxIsMovedHere) {
+    m_rev = 1;
+    FakeBox box([this](const Request& r) -> QPair<int, QJsonObject> {
+        return m_rev == 1 ? defaultAnswer(r) : handler()(r);
+    });
+    writeConfig(box);
+    syncAndAnswer(QString()); // BPM / key and the laptop's MP3 tags are remembered by path
+    const QString tracks = value(QStringLiteral("SELECT count(*) FROM library"));
+
+    m_rev = 9;
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_TRUE(m_question.contains(QStringLiteral("1 file(s)"))) << m_question.toStdString();
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("1 file(s) moved like on the box")))
+            << m_summary.toStdString();
+    EXPECT_FALSE(QFile::exists(m_pathA));
+    EXPECT_EQ(kOldAudio, boxsync::audioHash(m_newPath));
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    EXPECT_EQ(tracks, value(QStringLiteral("SELECT count(*) FROM library")));
+    expectHisWork();
+    EXPECT_EQ(9, savedLastRev());
+
+    // Next time: no question, and it doesn't count as a new song with a new BPM or new tags.
+    syncAndAnswer(QString());
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/edits")));
+    boxsync::LaptopFileMap files;
+    ASSERT_TRUE(boxsync::readLaptopFiles(settingsPath(), &files));
+    EXPECT_TRUE(files.contains(QStringLiteral("stems/NUO/a2.mp3")));
+    EXPECT_FALSE(files.contains(QStringLiteral("2026/a.mp3")));
+}
+
+// Andy: no = asked again next time. Until then the song works as before.
+TEST_F(BoxSyncMovedFlowTest, NoLeavesTheFileAndAsksAgain) {
+    FakeBox box(handler());
+    writeConfig(box);
+    m_boxComment = QStringLiteral("Box!");
+    syncAndAnswer(QStringLiteral("Load"), false);
+    EXPECT_TRUE(QFile::exists(m_pathA));
+    EXPECT_FALSE(QFile::exists(m_newPath));
+    EXPECT_EQ(placed(m_pathA), locationOf(m_id));
+    // its tags arrive, and it is neither loaded from the box nor offered as a new song
+    EXPECT_EQ(QStringLiteral("Box!"), trackCollectionManager()->getTrackById(m_id)->getComment());
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+    EXPECT_TRUE(m_askedForUpload.contains("2026/b.mp3"));
+    EXPECT_FALSE(m_askedForUpload.contains("2026/a.mp3"));
+    EXPECT_EQ(8, savedLastRev());
+
+    syncAndAnswer(QStringLiteral("Not now"));
+    EXPECT_FALSE(m_question.isEmpty());
+    EXPECT_TRUE(QFile::exists(m_pathA));
+
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_FALSE(m_question.isEmpty());
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    expectHisWork();
+}
+
+// The box writes tags into its MP3s, so the size differs: the audio decides.
+TEST_F(BoxSyncMovedFlowTest, OnlyTheSameSongIsMoved) {
+    FakeBox box(handler());
+    writeConfig(box);
+    m_boxFile[QStringLiteral("size")] = 12345;
+    m_boxFile[QStringLiteral("audio_hash")] = QString::fromLatin1(kNewAudio);
+    syncAndAnswer(QStringLiteral("Load")); // another song that had this path once
+    EXPECT_TRUE(m_question.isEmpty());
+    EXPECT_TRUE(QFile::exists(m_pathA));
+    EXPECT_TRUE(box.paths().contains(QStringLiteral("/api/file/70"))); // a new song
+
+    m_boxFile[QStringLiteral("audio_hash")] = QString::fromLatin1(kOldAudio);
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_FALSE(m_question.isEmpty());
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+}
+
+// A song in use would write its old place back: next time.
+TEST_F(BoxSyncMovedFlowTest, SongInUseIsMovedNextTime) {
+    FakeBox box(handler());
+    writeConfig(box);
+    TrackPointer pLoaded = trackCollectionManager()->getTrackById(m_id);
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("in use"))) << m_summary.toStdString();
+    EXPECT_TRUE(QFile::exists(m_pathA));
+    EXPECT_EQ(8, savedLastRev());
+    pLoaded.reset();
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    expectHisWork();
+}
+
+// Mixxx was closed after the file was moved and before the library knew it.
+TEST_F(BoxSyncMovedFlowTest, HalfFinishedMoveIsFinished) {
+    ASSERT_TRUE(QDir().mkpath(QFileInfo(m_newPath).absolutePath()));
+    ASSERT_TRUE(QFile::rename(m_pathA, m_newPath));
+    FakeBox box(handler());
+    writeConfig(box);
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    EXPECT_EQ(QStringLiteral("2"), value(QStringLiteral("SELECT count(*) FROM library")));
+    expectHisWork();
+}
+
+// Never over a file, and a lost track with the new path keeps its play history.
+TEST_F(BoxSyncMovedFlowTest, WhatIsAtTheNewPlaceIsKept) {
+    ASSERT_TRUE(QDir().mkpath(QFileInfo(m_newPath).absolutePath()));
+    ASSERT_TRUE(QFile::copy(m_pathB, m_newPath));
+    FakeBox box(handler());
+    writeConfig(box);
+    TrackPointer pOther = getOrAddTrackByLocation(m_newPath);
+    ASSERT_TRUE(pOther);
+    const TrackId other = pOther->getId();
+    pOther.reset();
+    ASSERT_TRUE(internalCollection()->getPlaylistDAO().appendTrackToPlaylist(other, m_history));
+    m_boxComment = QStringLiteral("Box!");
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_TRUE(m_question.isEmpty());
+    EXPECT_TRUE(m_summary.contains(QStringLiteral("left alone: Artist A - Title A")))
+            << m_summary.toStdString();
+    EXPECT_TRUE(QFile::exists(m_pathA));
+    EXPECT_EQ(placed(m_pathA), locationOf(m_id));
+
+    ASSERT_TRUE(QFile::remove(m_newPath)); // now only its track is left, hidden
+    value(QStringLiteral("UPDATE library SET mixxx_deleted = 1 WHERE id = %1").arg(other.toString()));
+    m_rev = 10;
+    m_boxFile[QStringLiteral("rev")] = 10;
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_FALSE(m_question.isEmpty());
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    EXPECT_TRUE(locationOf(other).startsWith(m_pathA + QChar('|')));
+    EXPECT_TRUE(locationOf(other).endsWith(QStringLiteral("|1")));
+    EXPECT_TRUE(internalCollection()->getPlaylistDAO().isTrackInPlaylist(other, m_history));
+    expectHisWork();
+}
+
+// An edit the box hasn't taken yet goes along with the file.
+TEST_F(BoxSyncMovedFlowTest, WaitingEditGoesAlong) {
+    writeOutbox();
+    FakeBox box(handler());
+    writeConfig(box);
+    m_boxComment = QStringLiteral("Box!");
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    const auto outbox = te::readOutbox(settingsPath());
+    ASSERT_EQ(2, outbox.size());
+    EXPECT_EQ(m_newPath, outbox[0].value(QStringLiteral("location")).toString());
+    EXPECT_EQ(QStringLiteral("stems/NUO/a2.mp3"),
+            outbox[0].value(QStringLiteral("relpath")).toString());
+    EXPECT_EQ(m_pathB, outbox[1].value(QStringLiteral("location")).toString());
+    // and the box doesn't cover it
+    EXPECT_EQ(QStringLiteral("Fusion!"),
+            trackCollectionManager()->getTrackById(m_id)->getComment());
+}
+
+// A stem that is only on the external drive stays where it is, and isn't loaded again.
+TEST_F(BoxSyncDriveStemTest, StemMovedOnTheBoxStaysOnTheDrive) {
+    FakeBox box([this](const Request& r) -> QPair<int, QJsonObject> {
+        auto [status, json] = answer(r);
+        if (r.path == QStringLiteral("/api/changes")) {
+            QJsonObject song = json.value(QStringLiteral("songs")).toArray().at(0).toObject();
+            QJsonObject file = song.value(QStringLiteral("files")).toArray().at(0).toObject();
+            file[QStringLiteral("relpath")] = QStringLiteral("NUO/a.stem.m4a");
+            file[QStringLiteral("old_paths")] = QJsonArray{"2026/a.stem.m4a"};
+            song[QStringLiteral("files")] = QJsonArray{file};
+            json[QStringLiteral("songs")] = QJsonArray{song};
+        }
+        return {status, json};
+    });
+    writeConfig(box);
+    const QString question = sync();
+    EXPECT_TRUE(question.contains(QStringLiteral("0 file(s)"))) << question.toStdString();
+    EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
+    EXPECT_TRUE(QFile::exists(m_onDrive));
+    EXPECT_EQ(QStringLiteral("Box!"), m_pStem->getComment());
 }

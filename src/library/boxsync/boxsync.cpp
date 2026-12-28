@@ -47,6 +47,7 @@
 #include "library/stempairfollower.h"
 #include "library/library_prefs.h"
 #include "library/queryutil.h"
+#include "library/relocatedtrack.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
 #include "library/trackcollectionmanager.h"
@@ -54,6 +55,7 @@
 #include "sources/metadatasourcetaglib.h"
 #include "track/keyutils.h"
 #include "track/bargrid.h"
+#include "track/globaltrackcache.h"
 #include "track/track.h"
 #include "track/trackmetadata.h"
 #include "track/trackref.h"
@@ -67,6 +69,7 @@ constexpr int kConnectTimeoutMs = 3000;   // per URL, tried once at startup
 constexpr int kStallTimeoutMs = 30000;    // no bytes for this long → abort
 constexpr int kPageSize = 2000;
 constexpr int kApplyBatch = 40;           // songs per event-loop tick (keeps the UI alive)
+constexpr int kMoveBatch = 20;            // the same for files moved on the box
 constexpr int kMarkerBatch = 20;          // the same for suggested markers (loads and saves each song)
 constexpr int kPushBatch = 100;           // CP153: edits per POST /api/edits (box max 500)
 constexpr int kPushTimeoutMs = 120000;    // CP153: the box writes + proves MP3s per edit
@@ -875,6 +878,14 @@ void BoxSync::start() {
     m_downloadsStopped = false;
     m_notLoadedPaths.clear();
     m_nothingFromBox = false;
+    m_moves.clear();
+    m_oldPlaces.clear();
+    m_movesAtBothPlaces.clear();
+    m_moveIndex = 0;
+    m_moved = 0;
+    m_movesLater = 0;
+    m_failedMoves = 0;
+    m_movesInUse.clear();
     m_replaces.clear();
     m_replaceIndex = 0;
     m_replaced = 0;
@@ -1897,7 +1908,7 @@ void BoxSync::fetchControllerInfo() {
         if (pReply->error() != QNetworkReply::NoError || status != 200) {
             // older box server (404) or a hiccup: no controller offer this time
             kLogger.info() << "controller info not available:" << status << pReply->errorString();
-            planPull();
+            findMovedFiles();
             return;
         }
         const QJsonObject obj = QJsonDocument::fromJson(pReply->readAll()).object();
@@ -1920,7 +1931,7 @@ void BoxSync::fetchControllerInfo() {
         }
         if (m_controllerBoxVersion <= 0 || scriptName.isEmpty()) {
             m_controllerFiles.clear();
-            planPull();
+            findMovedFiles();
             return;
         }
         QFile local(QDir(userMappingsPath(m_pConfig)).filePath(scriptName));
@@ -1931,8 +1942,126 @@ void BoxSync::fetchControllerInfo() {
         m_controllerOffer = m_controllerLocalVersion < m_controllerBoxVersion;
         kLogger.info() << "controller: box v" << m_controllerBoxVersion << "this computer v"
                        << m_controllerLocalVersion << (m_controllerOffer ? "→ offered" : "");
-        planPull();
+        findMovedFiles();
     });
+}
+
+// ---------- CP239 files that were moved on the box ----------
+
+void BoxSync::findMovedFiles() {
+    refreshDriveStems();
+    const QList<boxsync::MovedFile> candidates = boxsync::movedCandidates(
+            m_pTrackCollectionManager->internalCollection()->database(),
+            m_songs,
+            m_libraryRoot,
+            &m_movesAtBothPlaces);
+    // A stem that is only on the external drive stays where it is there. It still is this
+    // file: not loaded again, its tags are kept up to date.
+    for (const QJsonObject& song : std::as_const(m_songs)) {
+        const auto files = song.value(QStringLiteral("files")).toArray();
+        for (const auto& value : files) {
+            const QJsonObject file = value.toObject();
+            const QString newPath = boxsync::localPathInside(
+                    m_libraryRoot, file.value(QStringLiteral("relpath")).toString());
+            const auto oldRelpaths = file.value(QStringLiteral("old_paths")).toArray();
+            for (const auto& oldRelpath : oldRelpaths) {
+                const QString oldPath =
+                        boxsync::localPathInside(m_libraryRoot, oldRelpath.toString());
+                if (!newPath.isEmpty() && !isHere(newPath) &&
+                        m_driveStems.contains(mixxx::drivestems::pathKey(oldPath))) {
+                    m_oldPlaces.insert(mixxx::drivestems::pathKey(newPath), oldPath);
+                }
+            }
+        }
+    }
+    if (candidates.isEmpty()) {
+        planPull();
+        return;
+    }
+    setState(State::Fetching, tr("Comparing files that were moved on the box…"));
+    auto* pWatcher = new QFutureWatcher<QList<boxsync::MovedFile>>(this);
+    connect(pWatcher,
+            &QFutureWatcher<QList<boxsync::MovedFile>>::finished,
+            this,
+            [this, pWatcher] {
+                pWatcher->deleteLater();
+                m_moves = pWatcher->result();
+                for (const auto& file : std::as_const(m_moves)) {
+                    m_oldPlaces.insert(mixxx::drivestems::pathKey(file.newPath), file.oldPath);
+                }
+                planPull();
+            });
+    pWatcher->setFuture(QtConcurrent::run([candidates] {
+        return boxsync::sameFileHere(candidates);
+    }));
+}
+
+QString BoxSync::placeOf(const QString& localPath) const {
+    const QString place =
+            m_oldPlaces.value(mixxx::drivestems::pathKey(localPath), localPath);
+    return isHere(place) ? place : QString();
+}
+
+void BoxSync::leaveMoveForNextSync(const boxsync::MovedFile& file) {
+    ++m_movesLater;
+    m_minFailedRev = std::min(m_minFailedRev, file.rev);
+}
+
+void BoxSync::moveBatch() {
+    auto* pCollection = m_pTrackCollectionManager->internalCollection();
+    const QSqlDatabase db = pCollection->database();
+    // A track in use would write its old path back when it is saved.
+    const QSet<TrackId> tracksInUse = GlobalTrackCacheLocker().getCachedTrackIds();
+    const int end = std::min(m_moveIndex + kMoveBatch, static_cast<int>(m_moves.size()));
+    QList<boxsync::MovedFile> files;
+    QList<boxsync::MoveResult> results;
+    QList<RelocatedTrack> relocated;
+    for (; m_moveIndex < end; ++m_moveIndex) {
+        const boxsync::MovedFile& file = m_moves.at(m_moveIndex);
+        if (isOnADeck(file.oldPath) || tracksInUse.contains(boxsync::trackAt(db, file.oldPath))) {
+            m_movesInUse << file.name;
+            leaveMoveForNextSync(file);
+            continue;
+        }
+        const boxsync::MoveResult result = boxsync::moveFile(db, file);
+        if (!result.moved) {
+            kLogger.warning() << "not moved:" << file.oldPath << result.problem;
+            ++m_failedMoves;
+            leaveMoveForNextSync(file);
+            continue;
+        }
+        kLogger.info() << "moved like on the box:" << file.oldPath << "->" << file.newPath;
+        ++m_moved;
+        m_oldPlaces.remove(mixxx::drivestems::pathKey(file.newPath));
+        if (const auto it = m_declinedVersions.constFind(file.oldRelpath);
+                it != m_declinedVersions.constEnd()) {
+            const QString version = it.value();
+            m_declinedVersions.erase(it);
+            m_declinedVersions.insert(file.newRelpath, version);
+        }
+        if (result.trackId.isValid()) {
+            relocated.append(RelocatedTrack(
+                    TrackRef::fromFilePath(result.oldLocation, result.trackId),
+                    TrackRef::fromFilePath(result.newLocation)));
+        }
+        files.append(file);
+        results.append(result);
+    }
+    if (!boxsync::moveRememberedPaths(m_pConfig->getSettingsPath(), files, results)) {
+        kLogger.warning() << "could not save the new paths in the sync files";
+    }
+    if (!relocated.isEmpty()) {
+        pCollection->getTrackDAO().slotDatabaseTracksRelocated(relocated);
+    }
+    updateUi();
+    if (m_moveIndex < m_moves.size()) {
+        QTimer::singleShot(0, this, &BoxSync::moveBatch);
+        return;
+    }
+    if (m_moved > 0) {
+        emit outboxChanged(); // the Unsynced list goes by path
+    }
+    loadFromBox();
 }
 
 void BoxSync::planPull() {
@@ -1956,6 +2085,7 @@ void BoxSync::planPull() {
         const qint64 songRev = song.value(QStringLiteral("rev")).toInteger();
         bool hasLocal = false;
         bool replaced = false; // CP232: has a question of its own (startReplaceCheck)
+        bool moved = false;    // CP239: has a tick box of its own
         QString firstLocalPath;
         const auto files = song.value(QStringLiteral("files")).toArray();
         for (const auto& fileValue : files) {
@@ -1971,7 +2101,13 @@ void BoxSync::planPull() {
                 continue;
             }
             boxsync::recoverOldFile(localPath); // CP232: a swap Mixxx never finished
-            if (isHere(localPath)) {
+            if (m_oldPlaces.contains(mixxx::drivestems::pathKey(localPath))) {
+                hasLocal = true;
+                moved = true;
+                if (firstLocalPath.isEmpty()) {
+                    firstLocalPath = localPath;
+                }
+            } else if (isHere(localPath)) {
                 hasLocal = true;
                 replaced = replaced ||
                         !file.value(QStringLiteral("old_hashes")).toArray().isEmpty();
@@ -2005,8 +2141,8 @@ void BoxSync::planPull() {
             ++m_echoSongs;
             continue;
         }
-        if (replaced && !boxTagsWouldChangeLocal(song)) {
-            continue; // only its audio changed, no tags to load
+        if ((replaced || moved) && !boxTagsWouldChangeLocal(song)) {
+            continue; // only its audio or its place changed, no tags to load
         }
         ++m_pullTagSongs;
         m_pullTagNames << boxSongName(song, firstLocalPath);
@@ -2014,7 +2150,8 @@ void BoxSync::planPull() {
     if (m_echoSongs > 0) {
         kLogger.info() << m_echoSongs << "own edit(s) came back from the box, not offered";
     }
-    if (m_pullTagSongs == 0 && m_downloads.isEmpty() && !m_controllerOffer) {
+    if (m_pullTagSongs == 0 && m_downloads.isEmpty() && m_moves.isEmpty() &&
+            !m_controllerOffer) {
         startReplaceCheck(); // nothing new on the box (or only our own edits): no question
         return;
     }
@@ -2034,7 +2171,7 @@ void BoxSync::planPull() {
         message = tr("This computer → box: %n tag edit(s) sent.", "", m_push.confirmed.size()) +
                 QChar('\n');
     }
-    message += (m_pullTagSongs == 0 && m_downloads.isEmpty())
+    message += (m_pullTagSongs == 0 && m_downloads.isEmpty() && m_moves.isEmpty())
             ? tr("Box → this computer: a new controller version is on the box.")
             : tr("Box → this computer: the box has changes made elsewhere. What should be "
                  "loaded now?");
@@ -2058,6 +2195,12 @@ void BoxSync::planPull() {
     // (was unticked since CP153).
     m_pPullFilesCheck->setChecked(true);
     m_pPullFilesCheck->setEnabled(!m_downloads.isEmpty());
+    m_pPullMovesCheck->setText(
+            tr("Moved on the box: %n file(s), move them here too (cues, playlists and play "
+               "history stay)",
+                    "",
+                    m_moves.size()));
+    m_pPullMovesCheck->setChecked(true);
     {
         // CP201: the names behind the two counts, shown with "Show songs".
         QStringList lines;
@@ -2080,12 +2223,28 @@ void BoxSync::planPull() {
                 lines << QStringLiteral("  ") + name;
             }
         }
+        if (!m_moves.isEmpty()) {
+            QStringList names;
+            for (const auto& file : std::as_const(m_moves)) {
+                names << QStringLiteral("%1   (%2 → %3)")
+                                 .arg(file.name, file.oldRelpath, file.newRelpath);
+            }
+            names.sort(Qt::CaseInsensitive);
+            if (!lines.isEmpty()) {
+                lines << QString();
+            }
+            lines << tr("Moved on the box (%n file(s)):", "", names.size());
+            for (const QString& name : std::as_const(names)) {
+                lines << QStringLiteral("  ") + name;
+            }
+        }
         m_pSongsList->setPlainText(lines.join(QChar('\n')));
         m_pSongsList->setVisible(false);
         m_pSongsButton->setText(tr("Show songs"));
     }
     kLogger.info() << "pull question:" << m_pullTagSongs << "songs with tags,"
-                   << m_downloads.size() << "downloads," << totalBytes << "bytes";
+                   << m_downloads.size() << "downloads," << totalBytes << "bytes,"
+                   << m_moves.size() << "moved files";
     setState(State::AwaitingPullChoice, message);
     showDialog();
 }
@@ -2121,9 +2280,9 @@ bool BoxSync::boxTagsWouldChangeLocal(const QJsonObject& song) {
         if (file.value(QStringLiteral("missing")).toInt() != 0) {
             continue;
         }
-        const QString localPath = boxsync::localPathInside(
-                m_libraryRoot, file.value(QStringLiteral("relpath")).toString());
-        if (localPath.isEmpty() || !isHere(localPath) ||
+        const QString localPath = placeOf(boxsync::localPathInside(
+                m_libraryRoot, file.value(QStringLiteral("relpath")).toString()));
+        if (localPath.isEmpty() ||
                 m_pendingEditPaths.contains(pendingKey(localPath))) {
             continue; // applySongToLocalFile() leaves these alone as well
         }
@@ -2181,10 +2340,9 @@ void BoxSync::applyBatch() {
             if (file.value(QStringLiteral("missing")).toInt() != 0) {
                 continue;
             }
-            const QString localPath = boxsync::localPathInside(
-                    m_libraryRoot, file.value(QStringLiteral("relpath")).toString());
-            if (!localPath.isEmpty() && isHere(localPath) &&
-                    applySongToLocalFile(song, localPath)) {
+            const QString localPath = placeOf(boxsync::localPathInside(
+                    m_libraryRoot, file.value(QStringLiteral("relpath")).toString()));
+            if (!localPath.isEmpty() && applySongToLocalFile(song, localPath)) {
                 ++m_updatedTracks;
             }
         }
@@ -2224,17 +2382,15 @@ void BoxSync::acceptDownloads() {
             }
             m_downloads.clear();
         }
-        if (m_pullTags) {
-            setState(State::Applying, tr("Applying tags…"));
-            QTimer::singleShot(0, this, &BoxSync::applyBatch);
-        } else if (!m_downloads.isEmpty()) {
-            m_pullDeclined = true; // tags: asked again next sync (last_rev stays)
-            setState(State::Downloading, tr("Downloading new songs…"));
-            downloadNext();
-        } else {
-            m_pullDeclined = true;
-            startReplaceCheck();
+        if (!m_moves.isEmpty() && m_pPullMovesCheck && m_pPullMovesCheck->isChecked()) {
+            setState(State::Moving, tr("Moving files like on the box…"));
+            QTimer::singleShot(0, this, &BoxSync::moveBatch);
+            return;
         }
+        for (const auto& file : std::as_const(m_moves)) {
+            leaveMoveForNextSync(file);
+        }
+        loadFromBox();
         return;
     }
     if (m_state == State::AwaitingReplaceChoice) {
@@ -2255,6 +2411,20 @@ void BoxSync::acceptDownloads() {
     downloadNext();
 }
 
+void BoxSync::loadFromBox() {
+    if (m_pullTags) {
+        setState(State::Applying, tr("Applying tags…"));
+        QTimer::singleShot(0, this, &BoxSync::applyBatch);
+    } else if (!m_downloads.isEmpty()) {
+        m_pullDeclined = true; // tags: asked again next sync (last_rev stays)
+        setState(State::Downloading, tr("Downloading new songs…"));
+        downloadNext();
+    } else {
+        m_pullDeclined = true;
+        startReplaceCheck();
+    }
+}
+
 void BoxSync::onSecondaryButton() {
     if (m_state == State::AwaitingPullChoice) {
         // "Not now": nothing from the box this time - tags and songs asked again next sync.
@@ -2262,6 +2432,9 @@ void BoxSync::onSecondaryButton() {
         m_nothingFromBox = true;     // CP232: replaced songs are asked again as well
         m_pullTags = false;
         m_pullDeclined = true;
+        for (const auto& file : std::as_const(m_moves)) {
+            leaveMoveForNextSync(file);
+        }
         m_declinedDownloads = static_cast<int>(m_downloads.size());
         for (const auto& dl : std::as_const(m_downloads)) {
             leaveForNextSync(dl);
@@ -2612,6 +2785,10 @@ void BoxSync::startUploadCheck() {
     QJsonArray files;
     QHash<QString, qint64> sizes;
     const QString rootPrefix = m_libraryRoot + QChar('/');
+    QSet<QString> oldPlaces; // CP239: not moved this time
+    for (const QString& path : std::as_const(m_oldPlaces)) {
+        oldPlaces.insert(mixxx::drivestems::pathKey(path));
+    }
     QDirIterator it(m_libraryRoot, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         it.next();
@@ -2622,6 +2799,9 @@ void BoxSync::startUploadCheck() {
         const QString path = QDir::fromNativeSeparators(info.absoluteFilePath());
         if (!path.startsWith(rootPrefix, Qt::CaseInsensitive)) {
             continue;
+        }
+        if (oldPlaces.contains(mixxx::drivestems::pathKey(path))) {
+            continue; // the box has it at its new place
         }
         const QString relpath = path.mid(rootPrefix.size());
         if (relpath.startsWith('.') || relpath.contains(QStringLiteral("/."))) {
@@ -3230,7 +3410,8 @@ void BoxSync::finish() {
     // Failed downloads: resume just before the oldest affected song next time,
     // so it gets re-sent (re-applying tags is a no-op).
     qint64 newRev = (m_failedDownloads > 0 || m_declinedDownloads > 0 || m_failedReplaces > 0 ||
-                            m_replacesLater > 0 || !m_replacesOnDeck.isEmpty())
+                            m_replacesLater > 0 || !m_replacesOnDeck.isEmpty() ||
+                            m_movesLater > 0)
             ? m_minFailedRev - 1
             : m_serverRev;
     if (m_pullDeclined) {
@@ -3374,6 +3555,26 @@ void BoxSync::finish() {
     if (m_declinedDownloads > 0) {
         fromBox << tr("%n new song(s) not downloaded, offered again next sync", "", m_declinedDownloads);
     }
+    // CP239: files moved on the box.
+    if (m_moved > 0) {
+        fromBox << tr("%n file(s) moved like on the box", "", m_moved);
+    }
+    if (m_movesLater > 0) {
+        fromBox << tr("%n file(s) moved on the box, NOT moved here, offered again next sync",
+                "",
+                m_movesLater);
+    }
+    if (m_failedMoves > 0) {
+        fromBox << tr("%n of them could not be moved, they are where they were", "", m_failedMoves);
+    }
+    if (!m_movesInUse.isEmpty()) {
+        fromBox << tr("in use, so not moved (e.g. on a deck): %1")
+                           .arg(m_movesInUse.join(QStringLiteral(", ")));
+    }
+    if (!m_movesAtBothPlaces.isEmpty()) {
+        fromBox << tr("moved on the box, but here at the old AND the new place, left alone: %1")
+                           .arg(m_movesAtBothPlaces.join(QStringLiteral(", ")));
+    }
     // CP232: songs replaced on the box.
     if (m_replaced > 0) {
         fromBox << tr("%n song(s) replaced with the box version", "", m_replaced);
@@ -3493,7 +3694,8 @@ void BoxSync::finish() {
             m_incoming.delivered.isEmpty() && m_incomingProblem.isEmpty() &&
             m_controllerResult.isEmpty() && m_replaced == 0 && m_replacesKept == 0 &&
             m_replacesLater == 0 && m_failedReplaces == 0 && m_replacesOnDeck.isEmpty() &&
-            m_replacesOtherRate.isEmpty();
+            m_replacesOtherRate.isEmpty() && m_moved == 0 && m_movesLater == 0 &&
+            m_movesAtBothPlaces.isEmpty();
     const bool quiet = m_quiet;
     m_quiet = false;
     if (nothingChanged && quiet) {
@@ -3552,6 +3754,7 @@ void BoxSync::ensureDialog() {
     m_pKeepButton->setVisible(false);
     m_pPullTagsCheck = new QCheckBox(pDialog);
     m_pPullFilesCheck = new QCheckBox(pDialog);
+    m_pPullMovesCheck = new QCheckBox(pDialog);
     m_pControllerCheck = new QCheckBox(pDialog);
     m_pSummaryDetailLabel = new QLabel(pDialog);
     m_pSummaryDetailLabel->setWordWrap(true);
@@ -3585,6 +3788,7 @@ void BoxSync::ensureDialog() {
     pLayout->addWidget(m_pStatusLabel);
     pLayout->addWidget(m_pPullTagsCheck);
     pLayout->addWidget(m_pPullFilesCheck);
+    pLayout->addWidget(m_pPullMovesCheck);
     auto* pSongsRow = new QHBoxLayout;
     pSongsRow->addWidget(m_pSongsButton);
     pSongsRow->addStretch();
@@ -3658,7 +3862,7 @@ void BoxSync::updateSummaryDetail() {
 
 void BoxSync::updateUi() {
     const bool busy = m_state == State::Connecting || m_state == State::Pushing ||
-            m_state == State::Fetching ||
+            m_state == State::Fetching || m_state == State::Moving ||
             m_state == State::Applying || m_state == State::Downloading ||
             m_state == State::CheckingReplaced || m_state == State::Replacing ||
             m_state == State::CheckingUploads || m_state == State::Uploading ||
@@ -3669,6 +3873,8 @@ void BoxSync::updateUi() {
     int percent = -1;
     if (m_state == State::Applying && !m_songs.isEmpty()) {
         percent = static_cast<int>(100LL * m_applyIndex / m_songs.size());
+    } else if (m_state == State::Moving && !m_moves.isEmpty()) {
+        percent = static_cast<int>(100LL * m_moveIndex / m_moves.size());
     } else if (m_state == State::Downloading && !m_downloads.isEmpty()) {
         percent = static_cast<int>(100LL * m_downloadIndex / m_downloads.size());
     } else if (m_state == State::Replacing && !m_replaces.isEmpty()) {
@@ -3687,6 +3893,8 @@ void BoxSync::updateUi() {
         m_pProgress->setVisible(busy || m_state == State::Done);
         if (m_state == State::Applying) {
             m_pDetailLabel->setText(tr("Song %1 of %2").arg(m_applyIndex).arg(m_songs.size()));
+        } else if (m_state == State::Moving) {
+            m_pDetailLabel->setText(tr("File %1 of %2").arg(m_moveIndex).arg(m_moves.size()));
         } else if (!busy && m_state != State::AwaitingUploadConsent) {
             m_pDetailLabel->clear(); // (upload question: the label lists the files)
         }
@@ -3710,8 +3918,10 @@ void BoxSync::updateUi() {
                 (m_pullTagSongs > 0 || !m_downloads.isEmpty());
         m_pPullTagsCheck->setVisible(pullRows);
         m_pPullFilesCheck->setVisible(pullRows);
-        m_pSongsButton->setVisible(pullRows || askReplace);
-        if (!pullRows && !askReplace) {
+        const bool movesRow = m_state == State::AwaitingPullChoice && !m_moves.isEmpty();
+        m_pPullMovesCheck->setVisible(movesRow);
+        m_pSongsButton->setVisible(pullRows || movesRow || askReplace);
+        if (!pullRows && !movesRow && !askReplace) {
             m_pSongsList->setVisible(false);
         }
         m_pControllerCheck->setVisible(m_state == State::AwaitingPullChoice && m_controllerOffer);
@@ -3754,6 +3964,7 @@ void BoxSync::updateUi() {
         case State::BackingUp:
             title = tr("Box: backing up the database…");
             break;
+        case State::Moving:
         case State::Applying:
         case State::Downloading:
         case State::Replacing:

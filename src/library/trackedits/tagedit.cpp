@@ -10,6 +10,8 @@
 #include <QUuid>
 #include <algorithm>
 
+#include "library/drivestems.h"
+
 namespace mixxx::trackedits {
 
 namespace {
@@ -462,6 +464,40 @@ int archiveConfirmed(const QString& settingsPath,
         return -1;
     }
     return static_cast<int>(archived.size());
+}
+
+bool moveOutboxPaths(const QString& settingsPath, const QHash<QString, NewPlace>& newPlaces) {
+    QFile file(outboxFilePath(settingsPath));
+    if (newPlaces.isEmpty() || !file.exists()) {
+        return true;
+    }
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QByteArray lines;
+    bool changed = false;
+    while (!file.atEnd()) {
+        QByteArray line = file.readLine().trimmed();
+        if (line.isEmpty()) {
+            continue;
+        }
+        QJsonObject entry = QJsonDocument::fromJson(line).object();
+        const auto it = newPlaces.constFind(mixxx::drivestems::pathKey(
+                entry.value(QStringLiteral("location")).toString()));
+        if (!entry.isEmpty() && it != newPlaces.constEnd()) {
+            entry[QStringLiteral("location")] = it.value().location;
+            entry[QStringLiteral("relpath")] = it.value().relpath;
+            line = QJsonDocument(entry).toJson(QJsonDocument::Compact);
+            changed = true;
+        }
+        lines += line + '\n';
+    }
+    file.close();
+    if (!changed) {
+        return true;
+    }
+    QSaveFile out(outboxFilePath(settingsPath));
+    return out.open(QIODevice::WriteOnly) && out.write(lines) == lines.size() && out.commit();
 }
 
 } // namespace mixxx::trackedits

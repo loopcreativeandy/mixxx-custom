@@ -13,6 +13,7 @@
 #include <functional>
 
 #include "library/boxsync/incoming.h"
+#include "library/boxsync/moved.h"
 #include "library/boxsync/replaced.h"
 #include "preferences/usersettings.h"
 #include "track/bargrid.h"
@@ -301,6 +302,7 @@ class BoxSync : public QObject {
         Connecting,
         Pushing,            // CP153: sending the outbox (Mixxx tag edits) to the box
         AwaitingPullChoice, // CP153: "load tags / new songs from the box?"
+        Moving,             // CP239: files that were moved on the box
         Fetching,
         Applying,
         AwaitingConsent, // tags done, new songs found — waiting for "Download"
@@ -374,6 +376,18 @@ class BoxSync : public QObject {
     void finishPush(const QString& error);
     /// Songs with an edit in the outbox right now (the pull leaves them alone).
     void refreshPendingEditPaths();
+    /// CP239 (Andy): files of the changed songs that are here at a place they had on the box
+    /// before (m_moves), then planPull().
+    void findMovedFiles();
+    /// Where the file of this box path is on this computer now: a file that was moved on the
+    /// box and not here yet is still at its old place. Empty = not here.
+    QString placeOf(const QString& localPath) const;
+    /// Some files per event-loop tick, then loadFromBox().
+    void moveBatch();
+    /// Not moved this time: offered again next sync.
+    void leaveMoveForNextSync(const boxsync::MovedFile& file);
+    /// What he ticked in the pull question, after the moves: tags, then new songs.
+    void loadFromBox();
     /// After the change list arrived: counts what a pull would do, then asks.
     void planPull();
     /// Lists the box's warnings and unconfirmed edits under the summary.
@@ -531,6 +545,14 @@ class BoxSync : public QObject {
     bool m_nothingFromBox = false; // "Not now" on the pull question
     boxsync::DeclinedVersions m_declinedVersions; // kept in boxsync_state.json
     QHash<QString, TrackId> m_driveStems; // CP237, see refreshDriveStems()
+    QList<boxsync::MovedFile> m_moves;     // CP239
+    QHash<QString, QString> m_oldPlaces;   // not moved yet: pathKey(box path) -> place here
+    QStringList m_movesAtBothPlaces;       // names
+    int m_moveIndex = 0;
+    int m_moved = 0;
+    int m_movesLater = 0;                  // all that are offered again
+    int m_failedMoves = 0;                 // of those
+    QStringList m_movesInUse;              // of those, names
     QList<boxsync::ReplacedSong> m_replaces;
     int m_replaceIndex = 0;
     int m_replaced = 0;
@@ -586,6 +608,7 @@ class BoxSync : public QObject {
     QPointer<QPushButton> m_pKeepButton; // CP232: "Keep mine"
     QPointer<QCheckBox> m_pPullTagsCheck;
     QPointer<QCheckBox> m_pPullFilesCheck;
+    QPointer<QCheckBox> m_pPullMovesCheck; // CP239: "Moved on the box"
     QPointer<QCheckBox> m_pControllerCheck; // CP196: "Install controller vNN + reload"
     QPointer<QLabel> m_pSummaryDetailLabel; // CP153: box warnings / unconfirmed edits after a sync
     QPointer<QPushButton> m_pSongsButton;   // CP201: "Show songs" on the pull question

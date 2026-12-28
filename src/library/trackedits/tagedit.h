@@ -118,4 +118,13 @@ int archiveConfirmed(const QString& settingsPath,
         const QHash<QString, QJsonObject>& confirmedResultsById,
         const QDateTime& now);
 
+struct NewPlace {
+    QString location;
+    QString relpath;
+};
+
+/// CP239: files that moved, by drivestems::pathKey(old location). Their waiting entries get
+/// the new place, everything else in the outbox stays byte for byte. False if not written.
+bool moveOutboxPaths(const QString& settingsPath, const QHash<QString, NewPlace>& newPlaces);
+
 } // namespace mixxx::trackedits
