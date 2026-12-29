@@ -163,9 +163,9 @@ TEST_F(LyricsStripTest, TooLittleRoomCutsAWordOffBeforeTheNextOne) {
     EXPECT_LT(layout.items[0].x + layout.items[0].width, layout.items[1].x);
     EXPECT_FLOAT_EQ(50.f, layout.items[1].width); // the pause after it has room
     // Zoomed far out: bands never lie on top of each other, no scraps of letters.
-    const auto far = at(4);
-    EXPECT_LT(far.bands[0].right, far.bands[1].left);
-    for (const auto& item : far.items) {
+    const auto zoomedOut = at(4);
+    EXPECT_LT(zoomedOut.bands[0].right, zoomedOut.bands[1].left);
+    for (const auto& item : zoomedOut.items) {
         EXPECT_GE(item.width, 4.f);
     }
 }
