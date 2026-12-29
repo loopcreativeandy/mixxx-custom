@@ -932,6 +932,16 @@ void Track::setWaveformSummary(ConstWaveformPointer pWaveform) {
     emit waveformSummaryUpdated();
 }
 
+LyricWordsPointer Track::getLyricWords() const {
+    const auto locked = lockMutex(&m_qMutex);
+    return m_pLyricWords;
+}
+
+void Track::setLyricWords(LyricWordsPointer pWords) {
+    const auto locked = lockMutex(&m_qMutex);
+    m_pLyricWords = std::move(pWords);
+}
+
 void Track::setMainCuePosition(mixxx::audio::FramePos position) {
     auto locked = lockMutex(&m_qMutex);
 

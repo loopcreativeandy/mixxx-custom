@@ -11,6 +11,7 @@
 #include "track/beats.h"
 #include "track/cue.h"
 #include "track/cueinfoimporter.h"
+#include "track/lyricwords.h"
 #ifdef __STEM__
 #include "track/steminfo.h"
 #include "track/steminfoimporter.h"
@@ -298,6 +299,10 @@ class Track : public QObject {
 
     ConstWaveformPointer getWaveformSummary() const;
     void setWaveformSummary(ConstWaveformPointer pWaveform);
+
+    /// andy-custom CP242: when each word is sung, nullptr = not known. Never stored.
+    LyricWordsPointer getLyricWords() const;
+    void setLyricWords(LyricWordsPointer pWords);
 
     /// Get the track's main cue point
     mixxx::audio::FramePos getMainCuePosition() const;
@@ -628,6 +633,7 @@ class Track : public QObject {
     // Visual waveform data
     ConstWaveformPointer m_waveform;
     ConstWaveformPointer m_waveformSummary;
+    LyricWordsPointer m_pLyricWords;
 
     mixxx::BeatsImporterPointer m_pBeatsImporterPending;
     std::unique_ptr<mixxx::CueInfoImporter> m_pCueInfoImporterPending;

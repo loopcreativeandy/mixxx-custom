@@ -51,6 +51,7 @@
 #include "library/stemoriginal.h"
 #include "library/trackset/similar/similarfeature.h"
 #include "library/lyrics/lyricsindex.h"
+#include "library/lyrics/lyricwordsloader.h"
 #include "library/trackset/lyrics/lyricsfeature.h"
 #include "library/trackset/unsynced/unsyncedfeature.h"
 #include "library/boxsync/boxsync.h"
@@ -255,6 +256,11 @@ Library::Library(
     m_pLyricsIndex->setTrackCollectionManager(m_pTrackCollectionManager);
     m_pLyricsFeature = new LyricsFeature(this, m_pConfig, m_pLyricsIndex.get());
     addFeature(m_pLyricsFeature);
+    // andy-custom CP242: the sung words at the waveform, from the same file.
+    connect(&PlayerInfo::instance(),
+            &PlayerInfo::trackChanged,
+            new LyricWordsLoader(m_pConfig, m_pTrackCollectionManager, this),
+            &LyricWordsLoader::slotTrackChanged);
 
     // andy-custom CP152: songs tagged in Mixxx (Ctrl+T) that the box hasn't confirmed.
     m_pUnsyncedFeature = new UnsyncedFeature(this, m_pConfig);

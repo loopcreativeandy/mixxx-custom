@@ -482,6 +482,11 @@ bool WaveformWidgetFactory::setConfig(UserSettingsPointer config) {
     setEqGhostWaveform(m_config->getValue(
             ConfigKey(kWaveformGroup, QStringLiteral("eq_ghost_waveform")),
             true));
+    setLyricsShown(m_config->getValue(
+            ConfigKey(kWaveformGroup, QStringLiteral("lyrics_shown")), true));
+    setLyricsTextSize(m_config->getValue(
+            ConfigKey(kWaveformGroup, QStringLiteral("lyrics_text_size")),
+            lyricsstrip::kDefaultTextSize));
 
     return true;
 }
@@ -1539,6 +1544,21 @@ void WaveformWidgetFactory::setEqGhostWaveform(bool value) {
                 value);
     }
     emit eqGhostWaveformChanged(value);
+}
+
+void WaveformWidgetFactory::setLyricsShown(bool value) {
+    m_lyricsShown = value;
+    if (m_config) {
+        m_config->setValue(ConfigKey(kWaveformGroup, QStringLiteral("lyrics_shown")), value);
+    }
+}
+
+void WaveformWidgetFactory::setLyricsTextSize(int value) {
+    m_lyricsTextSize = math_clamp(value, lyricsstrip::kMinTextSize, lyricsstrip::kMaxTextSize);
+    if (m_config) {
+        m_config->setValue(ConfigKey(kWaveformGroup, QStringLiteral("lyrics_text_size")),
+                m_lyricsTextSize);
+    }
 }
 
 void WaveformWidgetFactory::setStemSplitTracks(bool value) {

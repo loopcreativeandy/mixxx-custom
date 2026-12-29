@@ -175,6 +175,15 @@ DlgPrefWaveform::DlgPrefWaveform(
             &QCheckBox::clicked,
             this,
             &DlgPrefWaveform::slotSetEqGhostWaveform);
+    lyricsTextSizeSpinBox->setRange(lyricsstrip::kMinTextSize, lyricsstrip::kMaxTextSize);
+    connect(lyricsCheckBox,
+            &QCheckBox::toggled,
+            this,
+            &DlgPrefWaveform::slotSetLyricsShown);
+    connect(lyricsTextSizeSpinBox,
+            QOverload<int>::of(&QSpinBox::valueChanged),
+            this,
+            &DlgPrefWaveform::slotSetLyricsTextSize);
     connect(allVisualGain,
             QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this,
@@ -334,6 +343,8 @@ void DlgPrefWaveform::slotUpdate() {
     endOfTrackWarningTimeSlider->setValue(factory->getEndOfTrackWarningTime());
     synchronizeZoomCheckBox->setChecked(factory->isZoomSync());
     eqGhostWaveformCheckBox->setChecked(factory->isEqGhostWaveform());
+    lyricsCheckBox->setChecked(factory->isLyricsShown());
+    lyricsTextSizeSpinBox->setValue(factory->getLyricsTextSize());
     allVisualGain->setValue(factory->getVisualGain(BandIndex::AllBand));
     lowVisualGain->setValue(factory->getVisualGain(BandIndex::Low));
     midVisualGain->setValue(factory->getVisualGain(BandIndex::Mid));
@@ -433,6 +444,9 @@ void DlgPrefWaveform::slotResetToDefaults() {
     // factory by hand rather than relying on the signal.
     eqGhostWaveformCheckBox->setChecked(true);
     factory->setEqGhostWaveform(true);
+
+    lyricsCheckBox->setChecked(true);
+    lyricsTextSizeSpinBox->setValue(lyricsstrip::kDefaultTextSize);
 
     // RGB overview.
     waveformOverviewComboBox->setCurrentIndex(
@@ -697,6 +711,15 @@ void DlgPrefWaveform::slotSetDefaultZoom(int index) {
 
 void DlgPrefWaveform::slotSetZoomSynchronization(bool checked) {
     WaveformWidgetFactory::instance()->setZoomSync(checked);
+}
+
+void DlgPrefWaveform::slotSetLyricsShown(bool checked) {
+    WaveformWidgetFactory::instance()->setLyricsShown(checked);
+    lyricsTextSizeSpinBox->setEnabled(checked);
+}
+
+void DlgPrefWaveform::slotSetLyricsTextSize(int value) {
+    WaveformWidgetFactory::instance()->setLyricsTextSize(value);
 }
 
 void DlgPrefWaveform::slotSetEqGhostWaveform(bool checked) {

@@ -91,6 +91,10 @@ class LyricsIndex {
     /// Re-read the file on next use. Also happens by itself when the file changes.
     void invalidate();
 
+    /// Where lyrics.sqlite is (also for LyricWordsLoader); empty = no music folder.
+    static QString findFile(const UserSettingsPointer& pConfig,
+            TrackCollectionManager* pTrackCollectionManager);
+
     // --- Pure helpers, public for the tests.
 
     /// Lower-case ASCII words separated by single spaces: accents stripped, ß → ss,
@@ -120,7 +124,6 @@ class LyricsIndex {
     bool ensureLoaded();
     void ensureLibraryMapping();
     bool load(const QString& filePath);
-    QString findFile() const;
 
     const UserSettingsPointer m_pConfig;
     TrackCollectionManager* m_pTrackCollectionManager;

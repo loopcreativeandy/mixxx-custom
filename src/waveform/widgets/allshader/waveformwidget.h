@@ -11,6 +11,7 @@ namespace allshader {
 class WaveformWidget;
 class WaveformRenderMark;
 class WaveformRenderMarkRange;
+class WaveformRendererLyrics;
 }
 
 class allshader::WaveformWidget final : public ::WGLWidget,
@@ -68,6 +69,7 @@ class allshader::WaveformWidget final : public ::WGLWidget,
     WaveformWidgetType::Type m_type;
     std::unique_ptr<rendergraph::Engine> m_pEngine;
     rendergraph::OpacityNode* m_pOpacityNode;
+    WaveformRendererLyrics* m_pWaveformRendererLyrics;
     WaveformRenderMark* m_pWaveformRenderMark;
     WaveformRenderMarkRange* m_pWaveformRenderMarkRange;
     WaveformRenderMark* m_pWaveformRenderMarkSlip;

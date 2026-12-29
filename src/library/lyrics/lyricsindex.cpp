@@ -410,9 +410,11 @@ double LyricsIndex::scoreSong(const Song& song, const std::string& foldedQuery, 
 
 // ------------------------------------------------------------------ loading
 
-QString LyricsIndex::findFile() const {
-    return SidecarPathMatcher::findFile(m_pConfig,
-            m_pTrackCollectionManager,
+// static
+QString LyricsIndex::findFile(const UserSettingsPointer& pConfig,
+        TrackCollectionManager* pTrackCollectionManager) {
+    return SidecarPathMatcher::findFile(pConfig,
+            pTrackCollectionManager,
             kFileName,
             kConfigGroup,
             kConfigIndexPath);
@@ -498,7 +500,7 @@ bool LyricsIndex::ensureLoaded() {
         return m_loaded;
     }
     m_loadAttempted = true;
-    m_loaded = load(findFile());
+    m_loaded = load(findFile(m_pConfig, m_pTrackCollectionManager));
     return m_loaded;
 }
 

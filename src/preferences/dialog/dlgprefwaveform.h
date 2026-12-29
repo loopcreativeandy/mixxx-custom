@@ -49,6 +49,8 @@ class DlgPrefWaveform : public DlgPreferencePage, public Ui::DlgPrefWaveformDlg 
     void slotSetZoomSynchronization(bool checked);
     /// andy-custom CP84: dimmed backdrop of the un-EQ'd waveform.
     void slotSetEqGhostWaveform(bool checked);
+    void slotSetLyricsShown(bool checked);
+    void slotSetLyricsTextSize(int value);
     void slotSetVisualGainAll(double gain);
     void slotSetVisualGainLow(double gain);
     void slotSetVisualGainMid(double gain);

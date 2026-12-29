@@ -15,6 +15,7 @@
 #include "util/colorcomponents.h"
 #include "util/roundtopixel.h"
 #include "waveform/renderers/allshader/digitsrenderer.h"
+#include "waveform/renderers/lyricsstrip.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
 #include "waveform/waveformwidgetfactory.h"
 
@@ -292,9 +293,16 @@ void allshader::WaveformRenderMark::update() {
 
     auto roundToPixel = createFunctionRoundToPixel(devicePixelRatio);
 
+    const float markBreadth = static_cast<float>(slipActive
+                    ? m_waveformRenderer->getBreadth() / 2
+                    : m_waveformRenderer->getBreadth());
+    // The lyrics move with the playing waveform only, not with the slip one.
+    const float topInset = m_isSlipRenderer
+            ? 0.f
+            : lyricsstrip::topInset(*m_waveformRenderer, markBreadth);
     for (const auto& pMark : std::as_const(m_marks)) {
-        pMark->setBreadth(slipActive ? m_waveformRenderer->getBreadth() / 2
-                                     : m_waveformRenderer->getBreadth());
+        pMark->setBreadth(markBreadth);
+        pMark->setTopInset(topInset);
     }
 
     updatePlayPosMarkTexture(m_waveformRenderer->getContext());
@@ -436,7 +444,8 @@ void allshader::WaveformRenderMark::updateDigitsNodeForUntilMark(float x) {
     }
     const float ch = m_pDigitsRenderNode->height();
 
-    float y = m_untilMarkAlign == Qt::AlignTop ? 0.f
+    float y = m_untilMarkAlign == Qt::AlignTop
+            ? lyricsstrip::topInset(*m_waveformRenderer, m_waveformRenderer->getBreadth())
             : m_untilMarkAlign == Qt::AlignBottom
             ? m_waveformRenderer->getBreadth() - ch
             : m_waveformRenderer->getBreadth() / 2.f;

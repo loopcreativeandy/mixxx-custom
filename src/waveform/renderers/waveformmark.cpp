@@ -281,7 +281,8 @@ class MarkerGeometry {
             bool useIcon,
             Qt::Alignment align,
             float breadth,
-            int level) {
+            int level,
+            float topInset) {
         // If the label is 1 character long, and this character isn't a letter or a number,
         // we can assume it's a special symbol
         m_isSymbol = !useIcon && label.length() == 1 && !label[0].isLetterOrNumber();
@@ -374,7 +375,7 @@ class MarkerGeometry {
             m_labelRect.moveBottom(m_imageSize.height() - 0.5f -
                     level * increment);
         } else {
-            m_labelRect.moveTop(0.5f + level * increment);
+            m_labelRect.moveTop(0.5f + topInset + level * increment);
         }
     }
     QSize getImageSize(float devicePixelRatio) const {
@@ -462,7 +463,7 @@ QImage WaveformMark::generateImage(float devicePixelRatio) {
     const bool useIcon = m_iconPath != "";
 
     // Determine drawing geometries
-    const MarkerGeometry markerGeometry{label, useIcon, m_align, m_breadth, m_level};
+    const MarkerGeometry markerGeometry{label, useIcon, m_align, m_breadth, m_level, m_topInset};
 
     m_label.setAreaRect(markerGeometry.labelRect());
 

@@ -1469,6 +1469,7 @@ add_library(
   src/library/similarity/similarityindex.cpp
   src/library/sidecar/sidecarpathmatcher.cpp
   src/library/lyrics/lyricsindex.cpp
+  src/library/lyrics/lyricwordsloader.cpp
   src/library/trackset/similar/similarfeature.cpp
   src/library/trackset/similar/similartablemodel.cpp
   src/library/trackset/resultsettablemodel.cpp
@@ -1701,6 +1702,7 @@ add_library(
   src/waveform/overviewtype.cpp
   src/waveform/renderers/glwaveformrenderbackground.cpp
   src/waveform/renderers/glvsynctestrenderer.cpp
+  src/waveform/renderers/lyricsstrip.cpp
   src/waveform/renderers/waveformmark.cpp
   src/waveform/renderers/waveformmarkrange.cpp
   src/waveform/renderers/waveformmarkset.cpp
@@ -2027,6 +2029,7 @@ if(QOPENGL)
       src/waveform/renderers/allshader/waveformrendererslipmode.cpp
       src/waveform/renderers/allshader/waveformrendererfiltered.cpp
       src/waveform/renderers/allshader/waveformrendererhsv.cpp
+      src/waveform/renderers/allshader/waveformrendererlyrics.cpp
       src/waveform/renderers/allshader/waveformrendererpreroll.cpp
       src/waveform/renderers/allshader/waveformrendererrgb.cpp
       src/waveform/renderers/allshader/waveformrenderertextured.cpp
@@ -2840,6 +2843,7 @@ if(BUILD_TESTING)
     src/test/playermanagertest.cpp
     src/test/similarityindextest.cpp
     src/test/lyricsindextest.cpp
+    src/test/lyricwords_test.cpp
     src/test/similartablemodeltest.cpp
     src/test/stemsearchmodetest.cpp
     src/test/stemswaptest.cpp
