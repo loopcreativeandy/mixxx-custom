@@ -1196,19 +1196,27 @@ void BoxSync::onPlacesCompared(const boxsync::PlacesAnswer& answer,
         }
         // Until the box has moved it this is where the box's file is here: not loaded
         // again, not offered as an upload, its tags arrive.
-        m_oldPlaces.insert(mixxx::drivestems::pathKey(boxPath), path);
+        if (boxPath != path) { // (the same: he has put it back)
+            m_oldPlaces.insert(mixxx::drivestems::pathKey(boxPath), path);
+        }
         places.append(place);
     }
-    const QSet<TrackId> tracksInUse = GlobalTrackCacheLocker().getCachedTrackIds();
     auto* pCollection = m_pTrackCollectionManager->internalCollection();
-    const QList<RelocatedTrack> relocated = boxsync::followMovesHere(pCollection->database(),
-            m_pConfig->getSettingsPath(),
-            m_libraryRoot,
-            places,
-            [&tracksInUse](TrackId id) { return tracksInUse.contains(id); });
-    if (!relocated.isEmpty()) {
-        pCollection->getTrackDAO().slotDatabaseTracksRelocated(relocated);
+    for (const boxsync::PlaceHere& place : std::as_const(places)) {
+        // What he did on the track at the new place counts, saved or not.
+        const TrackId id = boxsync::trackAt(pCollection->database(),
+                boxsync::localPathInside(m_libraryRoot, place.relpath));
+        const TrackPointer pTrack =
+                id.isValid() ? GlobalTrackCacheLocker().lookupTrackById(id) : TrackPointer();
+        if (pTrack && pTrack->isDirty()) {
+            m_pTrackCollectionManager->saveTrack(pTrack);
+        }
     }
+    boxsync::tracksMoved(&pCollection->getTrackDAO(),
+            boxsync::followMovesHere(pCollection->database(),
+                    m_pConfig->getSettingsPath(),
+                    m_libraryRoot,
+                    places));
     if (!places.isEmpty()) {
         refreshPendingEditPaths();
         emit outboxChanged(); // the Unsynced list goes by path
@@ -1948,6 +1956,15 @@ void BoxSync::placeMarkersOn(
             }
         }
     }
+    // The song first: a marker that counts as placed is never offered again, and until the
+    // song is let go (its stem may be measured first) a crash would lose it.
+    if (!placedSlots.isEmpty() &&
+            m_pTrackCollectionManager->saveTrack(pTrack) ==
+                    TrackCollectionManager::SaveTrackResult::Failed) {
+        kLogger.warning() << "suggested markers not saved, offered again:"
+                          << pTrack->getLocation();
+        return;
+    }
     // One transaction, the first choruses are thousands of rows.
     ScopedTransaction transaction(db);
     QSqlQuery insert(db);
@@ -2250,15 +2267,13 @@ void BoxSync::leaveMoveForNextSync(const boxsync::MovedFile& file) {
 void BoxSync::moveBatch() {
     auto* pCollection = m_pTrackCollectionManager->internalCollection();
     const QSqlDatabase db = pCollection->database();
-    // A track in use would write its old path back when it is saved.
-    const QSet<TrackId> tracksInUse = GlobalTrackCacheLocker().getCachedTrackIds();
     const int end = std::min(m_moveIndex + kMoveBatch, static_cast<int>(m_moves.size()));
     QList<boxsync::MovedFile> files;
     QList<boxsync::MoveResult> results;
     QList<RelocatedTrack> relocated;
     for (; m_moveIndex < end; ++m_moveIndex) {
         const boxsync::MovedFile& file = m_moves.at(m_moveIndex);
-        if (isOnADeck(file.oldPath) || tracksInUse.contains(boxsync::trackAt(db, file.oldPath))) {
+        if (isOnADeck(file.oldPath)) { // the file is open
             m_movesInUse << file.name;
             leaveMoveForNextSync(file);
             continue;
@@ -2290,9 +2305,7 @@ void BoxSync::moveBatch() {
     if (!boxsync::moveRememberedPaths(m_pConfig->getSettingsPath(), files, results)) {
         kLogger.warning() << "could not save the new paths in the sync files";
     }
-    if (!relocated.isEmpty()) {
-        pCollection->getTrackDAO().slotDatabaseTracksRelocated(relocated);
-    }
+    boxsync::tracksMoved(&pCollection->getTrackDAO(), relocated);
     updateUi();
     if (m_moveIndex < m_moves.size()) {
         QTimer::singleShot(0, this, &BoxSync::moveBatch);
@@ -2564,7 +2577,7 @@ TrackPointer BoxSync::getOrAddTrackAt(const QString& localPath) const {
     const TrackId onDrive = m_driveStems.value(mixxx::drivestems::pathKey(localPath));
     return onDrive.isValid()
             ? m_pTrackCollectionManager->getTrackById(onDrive)
-            : m_pTrackCollectionManager->getOrAddTrack(TrackRef::fromFilePath(localPath));
+            : boxsync::getOrAddTrackOf(m_pTrackCollectionManager, localPath);
 }
 
 void BoxSync::applyBatch() {
@@ -3339,7 +3352,8 @@ void BoxSync::startIncoming() {
                 m_libraryRoot,
                 playlists,
                 m_notLoadedPaths,
-                m_serverRev);
+                m_serverRev,
+                m_oldPlaces);
         if (!m_incoming.problem.isEmpty()) {
             m_incomingProblem = m_incoming.problem;
         }

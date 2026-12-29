@@ -10,12 +10,12 @@
 #include <QSqlQuery>
 
 #include "library/boxsync/boxsync.h"
+#include "library/boxsync/moved.h"
 #include "library/dao/playlistdao.h"
 #include "library/drivestems.h"
 #include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "track/track.h"
-#include "track/trackref.h"
 #include "util/logger.h"
 
 namespace {
@@ -113,7 +113,8 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
         const QString& libraryRoot,
         const QList<IncomingPlaylist>& playlists,
         const QSet<QString>& notLoadedPaths,
-        qint64 syncedRev) {
+        qint64 syncedRev,
+        const QHash<QString, QString>& oldPlaces) {
     IncomingImport result;
     if (playlists.isEmpty()) {
         return result;
@@ -140,7 +141,9 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
         int missing = 0;
         bool songsStillComing = false;
         for (const QString& relpath : incoming.relpaths) {
-            const QString path = localPathInside(libraryRoot, relpath);
+            const QString boxPath = localPathInside(libraryRoot, relpath);
+            const QString path =
+                    oldPlaces.value(mixxx::drivestems::pathKey(boxPath), boxPath);
             const TrackId onDrive = driveStems.value(mixxx::drivestems::pathKey(path));
             if (onDrive.isValid()) {
                 trackIds << onDrive;
@@ -152,8 +155,7 @@ boxsync::IncomingImport boxsync::importIncomingPlaylists(
                         notLoadedPaths.contains(path);
                 continue;
             }
-            const TrackPointer pTrack =
-                    pTrackCollectionManager->getOrAddTrack(TrackRef::fromFilePath(path));
+            const TrackPointer pTrack = getOrAddTrackOf(pTrackCollectionManager, path);
             if (!pTrack || !pTrack->getId().isValid()) {
                 ++missing;
                 continue;

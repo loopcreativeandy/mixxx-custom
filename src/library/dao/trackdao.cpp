@@ -2360,6 +2360,11 @@ TrackPointer TrackDAO::getOrAddTrack(
     return pAddedTrack;
 }
 
+//static
+void TrackDAO::relocateTrackInternal(Track* pTrack, mixxx::FileAccess fileAccess) {
+    pTrack->relocate(std::move(fileAccess));
+}
+
 mixxx::FileAccess TrackDAO::relocateCachedTrack(TrackId trackId) {
     QString trackLocation = getTrackLocation(trackId);
     if (trackLocation.isEmpty()) {

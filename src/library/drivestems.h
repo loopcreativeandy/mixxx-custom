@@ -98,6 +98,10 @@ QString laptopPathOf(const QSqlDatabase& database, const QString& location);
 /// pathKey(place on the laptop).
 QHash<QString, TrackId> stemsOnlyOnDrive(const QSqlDatabase& database);
 
+/// Nothing of his would be lost with this track: no hotcues, playlists, crates, plays or
+/// rating. Faded markers that Mixxx or the box suggested don't count.
+bool isUntouched(const QSqlDatabase& database, TrackId trackId);
+
 /// The music folder on the laptop has moved.
 bool relocateLocalDirectory(const QSqlDatabase& database,
         const QString& oldDir,

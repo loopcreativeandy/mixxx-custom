@@ -20,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <functional>
+#include <utility>
 
 #include "library/boxsync/boxsync.h"
 #include "controllers/defs_controllers.h"
@@ -28,6 +29,7 @@
 #include "library/dao/analysisdao.h"
 #include "library/dao/playlistdao.h"
 #include "library/drivestems.h"
+#include "library/externaldrive.h"
 #include "library/stempairfollower.h"
 #include "library/trackcollection.h"
 #include "library/trackedits/tagedit.h"
@@ -678,6 +680,36 @@ TEST_F(BoxSyncPushFlowTest, SuggestedChorusesArriveFadedOnPadsNineUp) {
     EXPECT_FALSE(m_trackA->findHotcueByIndex(10));
 }
 
+// A suggested marker is offered once. If Mixxx crashes before the song is saved, it must
+// not count as placed, or it is lost for good (the song can stay in memory for minutes).
+TEST_F(BoxSyncPushFlowTest, SuggestedMarkerIsSavedBeforeItCountsAsPlaced) {
+    FakeBox box([](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/markers")) {
+            return {200,
+                    QJsonObject{{"markers",
+                            QJsonObject{{"2026/a.mp3",
+                                    QJsonArray{QJsonObject{{"kind", "chorus"}, {"sec", 40}}}}}}}};
+        }
+        return defaultAnswer(r);
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(waitForEnd());
+    ASSERT_TRUE(m_trackA->findHotcueByIndex(8)); // still in memory
+    const auto count = [this](const QString& sql) {
+        QSqlQuery query(dbConnection());
+        EXPECT_TRUE(query.exec(sql.arg(m_trackA->getId().toString())) && query.next());
+        return query.value(0).toInt();
+    };
+    ASSERT_EQ(1,
+            count(QStringLiteral(
+                    "SELECT count(*) FROM andy_auto_marker_placed WHERE track_id = %1")));
+    EXPECT_EQ(1,
+            count(QStringLiteral(
+                    "SELECT count(*) FROM cues WHERE track_id = %1 AND hotcue = 8")));
+}
+
 QPair<int, QJsonObject> boxWithOneChangedSong(const Request& r) {
     if (r.path == QStringLiteral("/api/changes")) {
         const QJsonObject song{{"id", 7},
@@ -717,6 +749,50 @@ TEST_F(BoxSyncPushFlowTest, PullAsksFirstAndLoadTakesTheTags) {
 }
 
 // Audit 2026-12-24: he can go on tagging while the pull question is open.
+// Windows: a path in other upper / lower case is the same file. The box's spelling must not
+// make a second track of the song, without his cues.
+TEST_F(BoxSyncPushFlowTest, OtherUpperLowerCaseIsTheSameSong) {
+    if (mixxx::externaldrive::kPathCase == Qt::CaseSensitive) {
+        GTEST_SKIP() << "two files here";
+    }
+    FakeBox box([](const Request& r) -> QPair<int, QJsonObject> {
+        auto [status, json] = boxWithOneChangedSong(r);
+        QByteArray text = QJsonDocument(json).toJson();
+        text.replace("2026/a.mp3", "2026/A.mp3");
+        return {status, QJsonDocument::fromJson(text).object()};
+    });
+    writeConfig(box);
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.start();
+    ASSERT_TRUE(QTest::qWaitFor(
+            [] { return visibleButton(QStringLiteral("Load")) != nullptr; }, 10000));
+    visibleButton(QStringLiteral("Load"))->click();
+    ASSERT_TRUE(waitForEnd());
+    EXPECT_EQ(QStringLiteral("Box!"), m_trackA->getComment());
+    QSqlQuery query(dbConnection());
+    ASSERT_TRUE(query.exec(QStringLiteral("SELECT count(*) FROM library")) && query.next());
+    EXPECT_EQ(2, query.value(0).toInt());
+}
+
+// He renames a.mp3 to A.mp3: the track takes the new spelling.
+TEST_F(BoxSyncPushFlowTest, OnlyUpperLowerCaseRenamedStaysTheSameTrack) {
+    if (mixxx::externaldrive::kPathCase == Qt::CaseSensitive) {
+        GTEST_SKIP() << "two files here";
+    }
+    const TrackId id = m_trackA->getId();
+    m_trackA.reset();
+    const QString newPath = m_root.filePath(QStringLiteral("2026/A.mp3"));
+    ASSERT_TRUE(QFile::rename(m_pathA, newPath));
+    boxsync::PlaceHere place;
+    place.boxRelpath = QStringLiteral("2026/a.mp3");
+    place.relpath = QStringLiteral("2026/A.mp3");
+    place.beforeRelpaths = {place.boxRelpath};
+    EXPECT_EQ(1,
+            boxsync::followMovesHere(dbConnection(), settingsPath(), m_root.path(), {place})
+                    .size());
+    EXPECT_EQ(newPath, internalCollection()->getTrackDAO().getTrackLocation(id));
+}
+
 TEST_F(BoxSyncPushFlowTest, SongTaggedWhileThePullQuestionIsOpenKeepsItsTags) {
     FakeBox box(&boxWithOneChangedSong);
     writeConfig(box);
@@ -2410,6 +2486,7 @@ class BoxSyncMovedFlowTest : public BoxSyncPushFlowTest {
     void syncAndAnswer(const QString& button, bool tickMoves = true) {
         TearDown(); // windows of an earlier one
         BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.setLoadedTracksProvider([this] { return m_onDecks; });
         sync.start();
         m_question.clear();
         if (!button.isEmpty()) {
@@ -2466,6 +2543,7 @@ class BoxSyncMovedFlowTest : public BoxSyncPushFlowTest {
         EXPECT_TRUE(playlists.isTrackInPlaylist(m_id, m_history));
     }
 
+    TrackPointerList m_onDecks;
     QString m_newPath;
     TrackId m_id;
     int m_playlist = -1;
@@ -2582,19 +2660,66 @@ TEST_F(BoxSyncMovedFlowTest, OnlyTheSameSongIsMoved) {
     EXPECT_EQ(placed(m_newPath), locationOf(m_id));
 }
 
-// A song in use would write its old place back: next time.
-TEST_F(BoxSyncMovedFlowTest, SongInUseIsMovedNextTime) {
+// A song on a deck has its file open: next time.
+TEST_F(BoxSyncMovedFlowTest, SongOnADeckIsMovedNextTime) {
     FakeBox box(handler());
     writeConfig(box);
-    TrackPointer pLoaded = trackCollectionManager()->getTrackById(m_id);
+    m_onDecks = {trackCollectionManager()->getTrackById(m_id)};
     syncAndAnswer(QStringLiteral("Load"));
     EXPECT_TRUE(m_summary.contains(QStringLiteral("in use"))) << m_summary.toStdString();
     EXPECT_TRUE(QFile::exists(m_pathA));
     EXPECT_EQ(8, savedLastRev());
-    pLoaded.reset();
+    m_onDecks.clear();
     syncAndAnswer(QStringLiteral("Load"));
     EXPECT_EQ(placed(m_newPath), locationOf(m_id));
     expectHisWork();
+}
+
+// The song that is just selected in the library is in Mixxx' memory too, but not in use:
+// it moves with the others.
+TEST_F(BoxSyncMovedFlowTest, SelectedSongMovesWithTheOthers) {
+    FakeBox box(handler());
+    writeConfig(box);
+    TrackPointer pSelected = trackCollectionManager()->getTrackById(m_id);
+    syncAndAnswer(QStringLiteral("Load"));
+    EXPECT_FALSE(m_summary.contains(QStringLiteral("in use"))) << m_summary.toStdString();
+    EXPECT_EQ(9, savedLastRev());
+    EXPECT_EQ(m_newPath, pSelected->getLocation());
+    pSelected->setComment(QStringLiteral("Later!"));
+    pSelected.reset(); // saved now
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    EXPECT_EQ(QStringLiteral("Later!"),
+            trackCollectionManager()->getTrackById(m_id)->getComment());
+    expectHisWork();
+}
+
+// ANDY'S WISH (2026-12-24): Clawy's playlists arrive complete. A song that was moved on the
+// box and isn't here at the new place yet (he said no, or it is on a deck) is still here.
+TEST_F(BoxSyncMovedFlowTest, ClawyPlaylistTakesTheSongFromItsOldPlace) {
+    int acks = 0;
+    FakeBox box([&](const Request& r) -> QPair<int, QJsonObject> {
+        if (r.path == QStringLiteral("/api/playlists")) {
+            return {200,
+                    QJsonObject{{"playlists",
+                            QJsonArray{QJsonObject{{"id", 7},
+                                    {"name", "Warmup"},
+                                    {"rev", 9},
+                                    {"tracks", QJsonArray{"stems/NUO/a2.mp3", "2026/b.mp3"}}}}}}};
+        }
+        if (r.path == QStringLiteral("/api/playlists/delivered")) {
+            ++acks;
+            return {200, QJsonObject{{"delivered", 1}}};
+        }
+        return handler()(r);
+    });
+    writeConfig(box);
+    syncAndAnswer(QStringLiteral("Load"), false); // not moved here
+    PlaylistDAO& playlists = internalCollection()->getPlaylistDAO();
+    const int ours = playlists.getPlaylistIdFromName(QStringLiteral("Incoming/🦞 Warmup"));
+    ASSERT_GE(ours, 0);
+    EXPECT_EQ(1, acks);
+    EXPECT_TRUE(playlists.isTrackInPlaylist(m_id, ours)) << m_summary.toStdString();
+    EXPECT_EQ(2, playlists.getTrackIdsInPlaylistOrder(ours).size());
 }
 
 // Mixxx was closed after the file was moved and before the library knew it.
@@ -2694,6 +2819,15 @@ class BoxSyncMovedHereTest : public BoxSyncMovedFlowTest {
                 const QString box = m_absent.value(QStringLiteral("relpath")).toString();
                 const bool isStrange = r.body.contains("neu/a2.mp3") &&
                         box != QStringLiteral("neu/a2.mp3");
+                if (!m_broughtBack.isEmpty()) { // told once, then it is where the box has it
+                    const QJsonArray before{std::exchange(m_broughtBack, QString()), box};
+                    return {200,
+                            QJsonObject{{"kept",
+                                    QJsonArray{QJsonObject{{"id", 70},
+                                            {"relpath", box},
+                                            {"path", box},
+                                            {"before", before}}}}}};
+                }
                 if (m_isKept && isStrange) {
                     return {200,
                             QJsonObject{{"kept",
@@ -2752,6 +2886,7 @@ class BoxSyncMovedHereTest : public BoxSyncMovedFlowTest {
         m_moves = QJsonArray();
         m_keep = QJsonArray();
         BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.setLoadedTracksProvider([this] { return m_onDecks; });
         sync.start();
         ASSERT_TRUE(QTest::qWaitFor([&] { return visibleButton(button) != nullptr; }, 10000));
         m_list = shownList();
@@ -2767,7 +2902,23 @@ class BoxSyncMovedHereTest : public BoxSyncMovedFlowTest {
         }
     }
 
+    /// What a library scan makes of a renamed file: a new track, the old one is missing.
+    TrackId scanFindsTheNewFile() {
+        const TrackPointer pNew = getOrAddTrackByLocation(m_newPath);
+        pNew->setComment(QStringLiteral("Fusion!")); // as in the file's tags
+        value(QStringLiteral("UPDATE track_locations SET fs_deleted = 1 WHERE location = '%1'")
+                        .arg(m_pathA));
+        return pNew->getId();
+    }
+    /// Songs in the library whose file is there.
+    QString songsHere() {
+        return value(QStringLiteral(
+                "SELECT count(*) FROM library JOIN track_locations "
+                "ON track_locations.id = library.location WHERE fs_deleted = 0"));
+    }
+
     QJsonObject m_absent;
+    QString m_broughtBack; // relpath he had it at before he put it back
     QByteArray m_sent;
     QJsonArray m_moves;
     QJsonArray m_keep;
@@ -2881,26 +3032,104 @@ TEST_F(BoxSyncMovedHereTest, OnlyAMovedFileIsAskedAbout) {
     EXPECT_TRUE(m_askedForUpload.contains("neu/a2.mp3")); // a new file
 }
 
-// An edit that waits goes along, so the box finds the song. A song in use keeps its track
-// for now: a library scan or the next sync does it.
-TEST_F(BoxSyncMovedHereTest, WaitingEditGoesAlongSongInUseIsLeftAlone) {
+// An edit that waits goes along, so the box finds the song.
+TEST_F(BoxSyncMovedHereTest, WaitingEditGoesAlong) {
     writeOutbox();
     FakeBox box(places());
     writeConfig(box);
     moveByHand();
-    TrackPointer pLoaded = trackCollectionManager()->getTrackById(m_id);
-    syncAndSay(kYes);
-    EXPECT_EQ(QStringLiteral("2026/a.mp3"),
-            m_pushed.at(0).value(QStringLiteral("relpath")).toString());
-    EXPECT_FALSE(locationOf(m_id).startsWith(m_newPath));
-    pLoaded.reset();
-
-    m_absent[QStringLiteral("relpath")] = "2026/a.mp3";
-    m_pushed.clear();
     syncAndSay(kYes);
     EXPECT_EQ(QStringLiteral("neu/a2.mp3"),
             m_pushed.at(0).value(QStringLiteral("relpath")).toString());
     EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    expectHisWork();
+}
+
+// Audit 2026-12-28, his typical way: right-click a song, Open in File Browser, rename it.
+// It is still selected, so Mixxx has it in memory. There is no second chance: after his yes
+// the box has nothing to ask any more.
+TEST_F(BoxSyncMovedHereTest, SongThatIsStillSelectedKeepsItsCues) {
+    FakeBox box(places());
+    writeConfig(box);
+    syncAndAnswer(QString());
+    const QString tracks = value(QStringLiteral("SELECT count(*) FROM library"));
+    TrackPointer pSelected = trackCollectionManager()->getTrackById(m_id);
+    moveByHand();
+    syncAndSay(kYes);
+    EXPECT_EQ(m_newPath, pSelected->getLocation());
+    pSelected.reset();
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    EXPECT_EQ(tracks, value(QStringLiteral("SELECT count(*) FROM library"))); // no second one
+    expectHisWork();
+}
+
+// Renamed, then the library scanned, then Ctrl+B: the scan doesn't know a renamed song and
+// made a second track without anything on it.
+TEST_F(BoxSyncMovedHereTest, RenamedAndScannedSongKeepsItsCues) {
+    FakeBox box(places());
+    writeConfig(box);
+    moveByHand();
+    const TrackId second = scanFindsTheNewFile();
+    ASSERT_TRUE(second.isValid());
+    ASSERT_NE(m_id, second);
+    TrackPointer pSelected = trackCollectionManager()->getTrackById(second); // he looks at it
+    syncAndSay(kYes);
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    EXPECT_EQ(QStringLiteral("2"), songsHere());
+    expectHisWork();
+    // Mixxx finds his track by the file now, not the empty one
+    EXPECT_EQ(m_id, getOrAddTrackByLocation(m_newPath)->getId());
+    pSelected.reset();
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+}
+
+// He has worked on the second track already: nothing is decided for him.
+TEST_F(BoxSyncMovedHereTest, SecondTrackWithHisCuesIsLeftAlone) {
+    FakeBox box(places());
+    writeConfig(box);
+    moveByHand();
+    const TrackId second = scanFindsTheNewFile();
+    {
+        const TrackPointer pSecond = trackCollectionManager()->getTrackById(second);
+        pSecond->createAndAddCue(mixxx::CueType::HotCue,
+                0,
+                mixxx::audio::FramePos(2000),
+                mixxx::audio::kInvalidFramePos);
+    }
+    syncAndSay(kYes);
+    EXPECT_EQ(placed(m_newPath), locationOf(second));
+    EXPECT_TRUE(trackCollectionManager()->getTrackById(second)->findHotcueByIndex(0));
+    EXPECT_TRUE(locationOf(m_id).startsWith(m_pathA + QChar('|')));
+}
+
+// Renamed, "Not now", then he renames it back: the track comes back as well.
+TEST_F(BoxSyncMovedHereTest, SongHeRenamedBackKeepsItsCues) {
+    FakeBox box(places());
+    writeConfig(box);
+    moveByHand();
+    syncAndSay(QStringLiteral("Not now"));
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+
+    ASSERT_TRUE(QFile::rename(m_newPath, m_pathA));
+    m_broughtBack = QStringLiteral("neu/a2.mp3");
+    syncAndAnswer(QString());
+    EXPECT_EQ(placed(m_pathA), locationOf(m_id));
+    EXPECT_EQ(QStringLiteral("2"), songsHere());
+    expectHisWork();
+}
+
+// Moved on the box as well since the last sync: the track is still where it was before that.
+TEST_F(BoxSyncMovedHereTest, SongMovedOnBothSidesKeepsItsCues) {
+    FakeBox box(places());
+    writeConfig(box);
+    moveByHand();
+    m_absent[QStringLiteral("relpath")] = "box/a.mp3";
+    m_absent[QStringLiteral("was")] = "box/a.mp3";
+    m_absent[QStringLiteral("before")] = QJsonArray{"box/a.mp3", "2026/a.mp3"};
+    syncAndSay(kYes);
+    EXPECT_EQ(QStringLiteral("Artist A - Title A   (box/a.mp3 → neu/a2.mp3)"), m_list);
+    EXPECT_EQ(placed(m_newPath), locationOf(m_id));
+    EXPECT_EQ(QStringLiteral("2"), songsHere());
     expectHisWork();
 }
 

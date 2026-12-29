@@ -7,10 +7,13 @@
 #include <QSqlDatabase>
 #include <QString>
 #include <QStringList>
-#include <functional>
 
 #include "library/relocatedtrack.h"
+#include "track/track_decl.h"
 #include "track/trackid.h"
+
+class TrackCollectionManager;
+class TrackDAO;
 
 // andy-custom CP239 (IDEA-49, Andy: "if you move something on the box, then Ctrl+B would
 // sync that too"): a file that was moved or renamed on the box is moved here as well,
@@ -73,6 +76,7 @@ struct PlaceHere {
     QString boxRelpath;
     QString relpath;    // on this computer
     QString wasRelpath; // on this computer before he moved it
+    QStringList beforeRelpaths; // every place it may have had here, the latest first
     QString name;       // "Artist - Title"
     qint64 size = 0;    // on this computer
     bool isKept = false; // he said no to moving it on the box before
@@ -93,13 +97,20 @@ QList<PlaceHere> sameAudioHere(const PlacesAnswer& answer, const QString& librar
 /// One entry of POST /api/moves.
 QJsonObject placeEntry(const PlaceHere& place, bool askAgain);
 
-/// He moved the file here: the track follows if no library scan has done that yet
-/// (`isInUse` = not now), and what is remembered by path goes along. Returns the tracks
-/// that changed their place.
+/// He moved the file here: the track follows if no library scan has done that yet, and what
+/// is remembered by path goes along. A scan doesn't know a renamed file and makes a second
+/// track of it: that one takes the old place, unless he has worked on it already. Returns
+/// the tracks that changed their place.
 QList<RelocatedTrack> followMovesHere(const QSqlDatabase& db,
         const QString& settingsPath,
         const QString& libraryRoot,
-        const QList<PlaceHere>& places,
-        const std::function<bool(TrackId)>& isInUse);
+        const QList<PlaceHere>& places);
+
+/// Tells Mixxx, also the songs it has in memory (on a deck, or just selected in the library).
+void tracksMoved(TrackDAO* pTrackDao, const QList<RelocatedTrack>& relocated);
+
+/// The library track of a file here, hidden ones too, else the file is added. On Windows a
+/// path in other upper / lower case is the same file.
+TrackPointer getOrAddTrackOf(TrackCollectionManager* pTrackCollectionManager, const QString& path);
 
 } // namespace boxsync

@@ -11,9 +11,15 @@
 
 #include "library/boxsync/boxsync.h"
 #include "library/boxsync/replaced.h"
+#include "library/dao/trackdao.h"
 #include "library/drivestems.h"
 #include "library/externaldrive.h"
+#include "library/trackcollection.h"
+#include "library/trackcollectionmanager.h"
 #include "library/trackedits/tagedit.h"
+#include "track/globaltrackcache.h"
+#include "track/track.h"
+#include "track/trackref.h"
 #include "util/db/sqltransaction.h"
 #include "util/logger.h"
 
@@ -27,31 +33,37 @@ struct LocationRow {
     int id = -1;
     QString location;
     TrackId trackId; // invalid = a leftover without a track
+    bool isMissing = false;
 };
 
 /// The row of a path, the way Mixxx spelled it.
 std::optional<LocationRow> rowAt(const QSqlDatabase& db, const QString& path) {
-    QString sql = QStringLiteral(
-            "SELECT track_locations.id, track_locations.location, library.id "
-            "FROM track_locations "
-            "LEFT JOIN library ON library.location = track_locations.id "
-            "WHERE track_locations.location = ?");
+    // The exact spelling first: it has an index, and with two rows it is the right one.
+    QStringList spellings{QString()};
     if (mixxx::externaldrive::kPathCase == Qt::CaseInsensitive) {
-        sql += QStringLiteral(" COLLATE NOCASE");
+        spellings << QStringLiteral(" COLLATE NOCASE");
     }
-    QSqlQuery query(db);
-    query.prepare(sql);
-    query.addBindValue(path);
-    if (!query.exec()) {
-        kLogger.warning() << "looking up" << path << "failed:" << query.lastError().text();
-        return std::nullopt;
+    for (const QString& collation : std::as_const(spellings)) {
+        QSqlQuery query(db);
+        query.prepare(QStringLiteral(
+                "SELECT track_locations.id, track_locations.location, library.id, "
+                "track_locations.fs_deleted FROM track_locations "
+                "LEFT JOIN library ON library.location = track_locations.id "
+                "WHERE track_locations.location = ?") +
+                collation);
+        query.addBindValue(path);
+        if (!query.exec()) {
+            kLogger.warning() << "looking up" << path << "failed:" << query.lastError().text();
+            return std::nullopt;
+        }
+        if (query.next()) {
+            return LocationRow{query.value(0).toInt(),
+                    query.value(1).toString(),
+                    query.value(2).isNull() ? TrackId() : TrackId(query.value(2)),
+                    query.value(3).toInt() != 0};
+        }
     }
-    if (!query.next()) {
-        return std::nullopt;
-    }
-    return LocationRow{query.value(0).toInt(),
-            query.value(1).toString(),
-            query.value(2).isNull() ? TrackId() : TrackId(query.value(2))};
+    return std::nullopt;
 }
 
 bool setLocation(const QSqlDatabase& db, int rowId, const QString& location, bool isMissing) {
@@ -78,8 +90,9 @@ bool moveTrack(const QSqlDatabase& db, const LocationRow& row, const QString& ne
     const auto other = rowAt(db, newLocation);
     if (other && other->id != row.id) {
         if (other->trackId.isValid()) {
-            // There was no file, so this is a lost or hidden track. It takes the old path,
-            // where there is no file either, and keeps its cues and play history.
+            // A lost or hidden track, or an empty one that a library scan made of the file
+            // (followMovesHere). It takes the old path, where there is no file, and keeps
+            // what it has.
             return setLocation(db, other->id, newLocation + QStringLiteral(".moving"), true) &&
                     setLocation(db, row.id, newLocation, false) &&
                     setLocation(db, other->id, row.location, true) &&
@@ -280,6 +293,13 @@ PlacesAnswer readPlacesAnswer(
         place.boxRelpath = json.value(QStringLiteral("relpath")).toString();
         place.relpath = json.value(QStringLiteral("path")).toString();
         place.wasRelpath = json.value(QStringLiteral("was")).toString(place.boxRelpath);
+        const auto before = json.value(QStringLiteral("before")).toArray();
+        for (const auto& relpath : before) {
+            place.beforeRelpaths.append(relpath.toString());
+        }
+        if (place.beforeRelpaths.isEmpty()) {
+            place.beforeRelpaths.append(place.wasRelpath);
+        }
         place.name = songName(json, place.boxRelpath);
         place.size = sizesHere.value(place.relpath);
         place.isKept = json.value(QStringLiteral("kept")).toBool();
@@ -356,54 +376,100 @@ QJsonObject placeEntry(const PlaceHere& place, bool askAgain) {
 QList<RelocatedTrack> followMovesHere(const QSqlDatabase& db,
         const QString& settingsPath,
         const QString& libraryRoot,
-        const QList<PlaceHere>& places,
-        const std::function<bool(TrackId)>& isInUse) {
+        const QList<PlaceHere>& places) {
     QList<RelocatedTrack> relocated;
     QList<MovedFile> files;
     QList<MoveResult> results;
     for (const PlaceHere& place : places) {
         MovedFile file;
-        file.oldRelpath = place.wasRelpath;
         file.newRelpath = place.relpath;
-        file.oldPath = localPathInside(libraryRoot, place.wasRelpath);
         file.newPath = localPathInside(libraryRoot, place.relpath);
         file.trackOnly = true;
-        if (file.oldPath.isEmpty() || file.newPath.isEmpty() ||
-                file.oldRelpath == file.newRelpath || QFileInfo::exists(file.oldPath)) {
-            continue; // he did that before, or it is a second copy
+        if (file.newPath.isEmpty()) {
+            continue;
         }
-        const auto before = rowAt(db, file.oldPath);
-        const auto now = rowAt(db, file.newPath);
-        MoveResult result;
-        if (now && now->trackId.isValid()) {
-            // a library scan has followed already
-            result.moved = true;
-            result.trackId = now->trackId;
-            result.newLocation = now->location;
-            result.oldLocation =
-                    now->location.endsWith(QChar('/') + file.newRelpath, Qt::CaseInsensitive)
-                    ? now->location.chopped(file.newRelpath.size()) + file.oldRelpath
-                    : file.oldPath;
-        } else if (before && before->trackId.isValid()) {
-            if (isInUse(before->trackId)) {
-                continue;
+        for (const QString& before : place.beforeRelpaths) {
+            file.oldRelpath = before;
+            file.oldPath = localPathInside(libraryRoot, before);
+            const bool isSameFile = mixxx::drivestems::pathKey(file.oldPath) ==
+                    mixxx::drivestems::pathKey(file.newPath); // Windows: only upper / lower case
+            if (file.oldPath.isEmpty() || before == place.relpath ||
+                    (!isSameFile && QFileInfo::exists(file.oldPath))) {
+                continue; // he did that before, or it is a second copy
             }
-            result = moveFile(db, file);
-            if (result.moved && result.trackId.isValid()) {
-                relocated.append(RelocatedTrack(
-                        TrackRef::fromFilePath(result.oldLocation, result.trackId),
-                        TrackRef::fromFilePath(result.newLocation)));
+            const auto row = rowAt(db, file.oldPath);
+            const auto now = rowAt(db, file.newPath);
+            const bool hasTrack = row && row->trackId.isValid();
+            const bool isTaken = now && now->trackId.isValid() && !(row && row->id == now->id);
+            MoveResult result;
+            if (hasTrack && isTaken && !now->isMissing &&
+                    !mixxx::drivestems::isUntouched(db, now->trackId)) {
+                kLogger.info() << "he has worked on both tracks, they stay:" << row->location
+                               << now->location;
+                break;
             }
-        } else {
-            result.moved = true; // not in the library
+            if (hasTrack) {
+                result = moveFile(db, file);
+                if (result.moved) {
+                    relocated.append(RelocatedTrack(
+                            TrackRef::fromFilePath(result.oldLocation, result.trackId),
+                            TrackRef::fromFilePath(result.newLocation,
+                                    isTaken ? now->trackId : TrackId())));
+                }
+            } else {
+                result.moved = true;
+                if (now && now->trackId.isValid()) { // a library scan has followed already
+                    result.trackId = now->trackId;
+                    result.newLocation = now->location;
+                    result.oldLocation = now->location.endsWith(
+                                                 QChar('/') + file.newRelpath, Qt::CaseInsensitive)
+                            ? now->location.chopped(file.newRelpath.size()) + file.oldRelpath
+                            : file.oldPath;
+                } // else: not in the library
+            }
+            files.append(file);
+            results.append(result);
+            if (hasTrack) {
+                break;
+            }
         }
-        files.append(file);
-        results.append(result);
     }
     if (!files.isEmpty() && !moveRememberedPaths(settingsPath, files, results)) {
         kLogger.warning() << "could not save the new paths in the sync files";
     }
     return relocated;
+}
+
+void tracksMoved(TrackDAO* pTrackDao, const QList<RelocatedTrack>& relocated) {
+    if (relocated.isEmpty()) {
+        return;
+    }
+    QList<TrackPointer> inMemory; // let go after the cache is unlocked
+    {
+        const GlobalTrackCacheLocker cache;
+        const auto relocate = [&](TrackId id, const QString& location) {
+            const TrackPointer pTrack = id.isValid() ? cache.lookupTrackById(id) : TrackPointer();
+            if (pTrack) {
+                TrackDAO::relocateTrackInternal(
+                        pTrack.get(), mixxx::FileAccess(mixxx::FileInfo(location)));
+                inMemory.append(pTrack);
+            }
+        };
+        for (const RelocatedTrack& track : relocated) {
+            // The one that gave way first: the file belongs to the other track now.
+            relocate(track.deletedTrackId(), track.deletedTrackLocation());
+            relocate(track.updatedTrackRef().getId(), track.updatedTrackRef().getLocation());
+        }
+        cache.relocateCachedTracks(pTrackDao); // the lookup by path
+    }
+    pTrackDao->slotDatabaseTracksRelocated(relocated);
+}
+
+TrackPointer getOrAddTrackOf(
+        TrackCollectionManager* pTrackCollectionManager, const QString& path) {
+    const TrackId id = trackAt(pTrackCollectionManager->internalCollection()->database(), path);
+    return id.isValid() ? pTrackCollectionManager->getTrackById(id)
+                        : pTrackCollectionManager->getOrAddTrack(TrackRef::fromFilePath(path));
 }
 
 } // namespace boxsync

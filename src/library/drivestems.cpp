@@ -11,6 +11,7 @@
 
 #include "library/externaldrive.h"
 #include "library/stemoriginal.h"
+#include "track/bargrid.h"
 #include "track/trackref.h"
 #include "util/db/sqltransaction.h"
 #include "util/logger.h"
@@ -327,22 +328,9 @@ class Resolver {
         pRow->state = State::Here;
     }
 
-    /// Nothing of Andy's would be lost with this track.
     bool isUntouched(int i) const {
         const TrackId id = m_rows[i].trackId;
-        if (m_tracksInUse.contains(id)) {
-            return false;
-        }
-        QSqlQuery query(m_database);
-        query.prepare(QStringLiteral(
-                "SELECT EXISTS(SELECT 1 FROM cues WHERE track_id = :id AND hotcue >= 0) "
-                "OR EXISTS(SELECT 1 FROM PlaylistTracks WHERE track_id = :id) "
-                "OR EXISTS(SELECT 1 FROM crate_tracks WHERE track_id = :id) "
-                "OR EXISTS(SELECT 1 FROM library WHERE id = :id "
-                "AND (timesplayed > 0 OR rating > 0 OR bpm_lock > 0 OR mixxx_deleted > 0))"));
-        query.bindValue(QStringLiteral(":id"), id.toVariant());
-        return execBound(&query, "looking for cues") && query.next() &&
-                query.value(0).toInt() == 0;
+        return !m_tracksInUse.contains(id) && drivestems::isUntouched(m_database, id);
     }
 
     void remove(int i) {
@@ -547,6 +535,32 @@ bool rememberNewStem(const QSqlDatabase& database, const Stem& stem) {
     query.addBindValue(stem.localPath);
     query.addBindValue(stem.drivePath);
     return execBound(&query, "remembering the new stem");
+}
+
+bool isUntouched(const QSqlDatabase& database, TrackId trackId) {
+    QSqlQuery cues(database);
+    cues.prepare(QStringLiteral("SELECT label FROM cues WHERE track_id = ? AND hotcue >= 0"));
+    cues.addBindValue(trackId.toVariant());
+    if (!execBound(&cues, "looking for cues")) {
+        return false;
+    }
+    while (cues.next()) {
+        const QString label = cues.value(0).toString();
+        const bool isSuggested = label.startsWith(bargrid::kUncheckedMark) &&
+                !bargrid::markerKindsOf(label).isEmpty();
+        if (!isSuggested) {
+            return false;
+        }
+    }
+    QSqlQuery query(database);
+    query.prepare(QStringLiteral(
+            "SELECT EXISTS(SELECT 1 FROM PlaylistTracks WHERE track_id = :id) "
+            "OR EXISTS(SELECT 1 FROM crate_tracks WHERE track_id = :id) "
+            "OR EXISTS(SELECT 1 FROM library WHERE id = :id "
+            "AND (timesplayed > 0 OR rating > 0 OR bpm_lock > 0 OR mixxx_deleted > 0))"));
+    query.bindValue(QStringLiteral(":id"), trackId.toVariant());
+    return execBound(&query, "looking for playlists") && query.next() &&
+            query.value(0).toInt() == 0;
 }
 
 bool relocateLocalDirectory(const QSqlDatabase& database,

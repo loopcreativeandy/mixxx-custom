@@ -101,6 +101,9 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
     /// private TrackRecord member that only TrackDAO is allowed to
     /// access as a friend.
     static bool getTrackHeaderParsedInternal(const mixxx::TrackRecord& trackRecord);
+    /// Don't use even if public!!! Like the ones above, for boxsync::tracksMoved(): the
+    /// path in the database has changed, the file is not there any more.
+    static void relocateTrackInternal(Track* pTrack, mixxx::FileAccess fileAccess);
 
     /// Lookup and load a track by URL.
     ///

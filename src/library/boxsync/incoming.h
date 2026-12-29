@@ -50,11 +50,14 @@ struct IncomingImport {
 /// not loaded this time (`notLoadedPaths`, local paths), or the box got it after this
 /// sync's list (`syncedRev`). Also when none of its songs is here, so an update can't
 /// empty a playlist. A missing song that no sync will bring any more is left out.
+/// `oldPlaces`: songs that are here at another place than on the box (pathKey of the box's
+/// path -> path here).
 IncomingImport importIncomingPlaylists(TrackCollectionManager* pTrackCollectionManager,
         const QString& libraryRoot,
         const QList<IncomingPlaylist>& playlists,
         const QSet<QString>& notLoadedPaths,
-        qint64 syncedRev);
+        qint64 syncedRev,
+        const QHash<QString, QString>& oldPlaces);
 
 /// The "using version vNN" number the controller script prints at init; -1 if none.
 int controllerVersionOf(const QByteArray& script);
