@@ -109,7 +109,15 @@ page (Enter = next hit).</p>
 <li><b>Loose on purpose</b>: case, accents, punctuation and <i>I'm / you're / it's</i> endings don't matter. 100 = the exact phrase; 70&ndash;99 = nearly the phrase (a misheard or missing word, may run across two lines); below 70 = only the words, in any order, within three lines. Shown: everything &ge; 70, but always at least the 15 best. <span class="dim">CP148</span></li>
 <li><b>&#x1F442;</b> before a line = lyrics heard by speech recognition (no written lyrics found), may contain wrong words. <span class="dim">CP148</span></li>
 <li>Needs <code>lyrics.sqlite</code> at the library root &ndash; the box sync (<code>Ctrl+B</code>) pulls it like the similarity data; a newer file is picked up without a restart. Nothing is written to the Mixxx database. Settings in mixxx.cfg: <code>[Lyrics] min_score</code> (70), <code>min_results</code> (15), <code>max_results</code> (300). <span class="dim">CP148</span></li>
-<li><b>The words at the waveform</b>: every word stands at the top of the moving waveform where it is sung, the word being sung is white, words of one phrase share a band. Too little room = a word is cut off where the next one begins. Paler words = heard by speech recognition, may be wrong. Stems show the words of their original. Only for songs whose word times are known (they come with <code>Ctrl+B</code> in <code>lyrics.sqlite</code>; load the song again after the sync). The labels CUE, loop, intro and outro move below the words. On / off and text size: Preferences &rarr; Waveforms &rarr; Lyrics. <span class="dim">CP242</span></li>
+<li><b>The words at the waveform</b>: the words of the song at the moving waveform, the one being sung is white. Paler words = heard by speech recognition, may be wrong. Stems show the words of their original. Only for songs whose word times are known (they come with <code>Ctrl+B</code> in <code>lyrics.sqlite</code>; load the song again after the sync). The labels of the markers make room for the words. <span class="dim">CP242</span></li>
+<li><b>How the words look</b>: Preferences &rarr; Waveforms &rarr; Lyrics, every change is seen at once. <span class="dim">CP245</span>
+ <ul>
+ <li><b>Moving</b> with the waveform: every word where it is sung (too little room = cut off where the next one begins) &middot; the same in two rows, so there is twice the room &middot; whole lines, starting where the line starts &middot; only the first word of each line.</li>
+ <li><b>Standing still</b> in the middle: the line being sung, or that line and the next one below. Only the white word moves on, so the text can be big at any zoom. A line comes up 4 seconds before it is sung.</li>
+ <li><b>What covers what</b>: words and background in front of the waveform, only the background behind it, or both behind it. <b>Background</b> = how strong the dark band is, 0 = none.</li>
+ <li><b>At the bottom</b> (default) the words are on the vocals of a stem file when its stems are shown one below the other. <b>Also on stem files</b> off = only on originals.</li>
+ <li><b>Text size</b> up to 60 px, on a low waveform smaller by itself.</li>
+ </ul></li>
 </ul>
 
 <!-- ============================================================ -->

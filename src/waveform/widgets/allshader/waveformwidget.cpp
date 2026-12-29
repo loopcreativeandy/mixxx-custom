@@ -43,6 +43,9 @@ WaveformWidget::WaveformWidget(QWidget* parent,
     pOpacityNode->appendChildNode(addRendererNode<WaveformRendererPreroll>());
     m_pWaveformRenderMarkRange = pOpacityNode->appendChildNode(
             addRendererNode<WaveformRenderMarkRange>());
+    m_pLyricsBehind = pOpacityNode->appendChildNode(
+            addRendererNode<WaveformRendererLyrics>(
+                    WaveformRendererLyrics::Place::BehindWaveform));
 
 #ifdef __STEM__
     // The following two renderers work in tandem: if the rendered waveform is
@@ -59,8 +62,9 @@ WaveformWidget::WaveformWidget(QWidget* parent,
         pOpacityNode->appendChildNode(std::unique_ptr<rendergraph::BaseNode>(pNode));
     }
     pOpacityNode->appendChildNode(addRendererNode<WaveformRenderBeat>());
-    m_pWaveformRendererLyrics = pOpacityNode->appendChildNode(
-            addRendererNode<WaveformRendererLyrics>());
+    m_pLyricsInFront = pOpacityNode->appendChildNode(
+            addRendererNode<WaveformRendererLyrics>(
+                    WaveformRendererLyrics::Place::InFront));
     m_pWaveformRenderMark = pOpacityNode->appendChildNode(addRendererNode<WaveformRenderMark>());
 
     // if the added signal renderer supports slip, we add it again, now for
@@ -155,7 +159,8 @@ void WaveformWidget::paintGL() {
     // opacity of 0.f effectively skips the subtree rendering
     m_pOpacityNode->setOpacity(shouldOnlyDrawBackground() ? 0.f : 1.f);
 
-    m_pWaveformRendererLyrics->update();
+    m_pLyricsBehind->update();
+    m_pLyricsInFront->update();
     m_pWaveformRenderMark->update();
     m_pWaveformRenderMarkRange->update();
     if (m_pWaveformRenderMarkSlip) {

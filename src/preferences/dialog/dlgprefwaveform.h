@@ -8,6 +8,7 @@
 #include "waveform/widgets/waveformwidgettype.h"
 #ifdef MIXXX_USE_QOPENGL
 #include "waveform/renderers/allshader/waveformrenderersignalbase.h"
+#include "waveform/renderers/lyricsstrip.h"
 #endif
 
 class ControlPushButton;
@@ -49,8 +50,7 @@ class DlgPrefWaveform : public DlgPreferencePage, public Ui::DlgPrefWaveformDlg 
     void slotSetZoomSynchronization(bool checked);
     /// andy-custom CP84: dimmed backdrop of the un-EQ'd waveform.
     void slotSetEqGhostWaveform(bool checked);
-    void slotSetLyricsShown(bool checked);
-    void slotSetLyricsTextSize(int value);
+    void slotLyricsChanged();
     void slotSetVisualGainAll(double gain);
     void slotSetVisualGainLow(double gain);
     void slotSetVisualGainMid(double gain);
@@ -86,6 +86,10 @@ class DlgPrefWaveform : public DlgPreferencePage, public Ui::DlgPrefWaveformDlg 
     void updateWaveformGeneralOptionsEnabled();
     void updateWaveformGainEnabled();
     void updateStemOptionsEnabled();
+
+    /// andy-custom CP245: into the widgets, then saved.
+    void showLyricsSettings(const lyricsstrip::Settings& settings);
+    bool m_showingLyricsSettings = false;
 
     std::unique_ptr<ControlPushButton> m_pTypeControl;
     std::unique_ptr<ControlObject> m_pOverviewMinuteMarkersControl;

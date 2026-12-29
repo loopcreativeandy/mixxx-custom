@@ -731,7 +731,7 @@ Select from different types of displays for the waveform, which differ primarily
      <item row="16" column="1" colspan="2">
       <widget class="QCheckBox" name="lyricsCheckBox">
        <property name="toolTip">
-        <string>Every word stands at the top of the waveform where it is sung. Only for songs whose word times are known (they come with the box sync).</string>
+        <string>The words at the waveform while they are sung. Only for songs whose word times are known (they come with the box sync).</string>
        </property>
        <property name="text">
         <string>Show the words at the waveform</string>
@@ -748,6 +748,53 @@ Select from different types of displays for the waveform, which differ primarily
        </property>
        <property name="suffix">
         <string> px</string>
+       </property>
+      </widget>
+     </item>
+     <item row="17" column="1" colspan="4">
+      <widget class="QComboBox" name="lyricsStyleComboBox">
+       <property name="toolTip">
+        <string>How the words are shown. Standing still: the line stays in the middle and only the lit word moves on, so the text can be bigger.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="18" column="1" colspan="4">
+      <widget class="QComboBox" name="lyricsLayerComboBox">
+       <property name="toolTip">
+        <string>What covers what where the lyrics and the waveform meet.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="19" column="1" colspan="2">
+      <widget class="QComboBox" name="lyricsPositionComboBox">
+       <property name="toolTip">
+        <string>At the bottom the words are on the vocals of a stem file when its stems are shown one below the other.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="19" column="3" colspan="2">
+      <widget class="QSpinBox" name="lyricsBackgroundSpinBox">
+       <property name="toolTip">
+        <string>How strong the dark background of the words is. 0 = no background, 100 = nothing shines through.</string>
+       </property>
+       <property name="prefix">
+        <string>Background </string>
+       </property>
+       <property name="suffix">
+        <string> %</string>
+       </property>
+       <property name="maximum">
+        <number>100</number>
+       </property>
+       <property name="singleStep">
+        <number>10</number>
+       </property>
+      </widget>
+     </item>
+     <item row="20" column="1" colspan="4">
+      <widget class="QCheckBox" name="lyricsOnStemsCheckBox">
+       <property name="text">
+        <string>Also on stem files</string>
        </property>
       </widget>
      </item>
@@ -966,6 +1013,11 @@ Select from different types of displays for the waveform overview, which differ 
   <tabstop>untilMarkTextHeightLimitComboBox</tabstop>
   <tabstop>lyricsCheckBox</tabstop>
   <tabstop>lyricsTextSizeSpinBox</tabstop>
+  <tabstop>lyricsStyleComboBox</tabstop>
+  <tabstop>lyricsLayerComboBox</tabstop>
+  <tabstop>lyricsPositionComboBox</tabstop>
+  <tabstop>lyricsBackgroundSpinBox</tabstop>
+  <tabstop>lyricsOnStemsCheckBox</tabstop>
   <tabstop>waveformOverviewComboBox</tabstop>
   <tabstop>overviewMinuteMarkersCheckBox</tabstop>
   <tabstop>overview_scale_normalize</tabstop>

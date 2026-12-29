@@ -482,11 +482,22 @@ bool WaveformWidgetFactory::setConfig(UserSettingsPointer config) {
     setEqGhostWaveform(m_config->getValue(
             ConfigKey(kWaveformGroup, QStringLiteral("eq_ghost_waveform")),
             true));
-    setLyricsShown(m_config->getValue(
-            ConfigKey(kWaveformGroup, QStringLiteral("lyrics_shown")), true));
-    setLyricsTextSize(m_config->getValue(
-            ConfigKey(kWaveformGroup, QStringLiteral("lyrics_text_size")),
-            lyricsstrip::kDefaultTextSize));
+    const lyricsstrip::Settings defaults;
+    const auto lyricsValue = [this](const QString& item, auto defaultValue) {
+        return m_config->getValue(ConfigKey(kWaveformGroup, item), defaultValue);
+    };
+    setLyricsSettings({
+            .shown = lyricsValue(QStringLiteral("lyrics_shown"), defaults.shown),
+            .onStems = lyricsValue(QStringLiteral("lyrics_on_stems"), defaults.onStems),
+            .atBottom = lyricsValue(QStringLiteral("lyrics_at_bottom"), defaults.atBottom),
+            .style = lyricsstrip::styleFrom(lyricsValue(
+                    QStringLiteral("lyrics_style"), static_cast<int>(defaults.style))),
+            .layer = lyricsstrip::layerFrom(lyricsValue(
+                    QStringLiteral("lyrics_layer"), static_cast<int>(defaults.layer))),
+            .textSize = lyricsValue(QStringLiteral("lyrics_text_size"), defaults.textSize),
+            .bandOpacity = lyricsValue(
+                    QStringLiteral("lyrics_background_opacity"), defaults.bandOpacity),
+    });
 
     return true;
 }
@@ -1546,19 +1557,24 @@ void WaveformWidgetFactory::setEqGhostWaveform(bool value) {
     emit eqGhostWaveformChanged(value);
 }
 
-void WaveformWidgetFactory::setLyricsShown(bool value) {
-    m_lyricsShown = value;
-    if (m_config) {
-        m_config->setValue(ConfigKey(kWaveformGroup, QStringLiteral("lyrics_shown")), value);
+void WaveformWidgetFactory::setLyricsSettings(const lyricsstrip::Settings& settings) {
+    m_lyricsSettings = settings;
+    m_lyricsSettings.textSize = math_clamp(
+            settings.textSize, lyricsstrip::kMinTextSize, lyricsstrip::kMaxTextSize);
+    m_lyricsSettings.bandOpacity = math_clamp(settings.bandOpacity, 0, 100);
+    if (!m_config) {
+        return;
     }
-}
-
-void WaveformWidgetFactory::setLyricsTextSize(int value) {
-    m_lyricsTextSize = math_clamp(value, lyricsstrip::kMinTextSize, lyricsstrip::kMaxTextSize);
-    if (m_config) {
-        m_config->setValue(ConfigKey(kWaveformGroup, QStringLiteral("lyrics_text_size")),
-                m_lyricsTextSize);
-    }
+    const auto save = [this](const QString& item, auto value) {
+        m_config->setValue(ConfigKey(kWaveformGroup, item), value);
+    };
+    save(QStringLiteral("lyrics_shown"), m_lyricsSettings.shown);
+    save(QStringLiteral("lyrics_on_stems"), m_lyricsSettings.onStems);
+    save(QStringLiteral("lyrics_at_bottom"), m_lyricsSettings.atBottom);
+    save(QStringLiteral("lyrics_style"), static_cast<int>(m_lyricsSettings.style));
+    save(QStringLiteral("lyrics_layer"), static_cast<int>(m_lyricsSettings.layer));
+    save(QStringLiteral("lyrics_text_size"), m_lyricsSettings.textSize);
+    save(QStringLiteral("lyrics_background_opacity"), m_lyricsSettings.bandOpacity);
 }
 
 void WaveformWidgetFactory::setStemSplitTracks(bool value) {

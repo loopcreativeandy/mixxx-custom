@@ -186,16 +186,11 @@ class WaveformWidgetFactory : public QObject,
     /// behind the EQ-scaled one, so a killed band does not leave a blank strip.
     void setEqGhostWaveform(bool value);
 
-    /// andy-custom CP242: the sung words at the top of the waveform. The renderers ask
-    /// for both in every frame.
-    void setLyricsShown(bool value);
-    /// In pixels, smaller on a low waveform (see lyricsstrip::textSize).
-    void setLyricsTextSize(int value);
-    bool isLyricsShown() const {
-        return m_lyricsShown;
-    }
-    int getLyricsTextSize() const {
-        return m_lyricsTextSize;
+    /// andy-custom CP242: the sung words at the waveform. The renderers ask for them in
+    /// every frame, a change is seen at once.
+    void setLyricsSettings(const lyricsstrip::Settings& settings);
+    const lyricsstrip::Settings& getLyricsSettings() const {
+        return m_lyricsSettings;
     }
 
     bool getUntilMarkShowBeats() const {
@@ -366,8 +361,7 @@ class WaveformWidgetFactory : public QObject,
     float m_stemOutlineOpacity;
     float m_stemOpacity;
     bool m_eqGhostWaveform;
-    bool m_lyricsShown = true;
-    int m_lyricsTextSize = lyricsstrip::kDefaultTextSize;
+    lyricsstrip::Settings m_lyricsSettings;
     std::unique_ptr<ControlObject> m_pStemSplitTracksControl;
 
     bool m_openGlAvailable;

@@ -69,7 +69,8 @@ class allshader::WaveformWidget final : public ::WGLWidget,
     WaveformWidgetType::Type m_type;
     std::unique_ptr<rendergraph::Engine> m_pEngine;
     rendergraph::OpacityNode* m_pOpacityNode;
-    WaveformRendererLyrics* m_pWaveformRendererLyrics;
+    WaveformRendererLyrics* m_pLyricsBehind;
+    WaveformRendererLyrics* m_pLyricsInFront;
     WaveformRenderMark* m_pWaveformRenderMark;
     WaveformRenderMarkRange* m_pWaveformRenderMarkRange;
     WaveformRenderMark* m_pWaveformRenderMarkSlip;

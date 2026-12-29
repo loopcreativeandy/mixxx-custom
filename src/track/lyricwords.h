@@ -4,8 +4,8 @@
 #include <memory>
 #include <vector>
 
-/// When each word of the lyrics is sung (andy-custom, CP242). Shown at the top of the
-/// waveform. Only in memory: it comes from lyrics.sqlite each time a song is loaded.
+/// When each word of the lyrics is sung (andy-custom, CP242). Shown at the edge of
+/// the waveform. Only in memory: it comes from lyrics.sqlite each time a song is loaded.
 struct LyricWord {
     /// Seconds in this very file, as Mixxx counts them.
     double startSeconds = 0.0;

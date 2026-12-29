@@ -134,13 +134,21 @@ class LyricsStripTest : public testing::Test {
     static lyricsstrip::Layout at(double pixelsPerSecond,
             double firstSecond = 9.0,
             float textWidth = 50.f,
-            float length = 1000.f) {
+            float length = 1000.f,
+            lyricsstrip::Style style = lyricsstrip::Style::Words) {
         return lyricsstrip::layout(
                 words()->words,
                 firstSecond,
                 length,
                 [=](double s) { return static_cast<float>((s - firstSecond) * pixelsPerSecond); },
-                [=](int) { return textWidth; });
+                [=](int) { return textWidth; },
+                style,
+                5.f);
+    }
+
+    static lyricsstrip::Layout standing(double seconds, int rows = 1, float length = 1000.f) {
+        return lyricsstrip::standingLayout(
+                words()->words, seconds, length, [](int) { return 50.f; }, rows, 5.f);
     }
 };
 
@@ -194,16 +202,107 @@ TEST_F(LyricsStripTest, OnlyTheSungWordIsLit) {
 
 TEST_F(LyricsStripTest, ALowWaveformGetsSmallerTextOrNone) {
     EXPECT_EQ(16, lyricsstrip::textSize(120.f, 16));
-    EXPECT_EQ(10, lyricsstrip::textSize(40.f, 16));
-    EXPECT_EQ(0, lyricsstrip::textSize(20.f, 16));
+    EXPECT_EQ(12, lyricsstrip::textSize(30.f, 16));
+    EXPECT_EQ(0, lyricsstrip::textSize(15.f, 16));
+    // Two rows share the room.
+    EXPECT_EQ(48, lyricsstrip::textSize(120.f, 60, 1));
+    EXPECT_EQ(24, lyricsstrip::textSize(120.f, 60, 2));
     EXPECT_FLOAT_EQ(0.f, lyricsstrip::height(0));
     EXPECT_FLOAT_EQ(24.f, lyricsstrip::height(16));
 }
 
-// Decided 2026-12-29: "Top labels (CUE, loop, intro / outro) move just below the strip while
-// lyrics are shown. Hotcue labels stay at the bottom."
-TEST_F(LyricsStripTest, LabelsAtTheTopMakeRoom) {
-    const auto labelTop = [](const QString& align, float inset) {
+// Andy, 2026-12-29: "do a few different versions … so I can try out different things".
+TEST_F(LyricsStripTest, TwoRowsGiveAWordRoomUntilTheNextButOne) {
+    const auto layout = at(60, 9.0, 50.f, 1000.f, lyricsstrip::Style::WordsTwoRows);
+    ASSERT_EQ(3u, layout.items.size());
+    EXPECT_FLOAT_EQ(50.f, layout.items[0].width); // cut off in one row
+    EXPECT_FLOAT_EQ(90.f, layout.items[1].x);     // still where it is sung
+    EXPECT_EQ(0, layout.items[0].row);
+    EXPECT_EQ(1, layout.items[1].row);
+    EXPECT_EQ(0, layout.items[2].row); // every phrase begins in the upper row
+}
+
+TEST_F(LyricsStripTest, AWholeLineReadsLikeNormalText) {
+    const auto layout = at(60, 9.0, 50.f, 1000.f, lyricsstrip::Style::Lines);
+    ASSERT_EQ(3u, layout.items.size());
+    EXPECT_FLOAT_EQ(60.f, layout.items[0].x);
+    EXPECT_FLOAT_EQ(115.f, layout.items[1].x);
+    EXPECT_FLOAT_EQ(50.f, layout.items[1].width);
+    EXPECT_FLOAT_EQ(300.f, layout.items[2].x);
+    // Too little room: it ends before the next line.
+    const auto tight = at(20, 9.0, 50.f, 1000.f, lyricsstrip::Style::Lines);
+    ASSERT_EQ(2u, tight.bands.size());
+    EXPECT_LT(tight.bands[0].right, tight.bands[1].left);
+    for (const auto& item : tight.items) {
+        if (item.word < 2) {
+            EXPECT_LE(item.x + item.width, tight.bands[0].right);
+        }
+    }
+}
+
+TEST_F(LyricsStripTest, FirstWordStandsForItsLine) {
+    const auto style = lyricsstrip::Style::FirstWords;
+    const auto layout = at(60, 9.0, 50.f, 1000.f, style);
+    ASSERT_EQ(2u, layout.items.size());
+    EXPECT_EQ(0, layout.items[0].word);
+    EXPECT_FLOAT_EQ(50.f, layout.items[0].width);
+    EXPECT_EQ(2, layout.items[1].word);
+    // Lit as long as its line is sung, not in a pause and not with another line.
+    const auto pWords = words();
+    EXPECT_TRUE(lyricsstrip::isLit(pWords->words, style, 0, 1));
+    EXPECT_FALSE(lyricsstrip::isLit(pWords->words, style, 0, 2));
+    EXPECT_FALSE(lyricsstrip::isLit(pWords->words, style, 0, -1));
+    EXPECT_FALSE(lyricsstrip::isLit(pWords->words, lyricsstrip::Style::Lines, 0, 1));
+}
+
+TEST_F(LyricsStripTest, AStandingLineDoesNotMoveWhileItIsSung) {
+    EXPECT_TRUE(standing(5.0).items.empty()); // long before
+    const auto coming = standing(8.0);
+    const auto sung = standing(10.9);
+    ASSERT_EQ(2u, coming.items.size());
+    ASSERT_EQ(2u, sung.items.size());
+    EXPECT_FLOAT_EQ(coming.items[0].x, sung.items[0].x);
+    // In the middle: two words of 50 and a space of 5.
+    EXPECT_FLOAT_EQ(447.f, sung.items[0].x);
+    EXPECT_FLOAT_EQ(502.f, sung.items[1].x);
+    ASSERT_EQ(1u, sung.bands.size());
+    // Over: the next one comes up, after the last one there is nothing.
+    ASSERT_EQ(1u, standing(12.0).items.size());
+    EXPECT_EQ(2, standing(12.0).items[0].word);
+    EXPECT_TRUE(standing(20.0).items.empty());
+    EXPECT_TRUE(standing(20.0).bands.empty());
+}
+
+TEST_F(LyricsStripTest, StandingInTwoRowsShowsTheNextLineToo) {
+    const auto layout = standing(10.2, 2);
+    ASSERT_EQ(3u, layout.items.size());
+    EXPECT_EQ(0, layout.items[1].row);
+    EXPECT_EQ(1, layout.items[2].row);
+    EXPECT_EQ(1u, layout.bands.size());
+}
+
+TEST_F(LyricsStripTest, AStandingLineThatIsTooLongComesInPieces) {
+    const auto first = standing(10.2, 1, 80.f);
+    ASSERT_EQ(1u, first.items.size());
+    EXPECT_EQ(0, first.items[0].word);
+    const auto second = standing(10.6, 1, 80.f);
+    ASSERT_EQ(1u, second.items.size());
+    EXPECT_EQ(1, second.items[0].word);
+}
+
+TEST_F(LyricsStripTest, UnknownNumbersInTheSettingsBecomeTheDefault) {
+    using namespace lyricsstrip;
+    EXPECT_EQ(Style::StandingTwoLines, styleFrom(5));
+    EXPECT_EQ(Settings{}.style, styleFrom(6));
+    EXPECT_EQ(Settings{}.style, styleFrom(-1));
+    EXPECT_EQ(Layer::Behind, layerFrom(2));
+    EXPECT_EQ(Settings{}.layer, layerFrom(3));
+}
+
+// Decided 2026-12-29: the labels make room for the lyrics, at the top and (since the lyrics
+// can be there too) at the bottom.
+TEST_F(LyricsStripTest, LabelsMakeRoomOnTheSideOfTheLyrics) {
+    const auto labelTop = [](const QString& align, float top, float bottom) {
         WaveformMark mark(QStringLiteral("[Test]"),
                 QString(),
                 QString(),
@@ -215,16 +314,22 @@ TEST_F(LyricsStripTest, LabelsAtTheTopMakeRoom) {
                 QColor(Qt::red),
                 0);
         mark.setBreadth(120.f);
-        mark.setTopInset(inset);
+        mark.setInsets(top, bottom);
         mark.generateImage(1.f);
         return mark.m_label.area().top();
     };
     EXPECT_NEAR(24.0,
-            labelTop(QStringLiteral("top|right"), 24.f) -
-                    labelTop(QStringLiteral("top|right"), 0.f),
+            labelTop(QStringLiteral("top|right"), 24.f, 0.f) -
+                    labelTop(QStringLiteral("top|right"), 0.f, 0.f),
             1e-3);
-    EXPECT_EQ(labelTop(QStringLiteral("bottom|right"), 0.f),
-            labelTop(QStringLiteral("bottom|right"), 24.f));
+    EXPECT_EQ(labelTop(QStringLiteral("bottom|right"), 0.f, 0.f),
+            labelTop(QStringLiteral("bottom|right"), 24.f, 0.f));
+    EXPECT_NEAR(24.0,
+            labelTop(QStringLiteral("bottom|right"), 0.f, 0.f) -
+                    labelTop(QStringLiteral("bottom|right"), 0.f, 24.f),
+            1e-3);
+    EXPECT_EQ(labelTop(QStringLiteral("top|right"), 0.f, 0.f),
+            labelTop(QStringLiteral("top|right"), 0.f, 24.f));
 }
 
 } // namespace

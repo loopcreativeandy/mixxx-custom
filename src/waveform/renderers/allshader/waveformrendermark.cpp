@@ -297,12 +297,12 @@ void allshader::WaveformRenderMark::update() {
                     ? m_waveformRenderer->getBreadth() / 2
                     : m_waveformRenderer->getBreadth());
     // The lyrics move with the playing waveform only, not with the slip one.
-    const float topInset = m_isSlipRenderer
-            ? 0.f
-            : lyricsstrip::topInset(*m_waveformRenderer, markBreadth);
+    const lyricsstrip::Insets insets = m_isSlipRenderer
+            ? lyricsstrip::Insets{}
+            : lyricsstrip::insets(*m_waveformRenderer, markBreadth);
     for (const auto& pMark : std::as_const(m_marks)) {
         pMark->setBreadth(markBreadth);
-        pMark->setTopInset(topInset);
+        pMark->setInsets(insets.top, insets.bottom);
     }
 
     updatePlayPosMarkTexture(m_waveformRenderer->getContext());
@@ -444,10 +444,12 @@ void allshader::WaveformRenderMark::updateDigitsNodeForUntilMark(float x) {
     }
     const float ch = m_pDigitsRenderNode->height();
 
+    const lyricsstrip::Insets insets =
+            lyricsstrip::insets(*m_waveformRenderer, m_waveformRenderer->getBreadth());
     float y = m_untilMarkAlign == Qt::AlignTop
-            ? lyricsstrip::topInset(*m_waveformRenderer, m_waveformRenderer->getBreadth())
+            ? insets.top
             : m_untilMarkAlign == Qt::AlignBottom
-            ? m_waveformRenderer->getBreadth() - ch
+            ? m_waveformRenderer->getBreadth() - ch - insets.bottom
             : m_waveformRenderer->getBreadth() / 2.f;
 
     bool multiLine = m_untilMarkShowBeats && m_untilMarkShowTime &&

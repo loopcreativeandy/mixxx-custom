@@ -163,14 +163,15 @@ class WaveformMark {
         }
     }
 
-    /// andy-custom CP242: labels at the top start this far down (the lyrics are above).
-    void setTopInset(float topInset) {
-        if (m_topInset != topInset) {
-            m_topInset = topInset;
-            if (m_align & Qt::AlignTop) {
-                setNeedsImageUpdate();
-            }
+    /// andy-custom CP242: room for the lyrics; labels at the top start this far down,
+    /// labels at the bottom this far up.
+    void setInsets(float top, float bottom) {
+        if ((m_topInset != top && (m_align & Qt::AlignTop)) ||
+                (m_bottomInset != bottom && (m_align & Qt::AlignBottom))) {
+            setNeedsImageUpdate();
         }
+        m_topInset = top;
+        m_bottomInset = bottom;
     }
 
     // Check if a point (in image coordinates) lies on the line
@@ -195,6 +196,7 @@ class WaveformMark {
     // when the level increased, the marks at the bottom higher.
     int m_level;
     float m_topInset{};
+    float m_bottomInset{};
 
     WaveformMarkLabel m_label;
 

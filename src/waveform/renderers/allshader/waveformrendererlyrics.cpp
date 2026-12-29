@@ -2,6 +2,7 @@
 
 #include <QFontMetricsF>
 #include <QPainter>
+#include <QPainterPath>
 #include <algorithm>
 #include <cmath>
 
@@ -13,7 +14,6 @@
 #include "rendergraph/vertexupdaters/texturedvertexupdater.h"
 #include "track/track.h"
 #include "util/roundtopixel.h"
-#include "waveform/renderers/lyricsstrip.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
 #include "waveform/waveformwidgetfactory.h"
 
@@ -29,6 +29,9 @@ constexpr size_t kMaxResting = 300;
 
 const QColor kText(172, 172, 177);
 const QColor kSung(255, 255, 255);
+/// Dark edge around the letters, so they can be read on top of the waveform.
+const QColor kOutline(0, 0, 0, 210);
+constexpr float kOutlineWidth = 1.5f;
 /// Heard by speech recognition: a bit paler.
 constexpr float kHeardOpacity = 0.6f;
 
@@ -63,21 +66,32 @@ class WordNode : public GeometryNode {
             : m_word(word),
               m_height(lyricsstrip::height(textSize)) {
         initForRectangles<TextureMaterial>(1);
-        QImage image = emptyImage(width, 2 * m_height, devicePixelRatio);
+        QImage image = emptyImage(width + 2 * kOutlineWidth, 2 * m_height, devicePixelRatio);
         m_width = static_cast<float>(image.width()) / devicePixelRatio;
         m_imageHeight = static_cast<float>(image.height()) / devicePixelRatio;
         QPainter painter(&image);
-        painter.setRenderHint(QPainter::TextAntialiasing);
+        painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
         painter.setFont(fontOf(textSize));
         painter.setOpacity(heard ? kHeardOpacity : 1.f);
         const QFontMetricsF metrics(painter.font());
         const qreal baseline =
                 std::round((m_height + metrics.ascent() - metrics.descent()) / 2);
-        painter.setPen(kText);
-        painter.drawText(QPointF(0, baseline), text);
+        const auto paint = [&](qreal y, const QColor& color) {
+            const QPointF position(kOutlineWidth, y);
+            QPainterPath path;
+            path.addText(position, painter.font(), text);
+            painter.strokePath(path,
+                    QPen(kOutline,
+                            2 * kOutlineWidth,
+                            Qt::SolidLine,
+                            Qt::RoundCap,
+                            Qt::RoundJoin));
+            painter.setPen(color);
+            painter.drawText(position, text);
+        };
+        paint(baseline, kText);
         painter.setOpacity(1.f);
-        painter.setPen(kSung);
-        painter.drawText(QPointF(0, m_height + baseline), text);
+        paint(m_height + baseline, kSung);
         painter.end();
         dynamic_cast<TextureMaterial&>(material())
                 .setTexture(std::make_unique<Texture>(pContext, image));
@@ -87,8 +101,10 @@ class WordNode : public GeometryNode {
         return m_word;
     }
 
+    /// `x` and `width` are those of the letters, without their edge.
     void place(float x, float y, float width, bool sung) {
-        width = std::min(width, m_width);
+        x -= kOutlineWidth;
+        width = std::min(width + 2 * kOutlineWidth, m_width);
         const float top = sung ? m_height / m_imageHeight : 0.f;
         TexturedVertexUpdater vertexUpdater{
                 geometry().vertexDataAs<Geometry::TexturedPoint2D>()};
@@ -106,13 +122,13 @@ class WordNode : public GeometryNode {
     float m_imageHeight;
 };
 
-QImage bandImage(QColor color, float height, float devicePixelRatio) {
+QImage bandImage(QColor color, float height, int opacity, float devicePixelRatio) {
     // Left end, one pixel that is stretched, right end.
     QImage image = emptyImage(2 * kBandRadius + 1.f, height, devicePixelRatio);
     // Dark and see-through in the colour of the deck.
     float h, s, v;
     color.getHsvF(&h, &s, &v);
-    color.setHsvF(std::max(0.f, h), s, 0.28f, 0.85f);
+    color.setHsvF(std::max(0.f, h), s, 0.28f, static_cast<float>(opacity) / 100.f);
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
@@ -125,8 +141,10 @@ QImage bandImage(QColor color, float height, float devicePixelRatio) {
 
 } // anonymous namespace
 
-allshader::WaveformRendererLyrics::WaveformRendererLyrics(WaveformWidgetRenderer* pWaveformWidget)
-        : ::WaveformRendererAbstract(pWaveformWidget) {
+allshader::WaveformRendererLyrics::WaveformRendererLyrics(
+        WaveformWidgetRenderer* pWaveformWidget, Place place)
+        : ::WaveformRendererAbstract(pWaveformWidget),
+          m_place(place) {
     auto pBandsNode = std::make_unique<GeometryNode>();
     pBandsNode->initForRectangles<TextureMaterial>(0);
     m_pBandsNode = pBandsNode.get();
@@ -162,13 +180,19 @@ void allshader::WaveformRendererLyrics::clear() {
     }
 }
 
-void allshader::WaveformRendererLyrics::prepare(
-        const LyricWordsPointer& pWords, int textSize, float devicePixelRatio) {
+void allshader::WaveformRendererLyrics::prepare(const LyricWordsPointer& pWords,
+        int textSize,
+        int rows,
+        int bandOpacity,
+        float devicePixelRatio) {
     clear();
     m_pWords = pWords;
     m_textSize = textSize;
+    m_rows = rows;
+    m_bandOpacity = bandOpacity;
     m_devicePixelRatio = devicePixelRatio;
     const QFontMetricsF metrics(fontOf(textSize));
+    m_spaceWidth = static_cast<float>(std::ceil(metrics.horizontalAdvance(QChar(' '))));
     m_textWidths.reserve(pWords->words.size());
     for (const LyricWord& word : pWords->words) {
         m_textWidths.push_back(static_cast<float>(
@@ -177,58 +201,18 @@ void allshader::WaveformRendererLyrics::prepare(
     dynamic_cast<TextureMaterial&>(m_pBandsNode->material())
             .setTexture(std::make_unique<Texture>(m_waveformRenderer->getContext(),
                     bandImage(m_waveformRenderer->getWaveformSignalColors()->getSignalColor(),
-                            lyricsstrip::height(textSize),
+                            static_cast<float>(rows) * lyricsstrip::height(textSize),
+                            bandOpacity,
                             devicePixelRatio)));
     m_pBandsNode->markDirtyMaterial();
 }
 
-void allshader::WaveformRendererLyrics::update() {
-    while (auto* pChild = m_pWordsParent->firstChild()) {
-        auto pNode = m_pWordsParent->detachChildNode(pChild);
-        const int word = static_cast<WordNode*>(pNode.get())->word();
-        m_resting.insert_or_assign(word, std::move(pNode));
-    }
-
-    const LyricWordsPointer pWords = lyricsstrip::shownWords(*m_waveformRenderer);
-    // While slip is active, the moving waveform has the lower half.
-    const float breadth = static_cast<float>(m_waveformRenderer->getBreadth()) /
-            (m_waveformRenderer->isSlipActive() ? 2.f : 1.f);
-    const float devicePixelRatio = m_waveformRenderer->getDevicePixelRatio();
-    const int textSize = lyricsstrip::textSize(
-            breadth, WaveformWidgetFactory::instance()->getLyricsTextSize());
-    const double samplesPerSecond = pWords
-            ? m_waveformRenderer->getTrackInfo()->getSampleRate().toDouble() *
-                    mixxx::kEngineChannelOutputCount
-            : 0.0;
-    if (samplesPerSecond <= 0.0 || textSize <= 0) {
-        clear();
-        return;
-    }
-    if (pWords != m_pWords || textSize != m_textSize || devicePixelRatio != m_devicePixelRatio) {
-        prepare(pWords, textSize, devicePixelRatio);
-    }
-
-    const auto roundToPixel = createFunctionRoundToPixel(devicePixelRatio);
-    const float top = m_waveformRenderer->isSlipActive() ? roundToPixel(breadth) : 0.f;
-    const double firstSecond = m_waveformRenderer->getFirstDisplayedPosition() *
-            m_waveformRenderer->getTrackSamples() / samplesPerSecond;
-    const lyricsstrip::Layout layout = lyricsstrip::layout(
-            m_pWords->words,
-            firstSecond,
-            static_cast<float>(m_waveformRenderer->getLength()),
-            [&](double seconds) {
-                return roundToPixel(static_cast<float>(
-                        m_waveformRenderer->transformSamplePositionInRendererWorld(
-                                seconds * samplesPerSecond)));
-            },
-            [this](int word) { return m_textWidths[static_cast<size_t>(word)]; });
-
-    const float height = lyricsstrip::height(textSize);
-    m_pBandsNode->geometry().allocate(
-            static_cast<int>(layout.bands.size()) * 3 * kVerticesPerRectangle);
+void allshader::WaveformRendererLyrics::drawBands(
+        const std::vector<lyricsstrip::Band>& bands, float top, float height) {
+    m_pBandsNode->geometry().allocate(static_cast<int>(bands.size()) * 3 * kVerticesPerRectangle);
     TexturedVertexUpdater vertexUpdater{
             m_pBandsNode->geometry().vertexDataAs<Geometry::TexturedPoint2D>()};
-    for (const lyricsstrip::Band& band : layout.bands) {
+    for (const lyricsstrip::Band& band : bands) {
         const float end = std::min(kBandRadius, (band.right - band.left) / 2.f);
         const float textureEnd = end / (2 * kBandRadius + 1.f);
         vertexUpdater.addRectangle({band.left, top},
@@ -245,9 +229,77 @@ void allshader::WaveformRendererLyrics::update() {
                 {1.f, 1.f});
     }
     m_pBandsNode->markDirtyGeometry();
+}
 
-    const int sung = lyricsstrip::wordAt(
-            m_pWords->words, m_waveformRenderer->getTruePosSample() / samplesPerSecond);
+void allshader::WaveformRendererLyrics::update() {
+    while (auto* pChild = m_pWordsParent->firstChild()) {
+        auto pNode = m_pWordsParent->detachChildNode(pChild);
+        const int word = static_cast<WordNode*>(pNode.get())->word();
+        m_resting.insert_or_assign(word, std::move(pNode));
+    }
+
+    const lyricsstrip::Settings& settings = WaveformWidgetFactory::instance()->getLyricsSettings();
+    const bool isFront = m_place == Place::InFront;
+    const bool hasBands = settings.bandOpacity > 0 &&
+            isFront == (settings.layer == lyricsstrip::Layer::InFront);
+    const bool hasWords = isFront == (settings.layer != lyricsstrip::Layer::Behind);
+    const LyricWordsPointer pWords = hasBands || hasWords
+            ? lyricsstrip::shownWords(*m_waveformRenderer)
+            : nullptr;
+    // While slip is active, the moving waveform has the lower half.
+    const float breadth = static_cast<float>(m_waveformRenderer->getBreadth()) /
+            (m_waveformRenderer->isSlipActive() ? 2.f : 1.f);
+    const float devicePixelRatio = m_waveformRenderer->getDevicePixelRatio();
+    const int rows = lyricsstrip::rows(settings.style);
+    const int textSize = lyricsstrip::textSize(breadth, settings.textSize, rows);
+    const double samplesPerSecond = pWords
+            ? m_waveformRenderer->getTrackInfo()->getSampleRate().toDouble() *
+                    mixxx::kEngineChannelOutputCount
+            : 0.0;
+    if (samplesPerSecond <= 0.0 || textSize <= 0) {
+        clear();
+        return;
+    }
+    if (pWords != m_pWords || textSize != m_textSize || rows != m_rows ||
+            settings.bandOpacity != m_bandOpacity ||
+            devicePixelRatio != m_devicePixelRatio) {
+        prepare(pWords, textSize, rows, settings.bandOpacity, devicePixelRatio);
+    }
+
+    const auto roundToPixel = createFunctionRoundToPixel(devicePixelRatio);
+    const float rowHeight = lyricsstrip::height(textSize);
+    const float height = static_cast<float>(rows) * rowHeight;
+    const float waveformTop = m_waveformRenderer->isSlipActive() ? breadth : 0.f;
+    const float top = roundToPixel(
+            settings.atBottom ? waveformTop + breadth - height : waveformTop);
+    const double nowSeconds = m_waveformRenderer->getTruePosSample() / samplesPerSecond;
+    const float length = static_cast<float>(m_waveformRenderer->getLength());
+    const auto textWidth = [this](int word) {
+        return m_textWidths[static_cast<size_t>(word)];
+    };
+    const lyricsstrip::Layout layout = lyricsstrip::isStanding(settings.style)
+            ? lyricsstrip::standingLayout(
+                      m_pWords->words, nowSeconds, length, textWidth, rows, m_spaceWidth)
+            : lyricsstrip::layout(
+                      m_pWords->words,
+                      m_waveformRenderer->getFirstDisplayedPosition() *
+                              m_waveformRenderer->getTrackSamples() / samplesPerSecond,
+                      length,
+                      [&](double seconds) {
+                          return roundToPixel(static_cast<float>(
+                                  m_waveformRenderer->transformSamplePositionInRendererWorld(
+                                          seconds * samplesPerSecond)));
+                      },
+                      textWidth,
+                      settings.style,
+                      m_spaceWidth);
+
+    drawBands(hasBands ? layout.bands : std::vector<lyricsstrip::Band>{}, top, height);
+    if (!hasWords) {
+        return;
+    }
+
+    const int sung = lyricsstrip::wordAt(m_pWords->words, nowSeconds);
     int newWords = 0;
     for (const lyricsstrip::Item& item : layout.items) {
         std::unique_ptr<BaseNode> pNode;
@@ -268,7 +320,10 @@ void allshader::WaveformRendererLyrics::update() {
             continue; // next frame
         }
         static_cast<WordNode*>(pNode.get())
-                ->place(item.x, top, item.width, item.word == sung);
+                ->place(item.x,
+                        top + static_cast<float>(item.row) * rowHeight,
+                        item.width,
+                        lyricsstrip::isLit(m_pWords->words, settings.style, item.word, sung));
         m_pWordsParent->appendChildNode(std::move(pNode));
     }
     if (m_resting.size() > kMaxResting) {
