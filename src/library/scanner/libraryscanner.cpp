@@ -270,7 +270,12 @@ void LibraryScanner::slotStartScan() {
     connect(pWatcher,
             &TaskWatcher::allTasksDone,
             this,
-            &LibraryScanner::slotFinishHashedScan);
+            &LibraryScanner::slotFinishHashedScan,
+            // andy-custom CP243: always queued. If the tasks are faster than the loop
+            // below, the last taskDone() is the one in this function, and a direct call
+            // would finish the scan before the results queued by the tasks are read:
+            // new files not added, files that are there marked as missing.
+            Qt::QueuedConnection);
 
     for (const mixxx::FileInfo& rootDir : std::as_const(m_libraryRootDirs)) {
         // Acquire a security bookmark for this directory if we are in a
@@ -317,7 +322,8 @@ void LibraryScanner::slotFinishHashedScan() {
     connect(pWatcher,
             &TaskWatcher::allTasksDone,
             this,
-            &LibraryScanner::slotFinishUnhashedScan);
+            &LibraryScanner::slotFinishUnhashedScan,
+            Qt::QueuedConnection); // CP243, see slotStartScan()
 
     for (mixxx::FileAccess dirAccess : m_scannerGlobal->unhashedDirs()) {
         // no testAndMarkDirectoryScanned() here, because all unhashedDirs()
