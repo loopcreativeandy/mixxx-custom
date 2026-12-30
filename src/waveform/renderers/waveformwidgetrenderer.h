@@ -210,6 +210,9 @@ class WaveformWidgetRenderer {
         return m_pContext;
     }
 
+    /// andy-custom CP251: the deck's button for the lyrics; true where there is none.
+    bool isLyricsButtonOn() const;
+
   protected:
     QString m_group;
     TrackPointer m_pTrack;
@@ -243,6 +246,7 @@ class WaveformWidgetRenderer {
     std::unique_ptr<ControlProxy> m_pRateRatioCO;
     std::unique_ptr<ControlProxy> m_pGainControlObject;
     std::unique_ptr<ControlProxy> m_pTrackSamplesControlObject;
+    std::unique_ptr<ControlProxy> m_pLyricsShown; // andy-custom CP251
     double m_gain;
     double m_trackSamples;
     double m_scaleFactor;

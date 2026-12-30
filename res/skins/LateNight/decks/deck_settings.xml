@@ -26,6 +26,13 @@
 
           <WidgetGroup><Size>0min,1me</Size></WidgetGroup>
 
+          <WidgetGroup><!-- andy-custom CP251: the two rows, next to them the lyrics button -->
+            <Layout>horizontal</Layout>
+            <Children>
+          <WidgetGroup>
+            <Layout>vertical</Layout>
+            <Children>
+
           <WidgetGroup>
             <ObjectName>DeckSettingsGrid</ObjectName>
             <Layout>horizontal</Layout>
@@ -85,6 +92,16 @@
 
             </Children>
           </WidgetGroup><!-- /DeckSettingsGrid row 2 -->
+            </Children>
+          </WidgetGroup>
+              <Template src="skins:LateNight/controls/button_2state.xml">
+                <SetVariable name="TooltipId">andy_lyrics_shown</SetVariable>
+                <SetVariable name="ObjectName">AndyLyricsButton<Variable name="DeckGroup"/></SetVariable>
+                <SetVariable name="ConfigKey"><Variable name="Group"/>,andy_lyrics_shown</SetVariable>
+                <SetVariable name="Size">21f,36f</SetVariable>
+              </Template>
+            </Children>
+          </WidgetGroup>
 
           <WidgetGroup><Size>0min,0me</Size></WidgetGroup>
 

@@ -4,6 +4,7 @@
 // Songs and lyrics here are invented.
 #include <gtest/gtest.h>
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QSqlDatabase>
@@ -71,6 +72,12 @@ class TimedLyricsTest : public LibraryTest {
             }
         }
         QSqlDatabase::removeDatabase(connection);
+        // A new file is known by its time or size. Two written within the same millisecond
+        // would look the same; the box sync never does that.
+        QFile file(filePath());
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        m_fileTime = m_fileTime.addSecs(60);
+        ASSERT_TRUE(file.setFileTime(m_fileTime, QFileDevice::FileModificationTime));
     }
 
     void addSong(int id, const QString& location, const QString& artist, const QString& title) {
@@ -123,6 +130,7 @@ class TimedLyricsTest : public LibraryTest {
     }
 
     QTemporaryDir m_dir;
+    QDateTime m_fileTime = QDateTime::currentDateTime().addDays(-1);
     SearchQueryParser m_parser;
 };
 

@@ -19,8 +19,8 @@ class WaveformRendererLyrics;
 } // namespace allshader
 
 /// The sung words at the edge of the moving waveform (andy-custom, CP242). What goes
-/// where is in lyricsstrip.h. There are two of these, before and after the waveform is
-/// drawn; each draws what the setting puts into its layer. Like the markers, a word is
+/// where is in lyricsstrip.h. There are two of these: the one before the waveform is drawn
+/// draws the bands, the one after it the words. Like the markers, a word is
 /// painted once into a texture and then only moved; that happens when it first comes into
 /// view, a few words per frame, so loading a song never stutters.
 class allshader::WaveformRendererLyrics final : public ::WaveformRendererAbstract,
@@ -47,7 +47,6 @@ class allshader::WaveformRendererLyrics final : public ::WaveformRendererAbstrac
     /// Text size, screen, song or look changed: everything is painted anew.
     void prepare(const LyricWordsPointer& pWords,
             int textSize,
-            int rows,
             int bandOpacity,
             float devicePixelRatio);
     void drawBands(const std::vector<lyricsstrip::Band>& bands, float top, float height);
@@ -63,7 +62,6 @@ class allshader::WaveformRendererLyrics final : public ::WaveformRendererAbstrac
     std::vector<float> m_textWidths;
     float m_spaceWidth{};
     int m_textSize{};
-    int m_rows{};
     int m_bandOpacity{};
     float m_devicePixelRatio{};
 

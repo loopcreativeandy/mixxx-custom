@@ -490,10 +490,6 @@ bool WaveformWidgetFactory::setConfig(UserSettingsPointer config) {
             .shown = lyricsValue(QStringLiteral("lyrics_shown"), defaults.shown),
             .onStems = lyricsValue(QStringLiteral("lyrics_on_stems"), defaults.onStems),
             .atBottom = lyricsValue(QStringLiteral("lyrics_at_bottom"), defaults.atBottom),
-            .style = lyricsstrip::styleFrom(lyricsValue(
-                    QStringLiteral("lyrics_style"), static_cast<int>(defaults.style))),
-            .layer = lyricsstrip::layerFrom(lyricsValue(
-                    QStringLiteral("lyrics_layer"), static_cast<int>(defaults.layer))),
             .textSize = lyricsValue(QStringLiteral("lyrics_text_size"), defaults.textSize),
             .bandOpacity = lyricsValue(
                     QStringLiteral("lyrics_background_opacity"), defaults.bandOpacity),
@@ -1571,8 +1567,6 @@ void WaveformWidgetFactory::setLyricsSettings(const lyricsstrip::Settings& setti
     save(QStringLiteral("lyrics_shown"), m_lyricsSettings.shown);
     save(QStringLiteral("lyrics_on_stems"), m_lyricsSettings.onStems);
     save(QStringLiteral("lyrics_at_bottom"), m_lyricsSettings.atBottom);
-    save(QStringLiteral("lyrics_style"), static_cast<int>(m_lyricsSettings.style));
-    save(QStringLiteral("lyrics_layer"), static_cast<int>(m_lyricsSettings.layer));
     save(QStringLiteral("lyrics_text_size"), m_lyricsSettings.textSize);
     save(QStringLiteral("lyrics_background_opacity"), m_lyricsSettings.bandOpacity);
 }

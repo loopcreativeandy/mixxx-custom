@@ -22,6 +22,7 @@
 #include "test/soundsourceproviderregistration.h"
 #include "track/track.h"
 #include "util/cmdlineargs.h"
+#include "waveform/renderers/waveformwidgetrenderer.h"
 #ifdef __RUBBERBAND__
 #include "engine/bufferscalers/rubberbandworkerpool.h"
 #endif
@@ -445,6 +446,26 @@ TEST(LoadTargetDeckTest, StaleOrEmptyRotationStateIsSafe) {
     EXPECT_EQ(0, chooseTarget({kStopped, kStopped}, {kEmpty, kEmpty}, 3));
     // No decks at all.
     EXPECT_EQ(-1, chooseTarget({}, {}, -1));
+}
+
+// Andy, 2026-12-30: "a toggle for showing lyrics, like a quick toggle per song, a button
+// somewhere that can show them or hide them. So they only show if I want to have them."
+TEST_F(PlayerManagerTest, LyricsButtonOfADeckHidesTheWordsOfThatDeckOnly) {
+    WaveformWidgetRenderer deck1(QStringLiteral("[Channel1]"));
+    WaveformWidgetRenderer deck2(QStringLiteral("[Channel2]"));
+    WaveformWidgetRenderer sampler(QStringLiteral("[Sampler1]"));
+    ASSERT_TRUE(deck1.init());
+    ASSERT_TRUE(deck2.init());
+    ASSERT_TRUE(sampler.init());
+    EXPECT_TRUE(deck1.isLyricsButtonOn());
+    EXPECT_TRUE(sampler.isLyricsButtonOn()); // has no such button
+
+    const ConfigKey button(QStringLiteral("[Channel1]"), QStringLiteral("andy_lyrics_shown"));
+    ControlObject::set(button, 0.0);
+    EXPECT_FALSE(deck1.isLyricsButtonOn());
+    EXPECT_TRUE(deck2.isLyricsButtonOn());
+    ControlObject::set(button, 1.0);
+    EXPECT_TRUE(deck1.isLyricsButtonOn());
 }
 
 } // namespace

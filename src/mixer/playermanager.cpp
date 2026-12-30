@@ -503,6 +503,12 @@ void PlayerManager::addDeckInner() {
                 ConfigKey(deckGroup, QStringLiteral("andy_hotcue_bank")));
         pBank->setButtonMode(mixxx::control::ButtonMode::Toggle);
         m_andyPreviewDeckButtons.push_back(std::move(pBank));
+        // andy-custom CP251: the button in the deck that shows or hides the lyrics at the
+        // waveform. Stays as it is for the next song and after a restart.
+        auto pLyrics = std::make_unique<ControlPushButton>(
+                ConfigKey(deckGroup, QStringLiteral("andy_lyrics_shown")), true, 1.0);
+        pLyrics->setButtonMode(mixxx::control::ButtonMode::Toggle);
+        m_andyPreviewDeckButtons.push_back(std::move(pLyrics));
     }
     connect(pDeck,
             &BaseTrackPlayer::noVinylControlInputConfigured,

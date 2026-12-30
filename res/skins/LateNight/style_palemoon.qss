@@ -2396,6 +2396,17 @@ WPushButton#PlayDeck[value="0"] {
       image: url(skins:LateNight/palemoon/buttons/btn__keylock_active_34.svg) no-repeat center center;
     }
 
+  /* andy-custom CP251 */
+  #AndyLyricsButton12[displayValue="0"], #AndyLyricsButton34[displayValue="0"] {
+    image: url(skins:LateNight/palemoon/buttons/btn__andy_lyrics.svg) no-repeat center center;
+    }
+    #AndyLyricsButton12[displayValue="1"] {
+      image: url(skins:LateNight/palemoon/buttons/btn__andy_lyrics_active_12.svg) no-repeat center center;
+    }
+    #AndyLyricsButton34[displayValue="1"] {
+      image: url(skins:LateNight/palemoon/buttons/btn__andy_lyrics_active_34.svg) no-repeat center center;
+    }
+
 #StemControlsToggle[displayValue="0"] {
   image: url(skins:LateNight/palemoon/buttons/btn__stem_controls_expand.svg) no-repeat center center;
   }

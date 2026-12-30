@@ -35,18 +35,7 @@ DlgPrefWaveform::DlgPrefWaveform(
     setupUi(this);
 
     lyricsTextSizeSpinBox->setRange(lyricsstrip::kMinTextSize, lyricsstrip::kMaxTextSize);
-    // Filled before the first slotUpdate(), which saves what the widgets show. In the
-    // order of lyricsstrip::Style and lyricsstrip::Layer, the index is the value.
-    lyricsStyleComboBox->addItems({tr("Moving: every word where it is sung"),
-            tr("Moving: words in two rows"),
-            tr("Moving: whole lines"),
-            tr("Moving: only the first word of a line"),
-            tr("Standing still: the line being sung"),
-            tr("Standing still: this line and the next one"),
-            tr("Moving: like VirtualDJ, words pushed along when it gets tight")});
-    lyricsLayerComboBox->addItems({tr("Words and background in front of the waveform"),
-            tr("Words in front, background behind the waveform"),
-            tr("Words and background behind the waveform")});
+    // Filled before the first slotUpdate(), which saves what the widgets show.
     lyricsPositionComboBox->addItems({tr("At the top"), tr("At the bottom")});
 
     // Waveform overview init
@@ -199,13 +188,10 @@ DlgPrefWaveform::DlgPrefWaveform(
                 this,
                 &DlgPrefWaveform::slotLyricsChanged);
     }
-    for (QComboBox* pComboBox :
-            {lyricsStyleComboBox, lyricsLayerComboBox, lyricsPositionComboBox}) {
-        connect(pComboBox,
-                QOverload<int>::of(&QComboBox::currentIndexChanged),
-                this,
-                &DlgPrefWaveform::slotLyricsChanged);
-    }
+    connect(lyricsPositionComboBox,
+            QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this,
+            &DlgPrefWaveform::slotLyricsChanged);
     connect(allVisualGain,
             QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this,
@@ -740,8 +726,6 @@ void DlgPrefWaveform::showLyricsSettings(const lyricsstrip::Settings& settings) 
     lyricsOnStemsCheckBox->setChecked(settings.onStems);
     lyricsTextSizeSpinBox->setValue(settings.textSize);
     lyricsBackgroundSpinBox->setValue(settings.bandOpacity);
-    lyricsStyleComboBox->setCurrentIndex(static_cast<int>(settings.style));
-    lyricsLayerComboBox->setCurrentIndex(static_cast<int>(settings.layer));
     lyricsPositionComboBox->setCurrentIndex(settings.atBottom ? 1 : 0);
     m_showingLyricsSettings = false;
     slotLyricsChanged();
@@ -756,16 +740,12 @@ void DlgPrefWaveform::slotLyricsChanged() {
             .shown = shown,
             .onStems = lyricsOnStemsCheckBox->isChecked(),
             .atBottom = lyricsPositionComboBox->currentIndex() == 1,
-            .style = lyricsstrip::styleFrom(lyricsStyleComboBox->currentIndex()),
-            .layer = lyricsstrip::layerFrom(lyricsLayerComboBox->currentIndex()),
             .textSize = lyricsTextSizeSpinBox->value(),
             .bandOpacity = lyricsBackgroundSpinBox->value(),
     });
     for (QWidget* pWidget : std::initializer_list<QWidget*>{lyricsOnStemsCheckBox,
                  lyricsTextSizeSpinBox,
                  lyricsBackgroundSpinBox,
-                 lyricsStyleComboBox,
-                 lyricsLayerComboBox,
                  lyricsPositionComboBox}) {
         pWidget->setEnabled(shown);
     }

@@ -543,6 +543,12 @@ void Tooltips::addStandardTooltips() {
             << tr("Switches the hotcue buttons of this deck between "
                   "hotcues 1-8 and 9-16.");
 
+    // andy-custom CP251
+    add("andy_lyrics_shown")
+            << tr("Lyrics")
+            << tr("Shows or hides the words at the waveform of this deck.")
+            << tr("Only for songs whose word times are known.");
+
     // Used in cue/hotcue/loop tooltips below.
     QString quantizeSnap = tr("If quantize is enabled, snaps to the nearest beat.");
     add("quantize")

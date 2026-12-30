@@ -1,6 +1,6 @@
 // Andy, 2026-12-29: "I would love to have a feature where the lyrics are actually written
-// next to the waveform like Virtual DJ does it." = every word where it is sung, cut off
-// where the next one begins, the sung one lit; also for stems.
+// next to the waveform like Virtual DJ does it." = every word where it is sung, the sung
+// one lit; also for stems.
 // Songs and lyrics here are invented.
 #include <gtest/gtest.h>
 
@@ -134,21 +134,14 @@ class LyricsStripTest : public testing::Test {
     static lyricsstrip::Layout at(double pixelsPerSecond,
             double firstSecond = 9.0,
             float textWidth = 50.f,
-            float length = 1000.f,
-            lyricsstrip::Style style = lyricsstrip::Style::Words) {
+            float length = 1000.f) {
         return lyricsstrip::layout(
                 words()->words,
                 firstSecond,
                 length,
                 [=](double s) { return static_cast<float>((s - firstSecond) * pixelsPerSecond); },
                 [=](int) { return textWidth; },
-                style,
                 5.f);
-    }
-
-    static lyricsstrip::Layout standing(double seconds, int rows = 1, float length = 1000.f) {
-        return lyricsstrip::standingLayout(
-                words()->words, seconds, length, [](int) { return 50.f; }, rows, 5.f);
     }
 };
 
@@ -165,12 +158,7 @@ TEST_F(LyricsStripTest, EveryWordStandsWhereItIsSung) {
     EXPECT_GT(layout.bands[1].left, 740.f);
 }
 
-TEST_F(LyricsStripTest, TooLittleRoomCutsAWordOffBeforeTheNextOne) {
-    const auto layout = at(60); // half a second = 30 px, the text needs 50
-    ASSERT_EQ(3u, layout.items.size());
-    EXPECT_LT(layout.items[0].x + layout.items[0].width, layout.items[1].x);
-    EXPECT_FLOAT_EQ(50.f, layout.items[1].width); // the pause after it has room
-    // Zoomed far out: bands never lie on top of each other, no scraps of letters.
+TEST_F(LyricsStripTest, ZoomedFarOutThereAreNoScrapsAndNoOverlap) {
     const auto zoomedOut = at(4);
     EXPECT_LT(zoomedOut.bands[0].right, zoomedOut.bands[1].left);
     for (const auto& item : zoomedOut.items) {
@@ -204,46 +192,15 @@ TEST_F(LyricsStripTest, ALowWaveformGetsSmallerTextOrNone) {
     EXPECT_EQ(16, lyricsstrip::textSize(120.f, 16));
     EXPECT_EQ(12, lyricsstrip::textSize(30.f, 16));
     EXPECT_EQ(0, lyricsstrip::textSize(15.f, 16));
-    // Two rows share the room.
-    EXPECT_EQ(48, lyricsstrip::textSize(120.f, 60, 1));
-    EXPECT_EQ(24, lyricsstrip::textSize(120.f, 60, 2));
+    EXPECT_EQ(48, lyricsstrip::textSize(120.f, 60));
     EXPECT_FLOAT_EQ(0.f, lyricsstrip::height(0));
     EXPECT_FLOAT_EQ(24.f, lyricsstrip::height(16));
 }
 
-// Andy, 2026-12-29: "do a few different versions … so I can try out different things".
-TEST_F(LyricsStripTest, TwoRowsGiveAWordRoomUntilTheNextButOne) {
-    const auto layout = at(60, 9.0, 50.f, 1000.f, lyricsstrip::Style::WordsTwoRows);
-    ASSERT_EQ(3u, layout.items.size());
-    EXPECT_FLOAT_EQ(50.f, layout.items[0].width); // cut off in one row
-    EXPECT_FLOAT_EQ(90.f, layout.items[1].x);     // still where it is sung
-    EXPECT_EQ(0, layout.items[0].row);
-    EXPECT_EQ(1, layout.items[1].row);
-    EXPECT_EQ(0, layout.items[2].row); // every phrase begins in the upper row
-}
-
-TEST_F(LyricsStripTest, AWholeLineReadsLikeNormalText) {
-    const auto layout = at(60, 9.0, 50.f, 1000.f, lyricsstrip::Style::Lines);
-    ASSERT_EQ(3u, layout.items.size());
-    EXPECT_FLOAT_EQ(60.f, layout.items[0].x);
-    EXPECT_FLOAT_EQ(115.f, layout.items[1].x);
-    EXPECT_FLOAT_EQ(50.f, layout.items[1].width);
-    EXPECT_FLOAT_EQ(300.f, layout.items[2].x);
-    // Too little room: it ends before the next line.
-    const auto tight = at(20, 9.0, 50.f, 1000.f, lyricsstrip::Style::Lines);
-    ASSERT_EQ(2u, tight.bands.size());
-    EXPECT_LT(tight.bands[0].right, tight.bands[1].left);
-    for (const auto& item : tight.items) {
-        if (item.word < 2) {
-            EXPECT_LE(item.x + item.width, tight.bands[0].right);
-        }
-    }
-}
-
 // Andy, 2026-12-30: "how Virtual DJ does the lyrics and see how we can adapt it to that
 // better" = tight words are pushed along, not cut off, and back in place at the next gap.
+// After trying all versions: "I want to do it the virtual DJ way", the others are gone.
 TEST_F(LyricsStripTest, LikeVirtualDjTightWordsArePushedAlong) {
-    const auto style = lyricsstrip::Style::WordsPushed;
     const auto pWords = words(QStringLiteral(
             R"([[1.0,1.2,0,"a"],[1.2,1.4,0,"b"],[1.4,1.6,0,"c"],[4.0,5.0,0,"d"],[6.0,6.2,1,"e"]])"));
     const auto at100 = [&](float textWidth) {
@@ -253,7 +210,6 @@ TEST_F(LyricsStripTest, LikeVirtualDjTightWordsArePushedAlong) {
                 1000.f,
                 [](double s) { return static_cast<float>(s * 100); },
                 [=](int) { return textWidth; },
-                style,
                 5.f);
     };
     // Room for all: every word exactly where it is sung.
@@ -284,77 +240,6 @@ TEST_F(LyricsStripTest, LikeVirtualDjTightWordsArePushedAlong) {
             EXPECT_LE(item.x + item.width, full.bands[0].right);
         }
     }
-}
-
-TEST_F(LyricsStripTest, TheBandHasTheColourOfItsDeck) {
-    const QColor other(Qt::green);
-    const QColor left = lyricsstrip::bandColor(QStringLiteral("[Channel1]"), other);
-    const QColor right = lyricsstrip::bandColor(QStringLiteral("[Channel2]"), other);
-    EXPECT_GT(left.blue(), left.red());
-    EXPECT_GT(right.red(), right.blue());
-    EXPECT_EQ(left, lyricsstrip::bandColor(QStringLiteral("[Channel3]"), other));
-    EXPECT_EQ(right, lyricsstrip::bandColor(QStringLiteral("[Channel4]"), other));
-    EXPECT_EQ(other, lyricsstrip::bandColor(QStringLiteral("[Sampler1]"), other));
-}
-
-TEST_F(LyricsStripTest, FirstWordStandsForItsLine) {
-    const auto style = lyricsstrip::Style::FirstWords;
-    const auto layout = at(60, 9.0, 50.f, 1000.f, style);
-    ASSERT_EQ(2u, layout.items.size());
-    EXPECT_EQ(0, layout.items[0].word);
-    EXPECT_FLOAT_EQ(50.f, layout.items[0].width);
-    EXPECT_EQ(2, layout.items[1].word);
-    // Lit as long as its line is sung, not in a pause and not with another line.
-    const auto pWords = words();
-    EXPECT_TRUE(lyricsstrip::isLit(pWords->words, style, 0, 1));
-    EXPECT_FALSE(lyricsstrip::isLit(pWords->words, style, 0, 2));
-    EXPECT_FALSE(lyricsstrip::isLit(pWords->words, style, 0, -1));
-    EXPECT_FALSE(lyricsstrip::isLit(pWords->words, lyricsstrip::Style::Lines, 0, 1));
-}
-
-TEST_F(LyricsStripTest, AStandingLineDoesNotMoveWhileItIsSung) {
-    EXPECT_TRUE(standing(5.0).items.empty()); // long before
-    const auto coming = standing(8.0);
-    const auto sung = standing(10.9);
-    ASSERT_EQ(2u, coming.items.size());
-    ASSERT_EQ(2u, sung.items.size());
-    EXPECT_FLOAT_EQ(coming.items[0].x, sung.items[0].x);
-    // In the middle: two words of 50 and a space of 5.
-    EXPECT_FLOAT_EQ(447.f, sung.items[0].x);
-    EXPECT_FLOAT_EQ(502.f, sung.items[1].x);
-    ASSERT_EQ(1u, sung.bands.size());
-    // Over: the next one comes up, after the last one there is nothing.
-    ASSERT_EQ(1u, standing(12.0).items.size());
-    EXPECT_EQ(2, standing(12.0).items[0].word);
-    EXPECT_TRUE(standing(20.0).items.empty());
-    EXPECT_TRUE(standing(20.0).bands.empty());
-}
-
-TEST_F(LyricsStripTest, StandingInTwoRowsShowsTheNextLineToo) {
-    const auto layout = standing(10.2, 2);
-    ASSERT_EQ(3u, layout.items.size());
-    EXPECT_EQ(0, layout.items[1].row);
-    EXPECT_EQ(1, layout.items[2].row);
-    EXPECT_EQ(1u, layout.bands.size());
-}
-
-TEST_F(LyricsStripTest, AStandingLineThatIsTooLongComesInPieces) {
-    const auto first = standing(10.2, 1, 80.f);
-    ASSERT_EQ(1u, first.items.size());
-    EXPECT_EQ(0, first.items[0].word);
-    const auto second = standing(10.6, 1, 80.f);
-    ASSERT_EQ(1u, second.items.size());
-    EXPECT_EQ(1, second.items[0].word);
-}
-
-TEST_F(LyricsStripTest, UnknownNumbersInTheSettingsBecomeTheDefault) {
-    using namespace lyricsstrip;
-    EXPECT_EQ(lyricsstrip::Style::StandingTwoLines, styleFrom(5));
-    EXPECT_EQ(lyricsstrip::Style::WordsPushed, styleFrom(6));
-    EXPECT_EQ(Settings{}.style, styleFrom(7));
-    EXPECT_EQ(Settings{}.style, styleFrom(-1));
-    EXPECT_EQ(Layer::Behind, layerFrom(2));
-    EXPECT_EQ(Settings{}.layer, layerFrom(3));
 }
 
 // Decided 2026-12-29: the labels make room for the lyrics, at the top and (since the lyrics

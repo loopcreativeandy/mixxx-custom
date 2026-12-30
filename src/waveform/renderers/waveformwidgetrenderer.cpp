@@ -115,6 +115,10 @@ bool WaveformWidgetRenderer::init() {
             m_group, QStringLiteral("total_gain"));
     m_pTrackSamplesControlObject = std::make_unique<ControlProxy>(
             m_group, QStringLiteral("track_samples"));
+    m_pLyricsShown = std::make_unique<ControlProxy>(m_group,
+            QStringLiteral("andy_lyrics_shown"),
+            nullptr,
+            ControlFlag::AllowMissingOrInvalid);
 
     for (auto* pRendered : std::as_const(m_rendererStack)) {
         VERIFY_OR_DEBUG_ASSERT(pRendered->init()) {
@@ -122,6 +126,10 @@ bool WaveformWidgetRenderer::init() {
         }
     }
     return true;
+}
+
+bool WaveformWidgetRenderer::isLyricsButtonOn() const {
+    return !m_pLyricsShown || !m_pLyricsShown->valid() || m_pLyricsShown->toBool();
 }
 
 void WaveformWidgetRenderer::onPreRender(VSyncTimeProvider* vsyncThread) {
