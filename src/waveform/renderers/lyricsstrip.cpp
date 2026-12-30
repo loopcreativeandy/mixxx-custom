@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "mixer/playermanager.h"
 #include "track/track.h"
 #include "waveform/renderers/waveformwidgetrenderer.h"
 #include "waveform/waveformwidgetfactory.h"
@@ -40,7 +41,7 @@ int firstAfter(const std::vector<LyricWord>& words, double seconds) {
 namespace lyricsstrip {
 
 Style styleFrom(int value) {
-    return value >= 0 && value <= static_cast<int>(Style::StandingTwoLines)
+    return value >= 0 && value <= static_cast<int>(Style::WordsPushed)
             ? static_cast<Style>(value)
             : Settings{}.style;
 }
@@ -67,6 +68,14 @@ int textSize(float breadth, int wanted, int rows) {
 
 float height(int textSize) {
     return textSize <= 0 ? 0.f : std::ceil(static_cast<float>(textSize) * 1.5f);
+}
+
+QColor bandColor(const QString& group, const QColor& other) {
+    int deck = 0;
+    if (!PlayerManager::isDeckGroup(group, &deck)) {
+        return other;
+    }
+    return deck % 2 == 1 ? QColor(20, 110, 200) : QColor(200, 25, 45);
 }
 
 LyricWordsPointer shownWords(const WaveformWidgetRenderer& renderer) {
@@ -131,6 +140,8 @@ Layout layout(const std::vector<LyricWord>& words,
         --first;
     }
     const int rowCount = rows(style);
+    // These styles never cut a word off for the sake of the next one.
+    const bool isWhole = style == Style::Lines || style == Style::WordsPushed;
     while (first < count) {
         const float start = xOf(at(first).startSeconds);
         const float left = start - kBandPadding;
@@ -150,16 +161,22 @@ Layout layout(const std::vector<LyricWord>& words,
         float right = left;
         float follows = start;
         for (int i = first; i < end; ++i) {
-            const float x = style == Style::Lines ? follows : xOf(at(i).startSeconds);
+            float x = follows;
+            if (style != Style::Lines) {
+                x = xOf(at(i).startSeconds);
+                if (style == Style::WordsPushed) {
+                    x = std::max(x, follows);
+                }
+            }
             float width = textWidth(i);
-            if (style != Style::Lines && i + rowCount < end) {
+            if (!isWhole && i + rowCount < end) {
                 width = std::min(width, xOf(at(i + rowCount).startSeconds) - x - kWordGap);
             } else if (!isLast) {
                 width = std::min(width, limit - x);
             }
             follows = x + textWidth(i) + spaceWidth;
             right = std::max(right, x + std::max(0.f, width));
-            if (style == Style::Words || style == Style::WordsTwoRows) {
+            if (style != Style::Lines && style != Style::FirstWords) {
                 right = std::max(right, xOf(at(i).endSeconds));
             }
             if (width >= kMinWordWidth && x < length && x + width > 0.f) {

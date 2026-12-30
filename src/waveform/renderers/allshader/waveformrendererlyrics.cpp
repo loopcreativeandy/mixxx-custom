@@ -200,7 +200,9 @@ void allshader::WaveformRendererLyrics::prepare(const LyricWordsPointer& pWords,
     }
     dynamic_cast<TextureMaterial&>(m_pBandsNode->material())
             .setTexture(std::make_unique<Texture>(m_waveformRenderer->getContext(),
-                    bandImage(m_waveformRenderer->getWaveformSignalColors()->getSignalColor(),
+                    bandImage(lyricsstrip::bandColor(m_waveformRenderer->getGroup(),
+                                      m_waveformRenderer->getWaveformSignalColors()
+                                              ->getSignalColor()),
                             static_cast<float>(rows) * lyricsstrip::height(textSize),
                             bandOpacity,
                             devicePixelRatio)));

@@ -240,6 +240,63 @@ TEST_F(LyricsStripTest, AWholeLineReadsLikeNormalText) {
     }
 }
 
+// Andy, 2026-12-30: "how Virtual DJ does the lyrics and see how we can adapt it to that
+// better" = tight words are pushed along, not cut off, and back in place at the next gap.
+TEST_F(LyricsStripTest, LikeVirtualDjTightWordsArePushedAlong) {
+    const auto style = lyricsstrip::Style::WordsPushed;
+    const auto pWords = words(QStringLiteral(
+            R"([[1.0,1.2,0,"a"],[1.2,1.4,0,"b"],[1.4,1.6,0,"c"],[4.0,5.0,0,"d"],[6.0,6.2,1,"e"]])"));
+    const auto at100 = [&](float textWidth) {
+        return lyricsstrip::layout(
+                pWords->words,
+                0.0,
+                1000.f,
+                [](double s) { return static_cast<float>(s * 100); },
+                [=](int) { return textWidth; },
+                style,
+                5.f);
+    };
+    // Room for all: every word exactly where it is sung.
+    const auto wide = at100(10.f);
+    ASSERT_EQ(5u, wide.items.size());
+    EXPECT_FLOAT_EQ(120.f, wide.items[1].x);
+    EXPECT_FLOAT_EQ(140.f, wide.items[2].x);
+    // Tight: whole words one after the other, a space between them.
+    const auto tight = at100(50.f);
+    ASSERT_EQ(5u, tight.items.size());
+    EXPECT_FLOAT_EQ(100.f, tight.items[0].x);
+    EXPECT_FLOAT_EQ(155.f, tight.items[1].x);
+    EXPECT_FLOAT_EQ(210.f, tight.items[2].x);
+    for (const auto& item : tight.items) {
+        EXPECT_FLOAT_EQ(50.f, item.width);
+    }
+    // After the gap back where it is sung, the band lasts as long as the voice.
+    EXPECT_FLOAT_EQ(400.f, tight.items[3].x);
+    ASSERT_EQ(2u, tight.bands.size());
+    EXPECT_GE(tight.bands[0].right, 500.f);
+    // No room left before the next line: that one keeps its place, this one ends.
+    const auto full = at100(170.f);
+    ASSERT_EQ(2u, full.bands.size());
+    EXPECT_LT(full.bands[0].right, full.bands[1].left);
+    EXPECT_FLOAT_EQ(600.f, full.items.back().x);
+    for (const auto& item : full.items) {
+        if (item.word < 4) {
+            EXPECT_LE(item.x + item.width, full.bands[0].right);
+        }
+    }
+}
+
+TEST_F(LyricsStripTest, TheBandHasTheColourOfItsDeck) {
+    const QColor other(Qt::green);
+    const QColor left = lyricsstrip::bandColor(QStringLiteral("[Channel1]"), other);
+    const QColor right = lyricsstrip::bandColor(QStringLiteral("[Channel2]"), other);
+    EXPECT_GT(left.blue(), left.red());
+    EXPECT_GT(right.red(), right.blue());
+    EXPECT_EQ(left, lyricsstrip::bandColor(QStringLiteral("[Channel3]"), other));
+    EXPECT_EQ(right, lyricsstrip::bandColor(QStringLiteral("[Channel4]"), other));
+    EXPECT_EQ(other, lyricsstrip::bandColor(QStringLiteral("[Sampler1]"), other));
+}
+
 TEST_F(LyricsStripTest, FirstWordStandsForItsLine) {
     const auto style = lyricsstrip::Style::FirstWords;
     const auto layout = at(60, 9.0, 50.f, 1000.f, style);
@@ -293,7 +350,8 @@ TEST_F(LyricsStripTest, AStandingLineThatIsTooLongComesInPieces) {
 TEST_F(LyricsStripTest, UnknownNumbersInTheSettingsBecomeTheDefault) {
     using namespace lyricsstrip;
     EXPECT_EQ(Style::StandingTwoLines, styleFrom(5));
-    EXPECT_EQ(Settings{}.style, styleFrom(6));
+    EXPECT_EQ(Style::WordsPushed, styleFrom(6));
+    EXPECT_EQ(Settings{}.style, styleFrom(7));
     EXPECT_EQ(Settings{}.style, styleFrom(-1));
     EXPECT_EQ(Layer::Behind, layerFrom(2));
     EXPECT_EQ(Settings{}.layer, layerFrom(3));

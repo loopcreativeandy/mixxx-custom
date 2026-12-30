@@ -42,7 +42,8 @@ DlgPrefWaveform::DlgPrefWaveform(
             tr("Moving: whole lines"),
             tr("Moving: only the first word of a line"),
             tr("Standing still: the line being sung"),
-            tr("Standing still: this line and the next one")});
+            tr("Standing still: this line and the next one"),
+            tr("Moving: like VirtualDJ, words pushed along when it gets tight")});
     lyricsLayerComboBox->addItems({tr("Words and background in front of the waveform"),
             tr("Words in front, background behind the waveform"),
             tr("Words and background behind the waveform")});

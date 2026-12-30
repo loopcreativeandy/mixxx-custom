@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <functional>
 #include <vector>
 
@@ -8,10 +9,8 @@
 class WaveformWidgetRenderer;
 
 /// The strip with the lyrics at the edge of a waveform (andy-custom, CP242): what goes
-/// where. Drawn by allshader::WaveformRendererLyrics. The first style looks like
-/// VirtualDJ: every word starts where it is sung, the words of one phrase share a band, a
-/// word that has too little room is cut off where the next one begins. The other styles
-/// (CP245) are there to be tried out.
+/// where. Drawn by allshader::WaveformRendererLyrics. The words of one phrase share a
+/// band. The styles (CP245, CP246) are there to be tried out.
 namespace lyricsstrip {
 
 constexpr int kDefaultTextSize = 16;
@@ -21,7 +20,7 @@ constexpr int kDefaultBandOpacity = 60;
 
 /// Saved as numbers in mixxx.cfg: don't renumber.
 enum class Style {
-    /// Every word where it is sung.
+    /// Every word where it is sung, cut off where the next one begins.
     Words = 0,
     /// The same in two rows by turns, so a word has room until the next but one.
     WordsTwoRows = 1,
@@ -33,6 +32,9 @@ enum class Style {
     StandingLine = 4,
     /// The same with the next line below.
     StandingTwoLines = 5,
+    /// As in VirtualDJ: every word where it is sung, but never before the one in front of
+    /// it has ended. Pushed along like that, it is back in place at the next gap.
+    WordsPushed = 6,
 };
 
 /// What the waveform is drawn over.
@@ -69,6 +71,10 @@ bool isStanding(Style style);
 int textSize(float breadth, int wanted, int rows = 1);
 /// Height of one row for that text size.
 float height(int textSize);
+
+/// Colour of the band: blue for the decks on the left (1, 3), red for those on the right
+/// (2, 4), `other` for everything else. Only its hue and saturation count.
+QColor bandColor(const QString& group, const QColor& other);
 
 /// The words to show for the loaded song; nullptr if it has none or they are switched off.
 LyricWordsPointer shownWords(const WaveformWidgetRenderer& renderer);
