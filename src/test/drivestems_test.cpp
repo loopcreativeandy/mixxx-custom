@@ -21,6 +21,7 @@
 #include "library/trackset/crate/crate.h"
 #include "library/trackset/crate/cratetablemodel.h"
 #include "test/librarytest.h"
+#include "test/playerinfofortest.h"
 #include "track/track.h"
 
 using namespace mixxx::drivestems;
@@ -34,12 +35,12 @@ class DriveStemsTest : public LibraryTest {
   protected:
     void SetUp() override {
         ASSERT_TRUE(m_dir.isValid());
-        makeDir(QStringLiteral("laptop/myLibrary/stems"));
-        makeDir(QStringLiteral("laptop/nuoStems"));
-        makeDir(QStringLiteral("E/myLibrary/stems"));
+        makeDir(QStringLiteral("laptop/homeMusic/stems"));
+        makeDir(QStringLiteral("laptop/oldStems"));
+        makeDir(QStringLiteral("E/homeMusic/stems"));
         m_musicPath = m_dir.filePath(QStringLiteral("E"));
-        m_musicDirs = QStringList{m_dir.filePath(QStringLiteral("laptop/myLibrary")),
-                m_dir.filePath(QStringLiteral("laptop/nuoStems"))};
+        m_musicDirs = QStringList{m_dir.filePath(QStringLiteral("laptop/homeMusic")),
+                m_dir.filePath(QStringLiteral("laptop/oldStems"))};
     }
 
     QString makeDir(const QString& relative) {
@@ -48,11 +49,11 @@ class DriveStemsTest : public LibraryTest {
     }
 
     QString onLaptop(const QString& name) const {
-        return m_dir.filePath(QStringLiteral("laptop/myLibrary/stems/") + name);
+        return m_dir.filePath(QStringLiteral("laptop/homeMusic/stems/") + name);
     }
 
     QString onDrive(const QString& name) const {
-        return m_musicPath + QStringLiteral("/myLibrary/stems/") + name;
+        return m_musicPath + QStringLiteral("/homeMusic/stems/") + name;
     }
 
     static void writeFile(const QString& path, const QByteArray& content = "stem") {
@@ -134,6 +135,7 @@ class DriveStemsTest : public LibraryTest {
         return resolve(dbConnection(), Drive{});
     }
 
+    PlayerInfoForTest m_playerInfo; // the table models ask it which songs are playing
     QTemporaryDir m_dir;
     QString m_musicPath;
     QStringList m_musicDirs;
@@ -203,9 +205,9 @@ TEST_F(DriveStemsTest, MovedToTheDriveAndCopiedBackStaysTheSameTrack) {
 // A normal lost file on the laptop has nothing to do with the drive.
 TEST_F(DriveStemsTest, OtherTracksAreLeftAlone) {
     const TrackId lostStem = addTrack(onLaptop(QStringLiteral("Lost.stem.mp4")));
-    const TrackId song = addTrack(m_dir.filePath(QStringLiteral("laptop/myLibrary/a.mp3")));
-    writeFile(m_musicPath + QStringLiteral("/myLibrary/a.mp3"));
-    writeFile(m_musicPath + QStringLiteral("/myLibrary/b.mp3"));
+    const TrackId song = addTrack(m_dir.filePath(QStringLiteral("laptop/homeMusic/a.mp3")));
+    writeFile(m_musicPath + QStringLiteral("/homeMusic/a.mp3"));
+    writeFile(m_musicPath + QStringLiteral("/homeMusic/b.mp3"));
     writeFile(onDrive(QStringLiteral("._Song.stem.mp4")));
     const Changes changes = withDrive();
     EXPECT_TRUE(changes.isEmpty());
@@ -271,7 +273,7 @@ TEST_F(DriveStemsTest, TidyingUpOnTheDriveKeepsTheTrack) {
     writeFile(onDrive(QStringLiteral("Song.stem.mp4")));
     const TrackId id = addTrack(onDrive(QStringLiteral("Song.stem.mp4")));
     withDrive();
-    makeDir(QStringLiteral("E/myLibrary/stems/2026"));
+    makeDir(QStringLiteral("E/homeMusic/stems/2026"));
     const QString newPath = onDrive(QStringLiteral("2026/Song.stem.mp4"));
     ASSERT_TRUE(QFile::rename(onDrive(QStringLiteral("Song.stem.mp4")), newPath));
     const Changes changes = withDrive();
@@ -344,13 +346,13 @@ TEST_F(DriveStemsTest, FindsOutWhichFolderTheDriveMirrors) {
         return pairs.size() == 1 ? pairs.first() : FolderPair{};
     };
     EXPECT_EQ(library, pairOf(QStringLiteral("E")).localDir);
-    EXPECT_EQ(m_dir.filePath(QStringLiteral("E/myLibrary")),
+    EXPECT_EQ(m_dir.filePath(QStringLiteral("E/homeMusic")),
             pairOf(QStringLiteral("E")).driveDir);
-    EXPECT_EQ(library, pairOf(QStringLiteral("F/myLibrary")).localDir);
+    EXPECT_EQ(library, pairOf(QStringLiteral("F/homeMusic")).localDir);
     EXPECT_EQ(library + QStringLiteral("/stems"), pairOf(QStringLiteral("F/Stems")).localDir);
     makeDir(QStringLiteral("H/Music/stems"));
     EXPECT_EQ(library, pairOf(QStringLiteral("H/Music")).localDir);
-    makeDir(QStringLiteral("E/nuoStems"));
+    makeDir(QStringLiteral("E/oldStems"));
     EXPECT_EQ(2, pairFolders(m_musicDirs, m_musicPath).size());
     EXPECT_TRUE(pairFolders(m_musicDirs, makeDir(QStringLiteral("I/Photos"))).isEmpty());
 }
@@ -359,7 +361,7 @@ TEST_F(DriveStemsTest, TheMusicFolderOnTheLaptopCanMove) {
     writeFile(onDrive(QStringLiteral("Song.stem.mp4")));
     const TrackId id = addTrack(onDrive(QStringLiteral("Song.stem.mp4")));
     withDrive();
-    const QString newDir = m_dir.filePath(QStringLiteral("laptop/moved/myLibrary"));
+    const QString newDir = m_dir.filePath(QStringLiteral("laptop/moved/homeMusic"));
     makeDir(QStringLiteral("laptop/moved"));
     ASSERT_TRUE(QDir().rename(m_musicDirs.first(), newDir));
     ASSERT_TRUE(relocateLocalDirectory(dbConnection(), m_musicDirs.first(), newDir));
@@ -441,7 +443,7 @@ TEST_F(DriveStemsTest, AStemKeepsItsPlaceOnTheLaptop) {
     };
     writeFile(onDrive(name));
     const TrackId id = addTrack(onDrive(name));
-    const TrackId song = addTrack(m_dir.filePath(QStringLiteral("laptop/myLibrary/a.mp3")));
+    const TrackId song = addTrack(m_dir.filePath(QStringLiteral("laptop/homeMusic/a.mp3")));
     withDrive();
     EXPECT_EQ(onLaptop(name), placeOf(id));
     EXPECT_EQ(onLaptop(name), laptopPathOf(dbConnection(), onDrive(name)));

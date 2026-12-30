@@ -443,7 +443,7 @@ TEST_F(BoxSyncPushFlowTest, ApprovedBpmKeepsTagsTheBoxDoesNotHave) {
     EXPECT_EQ(QString(), m_trackB->getComment());
 }
 
-// CP161 (pre-gig review 2026-12-04, public Wi-Fi): a server that can't prove it
+// CP161: a server that can't prove it
 // knows the token - another device at the box's address on a venue network -
 // gets no token, no edits and no DB backup; the edits stay for the real box.
 TEST_F(BoxSyncPushFlowTest, ImpostorBoxNeverGetsTheToken) {

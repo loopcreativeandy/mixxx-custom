@@ -1032,7 +1032,7 @@ void BoxSync::tryNextUrl() {
     }
     const QString base = m_urls.at(m_urlIndex);
     setState(State::Connecting, tr("Connecting to the box (%1 of %2)…").arg(m_urlIndex + 1).arg(m_urls.size()));
-    // CP161 (pre-gig review 2026-12-04, public Wi-Fi): the server proves first
+    // CP161: the server proves first
     // that it knows the token (HMAC of a fresh random nonce, no token sent);
     // only then does the token go out. A device answering at the box's LAN
     // address or name on a venue network gets nothing - no token, no edits,

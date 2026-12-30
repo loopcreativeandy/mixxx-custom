@@ -48,7 +48,7 @@ QString localPathInside(const QString& libraryRoot, const QString& relpath);
 /// trailing '/'. Empty if unset.
 QString libraryRootOf(const QJsonObject& config);
 
-/// CP161 (pre-gig review 2026-12-04, public Wi-Fi): what the box must answer to
+/// CP161: what the box must answer to
 /// GET /api/hello?n=<nonceHex> = hex HMAC-SHA256(token, "tagdb-hello:" + nonceHex).
 /// Mixxx sends the token only to a URL whose server gave this proof, so a device
 /// answering at the box's LAN address or name on a venue network never sees it.
@@ -361,7 +361,7 @@ class BoxSync : public QObject {
     void fetchBoxMarkers();
     /// Lists the songs with something new to place (m_markerSongs).
     void planAutoMarkerSongs(const QHash<QString, QJsonArray>& boxMarkers);
-    /// CP233: some songs per event-loop tick (the first choruses are > 1000 songs), then fetchChanges.
+    /// CP233: some songs per event-loop tick (the first choruses are many songs), then fetchChanges.
     void placeMarkerBatch();
     void placeMarkersOn(TrackId trackId,
             const QList<mixxx::bargrid::AutoMarkerSuggestion>& suggestions);

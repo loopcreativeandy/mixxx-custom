@@ -128,7 +128,7 @@ TEST(BpmApprovalRuleTest, BoxMatchRoundsMixxxToWholeNumber) {
 
 TEST(BpmApprovalRuleTest, AutoApproveKeepsMixxxValue) {
     const QList<TrackBpm> tracks{
-            {tid(1), QStringLiteral("2026/Toxic Pony.mp3"), 71.5, QStringLiteral("A - Toxic Pony")},
+            {tid(1), QStringLiteral("2026/Plain Name.mp3"), 71.5, QStringLiteral("A - Plain Name")},
             {tid(2), QStringLiteral("2026/Off.mp3"), 82.6, QStringLiteral("B - Off")},
             {tid(3), QStringLiteral("2026/Known.mp3"), 120.0, QStringLiteral("C - Known")},
             {tid(4), QStringLiteral("2026/Removed.mp3"), 90.02, QStringLiteral("D - Removed")},
@@ -139,7 +139,7 @@ TEST(BpmApprovalRuleTest, AutoApproveKeepsMixxxValue) {
             {tid(9), QStringLiteral("2026/Moved.mp3"), 110.4, QStringLiteral("I - Moved")},
     };
     const QHash<QString, double> box{
-            {QStringLiteral("2026/Toxic Pony.mp3"), 72},
+            {QStringLiteral("2026/Plain Name.mp3"), 72},
             {QStringLiteral("2026/Off.mp3"), 82},
             {QStringLiteral("2026/Known.mp3"), 120},
             {QStringLiteral("2026/Removed.mp3"), 90},
