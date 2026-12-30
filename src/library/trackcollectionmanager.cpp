@@ -195,6 +195,12 @@ void TrackCollectionManager::setExternalDrive(const QString& musicPath) {
     }
 }
 
+void TrackCollectionManager::followMovesOnDrive() {
+    if (m_pScanner) { // not in tests
+        m_pScanner->followMovesOnDrive();
+    }
+}
+
 void TrackCollectionManager::stopLibraryScan() {
     VERIFY_OR_DEBUG_ASSERT(m_pScanner) {
         return;

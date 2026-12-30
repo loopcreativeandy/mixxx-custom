@@ -476,6 +476,11 @@ void MixxxMainWindow::initialize() {
             &BoxSync::outboxChanged,
             m_pCoreServices->getLibrary().get(),
             &Library::slotRefreshUnsynced);
+    // CP249: the copies on the external drive go along.
+    connect(m_pBoxSync.get(),
+            &BoxSync::filesMovedHere,
+            m_pCoreServices->getTrackCollectionManager().get(),
+            &TrackCollectionManager::followMovesOnDrive);
     connect(m_pCoreServices->getLibrary().get(),
             &Library::unsyncedEditsChanged,
             m_pBoxSync.get(),

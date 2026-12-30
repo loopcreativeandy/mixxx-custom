@@ -1212,11 +1212,14 @@ void BoxSync::onPlacesCompared(const boxsync::PlacesAnswer& answer,
             m_pTrackCollectionManager->saveTrack(pTrack);
         }
     }
-    boxsync::tracksMoved(&pCollection->getTrackDAO(),
-            boxsync::followMovesHere(pCollection->database(),
-                    m_pConfig->getSettingsPath(),
-                    m_libraryRoot,
-                    places));
+    const QList<RelocatedTrack> relocated = boxsync::followMovesHere(pCollection->database(),
+            m_pConfig->getSettingsPath(),
+            m_libraryRoot,
+            places);
+    boxsync::tracksMoved(&pCollection->getTrackDAO(), relocated);
+    if (!relocated.isEmpty()) {
+        emit filesMovedHere();
+    }
     if (!places.isEmpty()) {
         refreshPendingEditPaths();
         emit outboxChanged(); // the Unsynced list goes by path
@@ -2312,6 +2315,7 @@ void BoxSync::moveBatch() {
         return;
     }
     if (m_moved > 0) {
+        emit filesMovedHere();
         emit outboxChanged(); // the Unsynced list goes by path
     }
     loadFromBox();

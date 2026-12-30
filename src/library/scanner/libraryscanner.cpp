@@ -542,12 +542,26 @@ void LibraryScanner::setExternalDrive(const QString& musicPath) {
             Qt::QueuedConnection);
 }
 
+void LibraryScanner::followMovesOnDrive() {
+    QMetaObject::invokeMethod(
+            this,
+            [this] {
+                // During a scan: done at its end anyway. No drive: when it is plugged in.
+                if (!m_scannerGlobal && !m_driveMusicPath.isEmpty()) {
+                    updateDriveStems();
+                }
+            },
+            Qt::QueuedConnection);
+}
+
 void LibraryScanner::updateDriveStems(bool beforeScan) {
     if (!m_driveKnown) {
         return;
     }
-    const auto drive = mixxx::drivestems::readDrive(
+    auto drive = mixxx::drivestems::readDrive(
             m_directoryDao.getRootDirStrings(), m_driveMusicPath);
+    const auto moves = mixxx::drivestems::followMovesOnLaptop(
+            m_libraryHashDao.database(), &drive);
     auto changes = mixxx::drivestems::resolve(m_libraryHashDao.database(),
             drive,
             GlobalTrackCacheLocker().getCachedTrackIds());
@@ -565,6 +579,10 @@ void LibraryScanner::updateDriveStems(bool beforeScan) {
     DriveStemsSummary summary;
     summary.numChanged = static_cast<int>(changes.relocated.size() + changes.updated.size());
     summary.numToAdd = static_cast<int>(m_driveStemsToImport.size());
+    summary.numMovedOnDrive = moves.numMoved;
+    if (!beforeScan) { // tried again after the scan, said once
+        summary.numNotMovedOnDrive = moves.numFailed;
+    }
     summary.isUnknownLayout = drive.isThere && drive.folders.isEmpty();
     if (summary.numChanged > 0 || summary.numToAdd > 0) {
         kLogger.info() << "CP235 external drive:" << changes.relocated.size()

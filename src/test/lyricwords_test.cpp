@@ -349,8 +349,8 @@ TEST_F(LyricsStripTest, AStandingLineThatIsTooLongComesInPieces) {
 
 TEST_F(LyricsStripTest, UnknownNumbersInTheSettingsBecomeTheDefault) {
     using namespace lyricsstrip;
-    EXPECT_EQ(Style::StandingTwoLines, styleFrom(5));
-    EXPECT_EQ(Style::WordsPushed, styleFrom(6));
+    EXPECT_EQ(lyricsstrip::Style::StandingTwoLines, styleFrom(5));
+    EXPECT_EQ(lyricsstrip::Style::WordsPushed, styleFrom(6));
     EXPECT_EQ(Settings{}.style, styleFrom(7));
     EXPECT_EQ(Settings{}.style, styleFrom(-1));
     EXPECT_EQ(Layer::Behind, layerFrom(2));

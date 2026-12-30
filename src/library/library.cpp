@@ -824,6 +824,20 @@ void Library::slotDriveStemsUpdated(const DriveStemsSummary& summary) {
         m_pExternalDrive->say(
                 tr("%n new stem(s) from the external drive", nullptr, summary.numAdded), false);
     }
+    if (summary.numMovedOnDrive > 0) { // CP249
+        m_pExternalDrive->say(tr("%n stem(s) on the external drive moved like on this computer",
+                                      nullptr,
+                                      summary.numMovedOnDrive),
+                false);
+    }
+    if (summary.numNotMovedOnDrive > 0) {
+        m_pExternalDrive->say(
+                tr("%n stem(s) on the external drive could not be moved like on this computer, "
+                   "tried again next time",
+                        nullptr,
+                        summary.numNotMovedOnDrive),
+                true);
+    }
     if (summary.numChanged == 0 && summary.numAdded == 0) {
         return;
     }

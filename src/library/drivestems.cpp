@@ -2,11 +2,13 @@
 
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #include "library/externaldrive.h"
@@ -60,12 +62,86 @@ QString directoryOf(const QString& path) {
     return path.left(path.lastIndexOf(QChar('/')));
 }
 
+/// The stem files of a folder and its subfolders.
+QStringList stemFilesIn(const QString& directory) {
+    QStringList paths;
+    QDirIterator it(directory, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        if (stemoriginal::isStemFileLocation(path) &&
+                !it.fileName().startsWith(QStringLiteral("._"))) { // macOS leftovers
+            paths.append(path);
+        }
+    }
+    return paths;
+}
+
+/// For two files of the same size. Three pieces out of the audio are enough: reading
+/// hundreds of stems completely from a USB drive would take many minutes.
+bool hasSameContent(const QString& path, const QString& otherPath) {
+    constexpr qint64 kPiece = 64 * 1024;
+    QFile file(path);
+    QFile other(otherPath);
+    if (!file.open(QIODevice::ReadOnly) || !other.open(QIODevice::ReadOnly) ||
+            file.size() != other.size() || file.size() == 0) {
+        return false;
+    }
+    if (file.size() <= 4 * kPiece) {
+        return file.readAll() == other.readAll();
+    }
+    for (int quarter = 1; quarter <= 3; ++quarter) {
+        const qint64 start = file.size() / 4 * quarter;
+        if (!file.seek(start) || !other.seek(start)) {
+            return false;
+        }
+        const QByteArray piece = file.read(kPiece);
+        if (piece.size() != kPiece || piece != other.read(kPiece)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool execBound(QSqlQuery* pQuery, const char* what) {
     if (pQuery->exec()) {
         return true;
     }
     kLogger.warning() << what << "failed:" << pQuery->lastError().text();
     return false;
+}
+
+/// The tracks that stand for a file on the drive, by pathKey.
+struct TracksOnDrive {
+    /// Of the stems in our table: their place on the laptop. The drive letter may have
+    /// changed since then.
+    QSet<QString> localPaths;
+    /// Of all stems: where the track has its file. A track added from the drive by hand
+    /// isn't in our table yet.
+    QSet<QString> locations;
+};
+
+std::optional<TracksOnDrive> readTracksOnDrive(const QSqlDatabase& database) {
+    QSqlQuery query(database);
+    query.setForwardOnly(true);
+    if (!query.exec(QStringLiteral(
+                "SELECT track_locations.location, andy_drive_stem.local_location "
+                "FROM track_locations "
+                "JOIN library ON library.location = track_locations.id "
+                "LEFT JOIN andy_drive_stem "
+                "ON andy_drive_stem.location_id = track_locations.id "
+                "WHERE andy_drive_stem.location_id IS NOT NULL "
+                "OR track_locations.filename LIKE '%.stem.%'"))) {
+        kLogger.warning() << "could not read the stems:" << query.lastError().text();
+        return std::nullopt;
+    }
+    TracksOnDrive tracks;
+    while (query.next()) {
+        tracks.locations.insert(pathKey(query.value(0).toString()));
+        if (!query.value(1).isNull()) {
+            tracks.localPaths.insert(pathKey(query.value(1).toString()));
+        }
+    }
+    return tracks;
 }
 
 class Resolver {
@@ -420,13 +496,8 @@ Drive readDrive(const QStringList& musicDirs, const QString& musicPath) {
     }
     drive.folders = pairFolders(musicDirs, musicPath);
     for (const FolderPair& pair : std::as_const(drive.folders)) {
-        QDirIterator it(pair.driveDir, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString path = it.next();
-            if (!stemoriginal::isStemFileLocation(path) ||
-                    it.fileName().startsWith(QStringLiteral("._"))) { // macOS leftovers
-                continue;
-            }
+        const QStringList paths = stemFilesIn(pair.driveDir);
+        for (const QString& path : paths) {
             const Stem stem{withSlash(pair.localDir) +
                             path.mid(withSlash(pair.driveDir).size()),
                     path};
@@ -439,6 +510,92 @@ Drive readDrive(const QStringList& musicDirs, const QString& musicPath) {
     }
     drive.isThere = true;
     return drive;
+}
+
+FollowedMoves followMovesOnLaptop(const QSqlDatabase& database, Drive* pDrive) {
+    FollowedMoves result;
+    if (!pDrive->isThere) {
+        return result;
+    }
+    QStringList strays; // on the drive, but not at that place on the laptop
+    for (auto it = pDrive->stems.constBegin(); it != pDrive->stems.constEnd(); ++it) {
+        if (!isFile(it->localPath)) {
+            strays.append(it.key());
+        }
+    }
+    if (strays.isEmpty()) {
+        return result;
+    }
+    const auto tracks = readTracksOnDrive(database);
+    if (!tracks) {
+        return result;
+    }
+    strays.removeIf([&](const QString& key) {
+        return tracks->localPaths.contains(key) ||
+                tracks->locations.contains(pathKey(pDrive->stems.value(key).drivePath));
+    });
+    if (strays.isEmpty()) {
+        return result; // the usual case: all of them are known as "only on the drive"
+    }
+    std::sort(strays.begin(), strays.end());
+
+    QMultiHash<qint64, Stem> onLaptop; // by file size
+    for (const FolderPair& pair : std::as_const(pDrive->folders)) {
+        const QStringList paths = stemFilesIn(pair.localDir);
+        for (const QString& path : paths) {
+            onLaptop.insert(QFileInfo(path).size(),
+                    Stem{path,
+                            withSlash(pair.driveDir) +
+                                    path.mid(withSlash(pair.localDir).size())});
+        }
+    }
+    QList<Stem> targets;
+    for (const QString& key : std::as_const(strays)) {
+        const Stem stray = pDrive->stems.value(key);
+        bool isOnLaptop = false;
+        targets.clear();
+        const auto sameSize = onLaptop.values(QFileInfo(stray.drivePath).size());
+        for (const Stem& stem : sameSize) {
+            if (!hasSameContent(stray.drivePath, stem.localPath)) {
+                continue;
+            }
+            isOnLaptop = true;
+            if (!QFileInfo::exists(stem.drivePath)) {
+                targets.append(stem);
+            }
+        }
+        if (!isOnLaptop) {
+            continue; // a stem of its own
+        }
+        pDrive->stems.remove(key);
+        if (targets.size() > 1) { // several copies on the laptop: the one with this name
+            targets.removeIf([&stray](const Stem& stem) {
+                return fileNameOf(stem.localPath) != fileNameOf(stray.localPath);
+            });
+        }
+        if (targets.size() != 1) {
+            kLogger.info() << "one more copy of a stem on the laptop, left alone:"
+                           << stray.drivePath;
+            continue;
+        }
+        const Stem& target = targets.constFirst();
+        if (!QDir().mkpath(directoryOf(target.drivePath)) ||
+                !QFile::rename(stray.drivePath, target.drivePath)) {
+            kLogger.warning() << "could not move" << stray.drivePath << "to" << target.drivePath;
+            ++result.numFailed;
+            continue;
+        }
+        kLogger.info() << "moved like on the laptop:" << stray.drivePath << "->"
+                       << target.drivePath;
+        pDrive->stems.insert(pathKey(target.localPath), target);
+        ++result.numMoved;
+    }
+    // Pulled out meanwhile, see readDrive().
+    if (!QFileInfo(pDrive->folders.constFirst().driveDir).isDir()) {
+        *pDrive = Drive{};
+        result.numFailed = 0;
+    }
+    return result;
 }
 
 bool ensureTable(const QSqlDatabase& database) {

@@ -131,6 +131,16 @@ class DriveStemsTest : public LibraryTest {
         return resolve(dbConnection(), readDrive(m_musicDirs, m_musicPath));
     }
 
+    /// The way the scanner does it, the copies on the drive follow the laptop first.
+    Changes plugIn(FollowedMoves* pMoves = nullptr) const {
+        Drive drive = readDrive(m_musicDirs, m_musicPath);
+        const FollowedMoves moves = followMovesOnLaptop(dbConnection(), &drive);
+        if (pMoves) {
+            *pMoves = moves;
+        }
+        return resolve(dbConnection(), drive);
+    }
+
     Changes withoutDrive() const {
         return resolve(dbConnection(), Drive{});
     }
@@ -143,7 +153,7 @@ class DriveStemsTest : public LibraryTest {
 
 TEST_F(DriveStemsTest, UnpluggedStemsDisappearAndComeBackWithTheirCues) {
     const QString name = QStringLiteral("Only Drive.stem.mp4");
-    writeFile(onDrive(name));
+    writeFile(onDrive(name), "another song");
     writeFile(onLaptop(QStringLiteral("Both.stem.mp4")));
     writeFile(onDrive(QStringLiteral("Both.stem.mp4")));
     const TrackId both = addTrack(onLaptop(QStringLiteral("Both.stem.mp4")));
@@ -281,6 +291,139 @@ TEST_F(DriveStemsTest, TidyingUpOnTheDriveKeepsTheTrack) {
     EXPECT_EQ(newPath, locationOf(id));
     EXPECT_TRUE(isVisible(id));
 }
+
+// ANDY'S WISH (2026-12-30: "yes, I would say yes"): a stem that is on the laptop and on the
+// drive, moved on the laptop: the copy on the drive moves along, no second track.
+TEST_F(DriveStemsTest, CopyOnTheDriveMovesLikeTheStemOnTheLaptop) {
+    const QString name = QStringLiteral("Song.stem.mp4");
+    writeFile(onLaptop(name));
+    writeFile(onDrive(name));
+    writeFile(onDrive(QStringLiteral("Only Drive.stem.mp4")), "another song");
+    // Ctrl+B has moved it, file and track. The drive wasn't plugged in.
+    makeDir(QStringLiteral("laptop/homeMusic/stems/NUO"));
+    const QString moved = QStringLiteral("NUO/Song.stem.mp4");
+    ASSERT_TRUE(QFile::rename(onLaptop(name), onLaptop(moved)));
+    const TrackId id = addTrack(onLaptop(moved));
+    addHotcue(id);
+
+    FollowedMoves moves;
+    Changes changes = plugIn(&moves);
+    EXPECT_EQ(1, moves.numMoved);
+    EXPECT_EQ(0, moves.numFailed);
+    EXPECT_FALSE(QFile::exists(onDrive(name)));
+    EXPECT_TRUE(QFile::exists(onDrive(moved)));
+    EXPECT_EQ(onLaptop(moved), locationOf(id));
+    ASSERT_EQ(1, changes.newStems.size()); // only the one that really is new
+    EXPECT_EQ(onDrive(QStringLiteral("Only Drive.stem.mp4")),
+            changes.newStems.first().drivePath);
+    plugIn(&moves);
+    EXPECT_EQ(0, moves.numMoved); // settled
+
+    // It is the backup copy: gone from the laptop, the same track plays it.
+    ASSERT_TRUE(QFile::remove(onLaptop(moved)));
+    plugIn(&moves);
+    EXPECT_EQ(0, moves.numMoved);
+    EXPECT_EQ(onDrive(moved), locationOf(id));
+    EXPECT_TRUE(isVisible(id));
+    EXPECT_EQ(1, hotcuesOf(id));
+}
+
+// Moved or renamed by hand, no library scan or Ctrl+B since then: the track still has the
+// old place. It must not switch to the drive, the scan would make a second one.
+TEST_F(DriveStemsTest, CopyFollowsARenamedStemBeforeTheTrackDoes) {
+    writeFile(onLaptop(QStringLiteral("Old.stem.mp4")));
+    writeFile(onDrive(QStringLiteral("Old.stem.mp4")));
+    const TrackId id = addTrack(onLaptop(QStringLiteral("Old.stem.mp4")));
+    ASSERT_TRUE(QFile::rename(onLaptop(QStringLiteral("Old.stem.mp4")),
+            onLaptop(QStringLiteral("New.stem.mp4"))));
+    FollowedMoves moves;
+    const Changes changes = plugIn(&moves);
+    EXPECT_EQ(1, moves.numMoved);
+    EXPECT_TRUE(QFile::exists(onDrive(QStringLiteral("New.stem.mp4"))));
+    EXPECT_TRUE(changes.isEmpty());
+    EXPECT_TRUE(changes.newStems.isEmpty());
+    EXPECT_EQ(onLaptop(QStringLiteral("Old.stem.mp4")), locationOf(id));
+}
+
+// Filled again after the move: the old copy stays on the drive, nothing is overwritten or
+// deleted there, but it is no second track.
+TEST_F(DriveStemsTest, OldCopyNextToTheNewOneIsLeftAloneAndNotAdded) {
+    makeDir(QStringLiteral("laptop/homeMusic/stems/NUO"));
+    makeDir(QStringLiteral("E/homeMusic/stems/NUO"));
+    const QString name = QStringLiteral("Song.stem.mp4");
+    const QString moved = QStringLiteral("NUO/Song.stem.mp4");
+    writeFile(onLaptop(moved));
+    writeFile(onDrive(moved));
+    writeFile(onDrive(name));
+    addTrack(onLaptop(moved));
+    FollowedMoves moves;
+    const Changes changes = plugIn(&moves);
+    EXPECT_EQ(0, moves.numMoved);
+    EXPECT_TRUE(QFile::exists(onDrive(name)));
+    EXPECT_TRUE(QFile::exists(onDrive(moved)));
+    EXPECT_TRUE(changes.isEmpty());
+    EXPECT_TRUE(changes.newStems.isEmpty());
+}
+
+// Same name and size is not enough, and a stem that lives on the drive stays where it is,
+// also under another drive letter.
+TEST_F(DriveStemsTest, OnlyACopyOfTheMovedStemIsMovedOnTheDrive) {
+    makeDir(QStringLiteral("laptop/homeMusic/stems/NUO"));
+    const QString name = QStringLiteral("Song.stem.mp4");
+    const QString moved = QStringLiteral("NUO/Song.stem.mp4");
+    // As big as real ones: only pieces of them are compared.
+    QByteArray content(1000 * 1000, 'a');
+    writeFile(onLaptop(moved), content);
+    addTrack(onLaptop(moved));
+    content[content.size() / 2 + 100] = 'b';
+    writeFile(onDrive(name), content);
+    FollowedMoves moves;
+    Changes changes = plugIn(&moves);
+    EXPECT_EQ(0, moves.numMoved);
+    ASSERT_EQ(1, changes.newStems.size());
+    const TrackId id = addTrack(onDrive(name));
+    ASSERT_TRUE(rememberNewStem(dbConnection(), changes.newStems.first()));
+
+    // Now the laptop's is the same, but the one on the drive has its own track.
+    writeFile(onLaptop(moved), content);
+    const QString newRoot = m_dir.filePath(QStringLiteral("G"));
+    ASSERT_TRUE(QDir().rename(m_musicPath, newRoot));
+    m_musicPath = newRoot;
+    changes = plugIn(&moves);
+    EXPECT_EQ(0, moves.numMoved);
+    EXPECT_EQ(onDrive(name), locationOf(id));
+    EXPECT_TRUE(isVisible(id));
+
+    // And two copies on the laptop under other names: no guessing.
+    writeFile(onDrive(QStringLiteral("Twice.stem.mp4")), "twice");
+    writeFile(onLaptop(QStringLiteral("One.stem.mp4")), "twice");
+    writeFile(onLaptop(QStringLiteral("Two.stem.mp4")), "twice");
+    changes = plugIn(&moves);
+    EXPECT_EQ(0, moves.numMoved);
+    EXPECT_TRUE(QFile::exists(onDrive(QStringLiteral("Twice.stem.mp4"))));
+    EXPECT_TRUE(changes.newStems.isEmpty());
+}
+
+#ifndef Q_OS_WIN // folder permissions work differently there
+TEST_F(DriveStemsTest, CopyOnAWriteProtectedDriveIsNoSecondTrack) {
+    makeDir(QStringLiteral("laptop/homeMusic/stems/NUO"));
+    const QString name = QStringLiteral("Song.stem.mp4");
+    const QString moved = QStringLiteral("NUO/Song.stem.mp4");
+    writeFile(onLaptop(moved));
+    addTrack(onLaptop(moved));
+    writeFile(onDrive(name));
+    const QString folder = QFileInfo(onDrive(name)).path();
+    ASSERT_TRUE(QFile::setPermissions(folder, QFile::ReadOwner | QFile::ExeOwner));
+    FollowedMoves moves;
+    const Changes changes = plugIn(&moves);
+    QFile::setPermissions(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    EXPECT_EQ(1, moves.numFailed);
+    EXPECT_TRUE(QFile::exists(onDrive(name)));
+    EXPECT_TRUE(changes.newStems.isEmpty());
+    plugIn(&moves); // next time
+    EXPECT_EQ(1, moves.numMoved);
+}
+#endif
 
 TEST_F(DriveStemsTest, PlaylistsCratesAndMissingTracksDontShowHiddenStems) {
     const QString name = QStringLiteral("Song.stem.mp4");
@@ -428,6 +571,39 @@ TEST_F(DriveStemsTest, ScannerAddsHidesAndSurvivesALibraryScan) {
     EXPECT_EQ(1, numTracks());
     EXPECT_EQ(onLaptop(name), locationOf(id));
     EXPECT_TRUE(isVisible(id));
+
+    // CP249: the drive is there, he moves the stem on the laptop and scans.
+    summaries.clear();
+    scanner.setExternalDrive(m_musicPath);
+    ASSERT_TRUE(waitFor([&summaries] { return !summaries.isEmpty(); }));
+    makeDir(QStringLiteral("laptop/homeMusic/stems/NUO"));
+    const QString moved = QStringLiteral("NUO/Real.stem.mp4");
+    ASSERT_TRUE(QFile::rename(onLaptop(name), onLaptop(moved)));
+    scanned = false;
+    summaries.clear();
+    scanner.scan(true);
+    ASSERT_TRUE(waitFor([&scanned] { return scanned; }));
+    EXPECT_TRUE(QFile::exists(onDrive(moved)));
+    EXPECT_FALSE(QFile::exists(onDrive(name)));
+    EXPECT_EQ(1, numTracks());
+    EXPECT_EQ(onLaptop(moved), locationOf(TrackId(value(QStringLiteral("SELECT id FROM library")))));
+    int numMoved = 0;
+    for (const DriveStemsSummary& summary : std::as_const(summaries)) {
+        numMoved += summary.numMovedOnDrive;
+    }
+    EXPECT_EQ(1, numMoved);
+
+    // Back again, this time told by Ctrl+B.
+    ASSERT_TRUE(QFile::rename(onLaptop(moved), onLaptop(name)));
+    ASSERT_TRUE(sql(QStringLiteral("UPDATE track_locations SET location = '%1', "
+                                   "directory = '%2' WHERE filename = 'Real.stem.mp4'")
+                            .arg(onLaptop(name), QFileInfo(onLaptop(name)).path())));
+    summaries.clear();
+    scanner.followMovesOnDrive();
+    ASSERT_TRUE(waitFor([&summaries] { return !summaries.isEmpty(); }));
+    EXPECT_TRUE(QFile::exists(onDrive(name)));
+    EXPECT_FALSE(QFile::exists(onDrive(moved)));
+    EXPECT_EQ(1, numTracks());
 }
 
 // CP237: the box and the BPM / key list know a stem by its place on the laptop,

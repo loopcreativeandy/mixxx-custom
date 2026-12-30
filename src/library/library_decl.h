@@ -29,6 +29,10 @@ struct DriveStemsSummary {
     int numToAdd = 0;
     /// Done, that many are new in the library.
     int numAdded = 0;
+    /// CP249: copies on the drive that were moved like the stems on the laptop, and the
+    /// ones where that didn't work.
+    int numMovedOnDrive = 0;
+    int numNotMovedOnDrive = 0;
     /// The drive is there, but doesn't look like one of the music folders.
     bool isUnknownLayout = false;
 };

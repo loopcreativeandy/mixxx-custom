@@ -295,6 +295,8 @@ class BoxSync : public QObject {
   signals:
     /// CP153: entries left the outbox (confirmed by the box) - Unsynced view refresh.
     void outboxChanged();
+    /// CP249: files on this computer have another place now, by this sync or found by it.
+    void filesMovedHere();
 
   private:
     enum class State {

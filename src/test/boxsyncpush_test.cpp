@@ -2487,6 +2487,8 @@ class BoxSyncMovedFlowTest : public BoxSyncPushFlowTest {
         TearDown(); // windows of an earlier one
         BoxSync sync(trackCollectionManager(), config(), nullptr);
         sync.setLoadedTracksProvider([this] { return m_onDecks; });
+        m_filesMovedHere = 0;
+        QObject::connect(&sync, &BoxSync::filesMovedHere, &sync, [this] { ++m_filesMovedHere; });
         sync.start();
         m_question.clear();
         if (!button.isEmpty()) {
@@ -2553,6 +2555,7 @@ class BoxSyncMovedFlowTest : public BoxSyncPushFlowTest {
     QJsonObject m_boxFile;
     QByteArray m_askedForUpload;
     QList<QJsonObject> m_pushed;
+    int m_filesMovedHere = 0; // CP249: tells the external drive
     QString m_question;
     QString m_summary;
 };
@@ -2582,6 +2585,7 @@ TEST_F(BoxSyncMovedFlowTest, FileMovedOnTheBoxIsMovedHere) {
     EXPECT_EQ(tracks, value(QStringLiteral("SELECT count(*) FROM library")));
     expectHisWork();
     EXPECT_EQ(9, savedLastRev());
+    EXPECT_EQ(1, m_filesMovedHere);
 
     // Next time: no question, and it doesn't count as a new song with a new BPM or new tags.
     syncAndAnswer(QString());
@@ -2887,6 +2891,8 @@ class BoxSyncMovedHereTest : public BoxSyncMovedFlowTest {
         m_keep = QJsonArray();
         BoxSync sync(trackCollectionManager(), config(), nullptr);
         sync.setLoadedTracksProvider([this] { return m_onDecks; });
+        m_filesMovedHere = 0;
+        QObject::connect(&sync, &BoxSync::filesMovedHere, &sync, [this] { ++m_filesMovedHere; });
         sync.start();
         ASSERT_TRUE(QTest::qWaitFor([&] { return visibleButton(button) != nullptr; }, 10000));
         m_list = shownList();
@@ -2942,6 +2948,7 @@ TEST_F(BoxSyncMovedHereTest, YesMovesItOnTheBoxToo) {
 
     syncAndSay(kYes);
     EXPECT_EQ(QStringLiteral("Artist A - Title A   (2026/a.mp3 → neu/a2.mp3)"), m_list);
+    EXPECT_EQ(1, m_filesMovedHere);
     ASSERT_EQ(1, m_moves.size());
     EXPECT_TRUE(m_keep.isEmpty());
     EXPECT_EQ((QJsonObject{{"id", 70},

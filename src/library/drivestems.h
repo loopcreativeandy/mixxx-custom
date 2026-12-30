@@ -48,6 +48,20 @@ QString pathKey(const QString& path);
 /// Lists the stems on the drive. Slow, not for the GUI thread. musicPath empty = no drive.
 Drive readDrive(const QStringList& musicDirs, const QString& musicPath);
 
+struct FollowedMoves {
+    int numMoved = 0;
+    /// Write-protected drive, file in use: tried again next time.
+    int numFailed = 0;
+};
+
+/// CP249: a stem that is on the laptop and on the drive, and was moved or renamed on the
+/// laptop only (by Andy, or by Ctrl+B because it was moved on the box). The copy on the
+/// drive goes to the same new place, nothing there is overwritten. Works by comparing
+/// the files, so it doesn't matter whether the drive was plugged in at that time.
+/// A copy that can't be moved is taken out of `pDrive`: the laptop has that stem, it must
+/// not become a second track. Call before resolve(). Slow, not for the GUI thread.
+FollowedMoves followMovesOnLaptop(const QSqlDatabase& database, Drive* pDrive);
+
 struct Changes {
     /// Tracks with a new location.
     QList<RelocatedTrack> relocated;

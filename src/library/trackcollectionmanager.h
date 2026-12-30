@@ -117,6 +117,8 @@ class TrackCollectionManager: public QObject,
     void stopLibraryScan();
     /// andy-custom CP235: where the external drive is, empty = not in use.
     void setExternalDrive(const QString& musicPath);
+    /// andy-custom CP249: stems were moved on the laptop, the copies on the drive follow.
+    void followMovesOnDrive();
 
   private:
     void afterTrackAdded(const TrackPointer& pTrack) const;

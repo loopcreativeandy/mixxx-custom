@@ -47,6 +47,8 @@ class LibraryScanner : public QThread {
     // does it, because it has the thread and the connection for adding tracks. Every
     // scan looks at the drive as well.
     void setExternalDrive(const QString& musicPath);
+    /// andy-custom CP249: stems were moved on the laptop, the copies on the drive follow.
+    void followMovesOnDrive();
 
     // Call from any thread to cancel the scan.
     void slotCancel();
