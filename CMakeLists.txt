@@ -1470,6 +1470,7 @@ add_library(
   src/library/sidecar/sidecarpathmatcher.cpp
   src/library/lyrics/lyricsindex.cpp
   src/library/lyrics/lyricwordsloader.cpp
+  src/library/lyrics/timedlyrics.cpp
   src/library/trackset/similar/similarfeature.cpp
   src/library/trackset/similar/similartablemodel.cpp
   src/library/trackset/resultsettablemodel.cpp
@@ -2844,6 +2845,7 @@ if(BUILD_TESTING)
     src/test/similarityindextest.cpp
     src/test/lyricsindextest.cpp
     src/test/lyricwords_test.cpp
+    src/test/timedlyrics_test.cpp
     src/test/similartablemodeltest.cpp
     src/test/stemsearchmodetest.cpp
     src/test/stemswaptest.cpp

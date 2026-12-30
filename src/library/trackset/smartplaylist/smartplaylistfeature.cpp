@@ -74,15 +74,26 @@ SmartPlaylistFeature::~SmartPlaylistFeature() = default;
 // CP144 (IDEA-24): the flag is a seed *version* - each seed belongs to the
 // version that introduced it, so a new seed reaches installs that already ran
 // the older ones (CP131 = 1, CP144 "Cues: anti-loops" = 2, CP167 bar-grid
-// warnings + approved grids = 3, IDEA-43 start to-do = 4).
+// warnings + approved grids = 3, IDEA-43 start to-do = 4, CP248 lyrics at the
+// waveform = 5).
 void SmartPlaylistFeature::seedCuePlaylistsOnce(UserSettingsPointer pConfig) {
     const ConfigKey seededKey(QStringLiteral("[Library]"),
             QStringLiteral("AndyCueSmartPlaylistsSeeded"));
-    constexpr int kSeedVersion = 4;
+    constexpr int kSeedVersion = 5;
     const int seededVersion = pConfig ? pConfig->getValue(seededKey, 0) : kSeedVersion;
     if (seededVersion >= kSeedVersion) {
         return;
     }
+    if (addNewSeeds(&m_playlists, seededVersion) && !SmartPlaylistStorage::save(m_playlists)) {
+        // Keep them for this session; try again next start.
+        return;
+    }
+    pConfig->setValue(seededKey, kSeedVersion);
+}
+
+// static
+bool SmartPlaylistFeature::addNewSeeds(
+        QList<SmartPlaylistDefinition>* pPlaylists, int seededVersion) {
     struct VersionedSeed {
         int version;
         SmartPlaylistDefinition definition;
@@ -116,37 +127,35 @@ void SmartPlaylistFeature::seedCuePlaylistsOnce(UserSettingsPointer pConfig) {
             {4,
                     {QStringLiteral("Cues: start marker not checked (to do)"),
                             QStringLiteral("cues:starttodo")}},
+            {5, {QStringLiteral("Lyrics: on the waveform"), QStringLiteral("lyrics:timed")}},
+            {5,
+                    {QStringLiteral("Lyrics: on the waveform, not auto-generated"),
+                            QStringLiteral("lyrics:written")}},
     };
-    QList<SmartPlaylistDefinition> seeds;
-    for (const VersionedSeed& seed : allSeeds) {
-        if (seed.version > seededVersion) {
-            seeds.append(seed.definition);
-        }
-    }
     bool changed = false;
-    for (const SmartPlaylistDefinition& seed : seeds) {
-        const bool exists = std::any_of(m_playlists.cbegin(),
-                m_playlists.cend(),
+    for (const VersionedSeed& seed : allSeeds) {
+        if (seed.version <= seededVersion) {
+            continue;
+        }
+        const bool exists = std::any_of(pPlaylists->cbegin(),
+                pPlaylists->cend(),
                 [&seed](const SmartPlaylistDefinition& playlist) {
-                    return playlist.name.compare(seed.name, Qt::CaseInsensitive) == 0;
+                    return playlist.name.compare(
+                                   seed.definition.name, Qt::CaseInsensitive) == 0;
                 });
         if (!exists) {
-            m_playlists.append(seed);
+            pPlaylists->append(seed.definition);
             changed = true;
         }
     }
     if (changed) {
-        std::sort(m_playlists.begin(),
-                m_playlists.end(),
+        std::sort(pPlaylists->begin(),
+                pPlaylists->end(),
                 [](const SmartPlaylistDefinition& lhs, const SmartPlaylistDefinition& rhs) {
                     return lhs.name.compare(rhs.name, Qt::CaseInsensitive) < 0;
                 });
-        if (!SmartPlaylistStorage::save(m_playlists)) {
-            // Keep them for this session; try again next start.
-            return;
-        }
     }
-    pConfig->setValue(seededKey, kSeedVersion);
+    return changed;
 }
 
 void SmartPlaylistFeature::initActions() {

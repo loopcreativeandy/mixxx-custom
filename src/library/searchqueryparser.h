@@ -56,6 +56,7 @@ class SearchQueryParser {
     QRegularExpression m_specialFilterMatcher;
     QRegularExpression m_cueFilterMatcher; // andy-custom CP131
     QRegularExpression m_barFilterMatcher; // andy-custom CP167
+    QRegularExpression m_lyricsFilterMatcher; // andy-custom CP248
 
     DISALLOW_COPY_AND_ASSIGN(SearchQueryParser);
 };

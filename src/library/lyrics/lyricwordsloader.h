@@ -8,6 +8,7 @@
 #include "track/lyricwords.h"
 #include "track/track_decl.h"
 
+class SidecarPathMatcher;
 class TrackCollectionManager;
 
 /// Gives a song its sung words when it is loaded to a deck (andy-custom, CP242; Andy:
@@ -41,6 +42,9 @@ class LyricWordsLoader : public QObject {
     void load(const TrackPointer& pTrack);
 
     // --- Pure helpers, public for the tests.
+
+    /// The row of the song at `location` in the file, -1 = none. TimedLyrics asks here too.
+    static int rowFor(const SidecarPathMatcher& paths, const QString& location);
 
     /// nullptr = no words for this song.
     static LyricWordsPointer read(const QString& filePath, const Source& source);

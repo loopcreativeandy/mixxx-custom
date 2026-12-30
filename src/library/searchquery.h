@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "library/lyrics/timedlyrics.h"
 #include "proto/keys.pb.h"
 #include "track/bargrid.h"
 #include "track/track_decl.h"
@@ -351,6 +352,22 @@ class BarRuleFilterNode : public QueryNode {
 
   private:
     mixxx::bargrid::PlaylistRule m_rule;
+};
+
+/// andy-custom (CP248): songs whose words can be shown at the waveform, search syntax
+/// `lyrics:timed` (all) and `lyrics:written` (without the ones heard by speech
+/// recognition). See TimedLyrics.
+class LyricsRuleFilterNode : public QueryNode {
+  public:
+    explicit LyricsRuleFilterNode(TimedLyrics::Rule rule)
+            : m_rule(rule) {
+    }
+
+    bool match(const TrackPointer& pTrack) const override;
+    QString toSql() const override;
+
+  private:
+    TimedLyrics::Rule m_rule;
 };
 
 /// andy-custom (CP138, IDEA-20): energy range search on Andy's GROUPING

@@ -52,6 +52,7 @@
 #include "library/trackset/similar/similarfeature.h"
 #include "library/lyrics/lyricsindex.h"
 #include "library/lyrics/lyricwordsloader.h"
+#include "library/lyrics/timedlyrics.h"
 #include "library/trackset/lyrics/lyricsfeature.h"
 #include "library/trackset/unsynced/unsyncedfeature.h"
 #include "library/boxsync/boxsync.h"
@@ -261,6 +262,8 @@ Library::Library(
             &PlayerInfo::trackChanged,
             new LyricWordsLoader(m_pConfig, m_pTrackCollectionManager, this),
             &LyricWordsLoader::slotTrackChanged);
+    // andy-custom CP248: which songs have them, for the search and the smart playlists.
+    new TimedLyrics(m_pConfig, m_pTrackCollectionManager, this);
 
     // andy-custom CP152: songs tagged in Mixxx (Ctrl+T) that the box hasn't confirmed.
     m_pUnsyncedFeature = new UnsyncedFeature(this, m_pConfig);

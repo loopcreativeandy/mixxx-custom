@@ -244,6 +244,83 @@ TrackId findOriginalTrackId(
     return findCounterpartTrackId(database, stemTrack, Counterpart::Original);
 }
 
+QHash<TrackId, TrackId> findOriginalsOfAllStems(const QSqlDatabase& database) {
+    QHash<TrackId, TrackId> originalByStem;
+    QSqlQuery query(database);
+    query.setForwardOnly(true);
+    // Best candidate first, as in findCounterpart().
+    if (!query.exec(QStringLiteral(
+                "SELECT library.id, track_locations.location, library.artist, "
+                "library.title, track_locations.fs_deleted "
+                "FROM library "
+                "INNER JOIN track_locations "
+                "ON library.location = track_locations.id "
+                "WHERE library.mixxx_deleted = 0 "
+                "ORDER BY (library.beats IS NOT NULL) DESC, library.id ASC"))) {
+        kLogger.warning() << "Failed to look up the originals of all stems"
+                          << query.lastError();
+        return originalByStem;
+    }
+    // Like COLLATE NOCASE: only A to Z.
+    const auto tagKey = [](const QString& artist, const QString& title) {
+        QString key = artist + QChar('\n') + title;
+        for (QChar& c : key) {
+            if (c >= QChar('A') && c <= QChar('Z')) {
+                c = QChar(c.unicode() + ('a' - 'A'));
+            }
+        }
+        return key;
+    };
+    struct Stem {
+        TrackId id;
+        QString baseName;
+        QString tags; // empty = no artist and no title
+    };
+    QList<Stem> stems;
+    QHash<QString, TrackId> originalByName;
+    QHash<QString, TrackId> originalByTags;
+    while (query.next()) {
+        const TrackId id(query.value(0));
+        const QString location = query.value(1).toString();
+        const QString artist = query.value(2).toString();
+        const QString title = query.value(3).toString();
+        if (isStemFileLocation(location)) {
+            const bool hasTags = !artist.isEmpty() || !title.isEmpty();
+            stems.append({id,
+                    stemBaseName(location).toCaseFolded(),
+                    hasTags ? tagKey(artist, title) : QString()});
+            continue;
+        }
+        if (query.value(4).toInt() != 0) {
+            continue;
+        }
+        const QString baseName = fileBaseName(QFileInfo(location).fileName()).toCaseFolded();
+        if (!originalByName.contains(baseName)) {
+            originalByName.insert(baseName, id);
+        }
+        // A missing tag (NULL) equals nothing, an empty one equals an empty one.
+        if (!query.value(2).isNull() && !query.value(3).isNull()) {
+            const QString tags = tagKey(artist, title);
+            if (!originalByTags.contains(tags)) {
+                originalByTags.insert(tags, id);
+            }
+        }
+    }
+    for (const Stem& stem : std::as_const(stems)) {
+        if (stem.baseName.isEmpty()) {
+            continue;
+        }
+        TrackId original = originalByName.value(stem.baseName);
+        if (!original.isValid() && !stem.tags.isEmpty()) {
+            original = originalByTags.value(stem.tags);
+        }
+        if (original.isValid()) {
+            originalByStem.insert(stem.id, original);
+        }
+    }
+    return originalByStem;
+}
+
 bool hasUserCueData(const Track& track) {
     const QList<CuePointer> cuePoints = track.getCuePoints();
     for (const auto& pCue : cuePoints) {

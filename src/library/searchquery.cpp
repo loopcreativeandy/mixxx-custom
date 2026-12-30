@@ -1104,6 +1104,23 @@ QString CueRuleFilterNode::toSql() const {
     return QStringLiteral("0");
 }
 
+namespace {
+
+/// No ids = no track (never every track).
+QString sqlForIds(const QList<TrackId>& ids) {
+    if (ids.isEmpty()) {
+        return QStringLiteral("0");
+    }
+    QStringList idStrings;
+    idStrings.reserve(ids.size());
+    for (const TrackId& id : ids) {
+        idStrings.append(id.toString());
+    }
+    return QStringLiteral("id IN (%1)").arg(idStrings.join(QLatin1Char(',')));
+}
+
+} // namespace
+
 // andy-custom (CP167, IDEA-29 step 6)
 bool BarRuleFilterNode::match(const TrackPointer& pTrack) const {
     return pTrack && mixxx::bargrid::trackMatchesPlaylistRule(m_rule, *pTrack);
@@ -1114,16 +1131,18 @@ QString BarRuleFilterNode::toSql() const {
     if (!pStore) {
         return QStringLiteral("0");
     }
-    const QList<TrackId> ids = pStore->tracksMatching(m_rule);
-    if (ids.isEmpty()) {
-        return QStringLiteral("0");
-    }
-    QStringList idStrings;
-    idStrings.reserve(ids.size());
-    for (const TrackId& id : ids) {
-        idStrings.append(id.toString());
-    }
-    return QStringLiteral("id IN (%1)").arg(idStrings.join(QLatin1Char(',')));
+    return sqlForIds(pStore->tracksMatching(m_rule));
+}
+
+// andy-custom (CP248)
+bool LyricsRuleFilterNode::match(const TrackPointer& pTrack) const {
+    auto* pLyrics = TimedLyrics::instance();
+    return pTrack && pLyrics && pLyrics->matches(m_rule, pTrack->getId());
+}
+
+QString LyricsRuleFilterNode::toSql() const {
+    auto* pLyrics = TimedLyrics::instance();
+    return pLyrics ? sqlForIds(pLyrics->tracksMatching(m_rule)) : QStringLiteral("0");
 }
 
 // andy-custom (CP138, IDEA-20)

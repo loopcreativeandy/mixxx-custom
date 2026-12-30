@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <array>
@@ -64,6 +65,10 @@ TrackId findStemOnAbsentDrive(const QSqlDatabase& database, const Track& origina
 TrackId findOriginalTrackId(
         const QSqlDatabase& database,
         const Track& stemTrack);
+
+/// CP248: the original of every stem in the library in one go (stem -> original), same
+/// rules as findOriginalTrackId(). Stems without an original are not in it.
+QHash<TrackId, TrackId> findOriginalsOfAllStems(const QSqlDatabase& database);
 
 /// True if the track carries cue data that a copy would destroy, i.e. hot
 /// cues, saved loops or jumps. Analyzer-generated cues (main cue, intro/outro,

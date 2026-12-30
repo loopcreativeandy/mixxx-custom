@@ -80,6 +80,12 @@ void LyricWordsLoader::load(const TrackPointer& pTrack) {
 }
 
 // static
+int LyricWordsLoader::rowFor(const SidecarPathMatcher& paths, const QString& location) {
+    const int row = paths.rowForLocation(location);
+    return row >= 0 ? row : paths.rowForBasename(location, 0.0);
+}
+
+// static
 LyricWordsPointer LyricWordsLoader::read(const QString& filePath, const Source& source) {
     if (!QFileInfo::exists(filePath)) {
         return nullptr;
@@ -103,10 +109,7 @@ LyricWordsPointer LyricWordsLoader::read(const QString& filePath, const Source& 
                     paths.addEntry(relPaths.last());
                 }
             }
-            int row = paths.rowForLocation(source.location);
-            if (row < 0) {
-                row = paths.rowForBasename(source.location, 0.0);
-            }
+            const int row = rowFor(paths, source.location);
             if (row >= 0) {
                 query.prepare(QStringLiteral(
                         "SELECT heard, start_shift, stem_delta, words "

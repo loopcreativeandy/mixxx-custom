@@ -42,6 +42,10 @@ class SmartPlaylistFeature : public BaseTrackSetFeature {
         return true;
     }
 
+    /// The playlists that come by themselves, once: adds those that are newer than
+    /// `seededVersion` and whose name isn't taken. true = something was added.
+    static bool addNewSeeds(QList<SmartPlaylistDefinition>* pPlaylists, int seededVersion);
+
   public slots:
     void activateChild(const QModelIndex& index) override;
     void onRightClick(const QPoint& globalPos) override;
