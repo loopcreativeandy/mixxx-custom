@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <functional>
 
+#include "library/boxsync/ignored.h"
 #include "library/boxsync/incoming.h"
 #include "library/boxsync/moved.h"
 #include "library/boxsync/replaced.h"
@@ -31,6 +32,7 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class QProgressBar;
 class QPushButton;
+class QTreeWidget;
 class TrackCollectionManager;
 
 namespace boxsync {
@@ -283,6 +285,8 @@ class BoxSync : public QObject {
     }
 
   public slots:
+    /// CP250: the songs he never wants here, to take some off the list again.
+    void showIgnoredSongs();
     /// Starts a sync (or just shows the dialog if one is running).
     void start();
     /// Startup sync: the dialog only appears when something needs Andy
@@ -324,10 +328,13 @@ class BoxSync : public QObject {
     };
     struct Download {
         int fileId;
+        QString relpath;
+        QString name; // "Artist - Title"
         QString localPath;
         qint64 size;
         QJsonObject song;
         qint64 songRev;
+        qint64 fileRev;
     };
     struct Upload {
         QString relpath;
@@ -455,6 +462,14 @@ class BoxSync : public QObject {
     void applyPendingSideFiles();
     void setState(State state, const QString& message);
     void updateUi();
+    /// CP250: the count and the table of the new songs, from m_downloads.
+    void updateNewSongs();
+    void setSongsShown(bool show);
+    /// "Never import" on the selected new songs.
+    void ignoreSelectedSongs();
+    bool isRunning() const;
+    void fillIgnoredSongs();
+    void offerSelectedAgain();
     void ensureDialog();
 
     TrackCollectionManager* const m_pTrackCollectionManager;
@@ -520,7 +535,6 @@ class BoxSync : public QObject {
     int m_pullTagSongs = 0;   // changed songs with a local file
     // CP201 (Andy 2026-12-09): names behind the pull question's counts ("Show songs").
     QStringList m_pullTagNames;
-    QStringList m_pullFileNames;
     bool m_pullDeclined = false;
 
     // run state
@@ -557,6 +571,8 @@ class BoxSync : public QObject {
     // CP232 replaced songs
     bool m_nothingFromBox = false; // "Not now" on the pull question
     boxsync::DeclinedVersions m_declinedVersions; // kept in boxsync_state.json
+    boxsync::IgnoreList m_ignored;                // CP250, the same
+    int m_ignoredNow = 0;                         // put on it in this sync
     QHash<QString, TrackId> m_driveStems; // CP237, see refreshDriveStems()
     QList<boxsync::MovedFile> m_moves;     // CP239
     QHash<QString, QString> m_oldPlaces;   // not moved yet: pathKey(box path) -> place here
@@ -633,6 +649,10 @@ class BoxSync : public QObject {
     QPointer<QLabel> m_pSummaryDetailLabel; // CP153: box warnings / unconfirmed edits after a sync
     QPointer<QPushButton> m_pSongsButton;   // CP201: "Show songs" on the pull question
     QPointer<QPlainTextEdit> m_pSongsList;  // CP201: which songs (hidden until clicked)
+    QPointer<QWidget> m_pNewSongs;          // CP250: the new ones, with their place
+    QPointer<QTreeWidget> m_pNewSongsTable;
+    QPointer<QDialog> m_pIgnoredDialog;
+    QPointer<QTreeWidget> m_pIgnoredTable;
     QPointer<QMenuBar> m_pMenuBar;
     QPointer<QMenu> m_pMenu;
 };

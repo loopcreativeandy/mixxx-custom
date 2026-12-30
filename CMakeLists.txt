@@ -1419,6 +1419,7 @@ add_library(
   src/library/relatedtracks.cpp
   src/library/settracklist.cpp
   src/library/boxsync/boxsync.cpp
+  src/library/boxsync/ignored.cpp
   src/library/boxsync/incoming.cpp
   src/library/boxsync/moved.cpp
   src/library/boxsync/replaced.cpp

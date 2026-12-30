@@ -2,8 +2,10 @@
 
 #include "library/sidecar/sidecarpathmatcher.h"
 
-#include <QCryptographicHash>
+#include <QAction>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDialog>
 #include <QDir>
@@ -11,8 +13,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QGuiApplication>
 #include <QHash>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -32,6 +36,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QUrlQuery>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -182,6 +187,72 @@ bool boxFieldDiffers(const QJsonObject& song, const Track& track, const FieldBin
     return (track.*(field.get))() != boxValue;
 }
 
+// CP250: the table of new songs and the one of ignored songs.
+
+/// Sorts A-Z whatever the case, sizes as numbers.
+class SongRow : public QTreeWidgetItem {
+  public:
+    using QTreeWidgetItem::QTreeWidgetItem;
+    bool operator<(const QTreeWidgetItem& other) const override {
+        const int column = treeWidget() ? treeWidget()->sortColumn() : 0;
+        if (column == 2) {
+            return data(2, Qt::UserRole).toLongLong() < other.data(2, Qt::UserRole).toLongLong();
+        }
+        return text(column).compare(other.text(column), Qt::CaseInsensitive) < 0;
+    }
+};
+
+QTreeWidget* makeSongTable(QWidget* pParent) {
+    auto* pTable = new QTreeWidget(pParent);
+    pTable->setHeaderLabels({BoxSync::tr("Song"), BoxSync::tr("File in the music folder"), BoxSync::tr("MB")});
+    pTable->setRootIsDecorated(false);
+    pTable->setUniformRowHeights(true);
+    pTable->setAlternatingRowColors(true);
+    pTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    pTable->setTextElideMode(Qt::ElideMiddle);
+    pTable->setMinimumSize(820, 260);
+    pTable->header()->setStretchLastSection(false);
+    pTable->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+    pTable->header()->resizeSection(0, 320);
+    pTable->header()->resizeSection(2, 70);
+    pTable->setSortingEnabled(true);
+    pTable->sortByColumn(0, Qt::AscendingOrder);
+    auto* pCopy = new QAction(BoxSync::tr("Copy"), pTable);
+    pCopy->setShortcut(QKeySequence::Copy);
+    pCopy->setShortcutContext(Qt::WidgetShortcut);
+    pTable->addAction(pCopy);
+    pTable->setContextMenuPolicy(Qt::ActionsContextMenu);
+    QObject::connect(pCopy, &QAction::triggered, pTable, [pTable] {
+        QStringList lines;
+        const auto rows = pTable->selectedItems();
+        for (const QTreeWidgetItem* pRow : rows) {
+            lines << pRow->text(0) + QChar('\t') + pRow->text(1);
+        }
+        QGuiApplication::clipboard()->setText(lines.join(QChar('\n')));
+    });
+    return pTable;
+}
+
+void addSongRow(QTreeWidget* pTable, const QString& name, const QString& relpath, qint64 size) {
+    auto* pRow = new SongRow(QStringList{name,
+            relpath,
+            QString::number(std::max<qint64>(size, 0) / 1048576.0, 'f', 1)});
+    pRow->setData(2, Qt::UserRole, size);
+    pRow->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+    pRow->setToolTip(0, name);
+    pRow->setToolTip(1, relpath);
+    pTable->addTopLevelItem(pRow);
+}
+
+QStringList selectedRelpaths(const QTreeWidget* pTable) {
+    QStringList relpaths;
+    const auto rows = pTable->selectedItems();
+    for (const QTreeWidgetItem* pRow : rows) {
+        relpaths << pRow->text(1);
+    }
+    return relpaths;
+}
+
 } // namespace
 
 BoxSync::BoxSync(TrackCollectionManager* pTrackCollectionManager,
@@ -286,6 +357,7 @@ void BoxSync::loadState() {
     m_lastRev = 0;
     m_ownRevs.clear();
     m_declinedVersions.clear();
+    m_ignored.read(QJsonObject());
     QFile file(statePath(m_pConfig));
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
@@ -299,12 +371,13 @@ void BoxSync::loadState() {
         for (auto it = declined.constBegin(); it != declined.constEnd(); ++it) {
             m_declinedVersions.insert(it.key(), it.value().toString());
         }
+        m_ignored.read(state);
     }
 }
 
 void BoxSync::saveState(qint64 lastRev) {
-    QFile file(statePath(m_pConfig));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QSaveFile file(statePath(m_pConfig));
+    if (!file.open(QIODevice::WriteOnly)) {
         kLogger.warning() << "cannot write" << file.fileName();
         return;
     }
@@ -330,7 +403,11 @@ void BoxSync::saveState(qint64 lastRev) {
         declined.insert(it.key(), it.value());
     }
     obj.insert(QStringLiteral("declined_versions"), declined);
+    m_ignored.write(&obj);
     file.write(QJsonDocument(obj).toJson());
+    if (!file.commit()) {
+        kLogger.warning() << "cannot save" << file.fileName();
+    }
 }
 
 QByteArray boxsync::helloProof(const QByteArray& token, const QByteArray& nonceHex) {
@@ -878,6 +955,7 @@ void BoxSync::start() {
     m_failedDownloads = 0;
     m_declinedDownloads = 0;
     m_downloadsStopped = false;
+    m_ignoredNow = 0;
     m_notLoadedPaths.clear();
     m_nothingFromBox = false;
     m_moves.clear();
@@ -1748,7 +1826,7 @@ void BoxSync::fetchBoxBpms() {
 
 void BoxSync::fetchBoxMarkers() {
     if (m_libraryRoot.isEmpty()) {
-        fetchChanges(m_lastRev);
+        fetchChanges(m_ignored.fetchSince(m_lastRev));
         return;
     }
     setState(State::Fetching, tr("Placing suggested markers…"));
@@ -1856,7 +1934,7 @@ void BoxSync::placeMarkerBatch() {
     }
     m_markerSongs.clear();
     m_markerIndex = 0;
-    fetchChanges(m_lastRev);
+    fetchChanges(m_ignored.fetchSince(m_lastRev));
 }
 
 void BoxSync::placeMarkersOn(
@@ -2151,6 +2229,7 @@ void BoxSync::fetchChanges(qint64 since) {
         }
         kLogger.info() << m_songs.size() << "changed songs since rev" << m_lastRev
                        << "→ box rev" << m_serverRev;
+        m_ignored.dropReread(&m_songs, m_lastRev);
         fetchControllerInfo(); // CP196: a newer controller joins the pull question
     });
 }
@@ -2327,7 +2406,6 @@ void BoxSync::planPull() {
     m_downloads.clear();
     m_pullTagSongs = 0;
     m_pullTagNames.clear();
-    m_pullFileNames.clear();
     refreshDriveStems();
     // CP201: "Artist - Title" for the "Show songs" list (file name if the box has no tags).
     auto boxSongName = [](const QJsonObject& song, const QString& path) {
@@ -2359,12 +2437,14 @@ void BoxSync::planPull() {
             }
             boxsync::recoverOldFile(localPath); // CP232: a swap Mixxx never finished
             if (m_oldPlaces.contains(mixxx::drivestems::pathKey(localPath))) {
+                m_ignored.arrived(relpath);
                 hasLocal = true;
                 moved = true;
                 if (firstLocalPath.isEmpty()) {
                     firstLocalPath = localPath;
                 }
             } else if (isHere(localPath)) {
+                m_ignored.arrived(relpath);
                 hasLocal = true;
                 moved = moved || // CP240: just now, by his answer
                         m_movedToBox.contains(mixxx::drivestems::pathKey(localPath));
@@ -2373,20 +2453,15 @@ void BoxSync::planPull() {
                 if (firstLocalPath.isEmpty()) {
                     firstLocalPath = localPath;
                 }
-            } else {
-                const qint64 size = file.value(QStringLiteral("size")).toInteger();
+            } else if (!m_ignored.isIgnored(file)) {
                 m_downloads.append(Download{file.value(QStringLiteral("id")).toInt(),
+                        relpath,
+                        boxSongName(song, localPath),
                         localPath,
-                        size,
+                        file.value(QStringLiteral("size")).toInteger(),
                         song,
-                        songRev});
-                m_pullFileNames << QStringLiteral("%1   (%2, %3 MB)")
-                                           .arg(boxSongName(song, localPath),
-                                                   QFileInfo(localPath).suffix(),
-                                                   QString::number(std::max<qint64>(size, 0) /
-                                                                   1048576.0,
-                                                           'f',
-                                                           1));
+                        songRev,
+                        file.value(QStringLiteral("rev")).toInteger(songRev)});
             }
         }
         if (!hasLocal) {
@@ -2413,10 +2488,6 @@ void BoxSync::planPull() {
             !m_controllerOffer) {
         startReplaceCheck(); // nothing new on the box (or only our own edits): no question
         return;
-    }
-    qint64 totalBytes = 0;
-    for (const auto& dl : std::as_const(m_downloads)) {
-        totalBytes += std::max<qint64>(dl.size, 0);
     }
     QString message;
     if (m_pullWithoutPush) {
@@ -2448,12 +2519,10 @@ void BoxSync::planPull() {
             tr(" (+ tag list, similarity and lyrics data if they changed)"));
     m_pPullTagsCheck->setChecked(true);
     m_pPullTagsCheck->setEnabled(m_pullTagSongs > 0);
-    m_pPullFilesCheck->setText(tr("New songs on the box: %n file(s), %1 GB", "", m_downloads.size())
-                                       .arg(totalBytes / 1073741824.0, 0, 'f', 2));
     // CP201 (Andy 2026-12-09): ticked by default - untick it to skip the files
     // (was unticked since CP153).
     m_pPullFilesCheck->setChecked(true);
-    m_pPullFilesCheck->setEnabled(!m_downloads.isEmpty());
+    updateNewSongs();
     m_pPullMovesCheck->setText(
             tr("Moved on the box: %n file(s), move them here too (cues, playlists and play "
                "history stay)",
@@ -2467,17 +2536,6 @@ void BoxSync::planPull() {
             QStringList names = m_pullTagNames;
             names.sort(Qt::CaseInsensitive);
             lines << tr("Tags changed on the box (%n song(s)):", "", names.size());
-            for (const QString& name : std::as_const(names)) {
-                lines << QStringLiteral("  ") + name;
-            }
-        }
-        if (!m_pullFileNames.isEmpty()) {
-            QStringList names = m_pullFileNames;
-            names.sort(Qt::CaseInsensitive);
-            if (!lines.isEmpty()) {
-                lines << QString();
-            }
-            lines << tr("New songs on the box (%n file(s)):", "", names.size());
             for (const QString& name : std::as_const(names)) {
                 lines << QStringLiteral("  ") + name;
             }
@@ -2498,12 +2556,10 @@ void BoxSync::planPull() {
             }
         }
         m_pSongsList->setPlainText(lines.join(QChar('\n')));
-        m_pSongsList->setVisible(false);
-        m_pSongsButton->setText(tr("Show songs"));
+        setSongsShown(false);
     }
     kLogger.info() << "pull question:" << m_pullTagSongs << "songs with tags,"
-                   << m_downloads.size() << "downloads," << totalBytes << "bytes,"
-                   << m_moves.size() << "moved files";
+                   << m_downloads.size() << "downloads," << m_moves.size() << "moved files";
     setState(State::AwaitingPullChoice, message);
     showDialog();
 }
@@ -2744,7 +2800,9 @@ void BoxSync::onSecondaryButton() {
 }
 
 void BoxSync::leaveForNextSync(const Download& dl) {
-    m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+    if (!m_ignored.isWantedAgain(dl.relpath)) { // (that list asks the box for it again)
+        m_minFailedRev = std::min(m_minFailedRev, dl.songRev);
+    }
     m_notLoadedPaths.insert(dl.localPath);
 }
 
@@ -2823,6 +2881,7 @@ void BoxSync::downloadNext() {
                 (dl.size <= 0 || m_pDownloadFile->size() == dl.size);
         if (ok && !QFileInfo::exists(dl.localPath) && m_pDownloadFile->rename(dl.localPath)) {
             ++m_downloaded;
+            m_ignored.arrived(dl.relpath);
             applySongToLocalFile(dl.song, dl.localPath);
         } else {
             if (QFileInfo::exists(dl.localPath)) {
@@ -3671,7 +3730,7 @@ void BoxSync::finish() {
     qint64 newRev = (m_failedDownloads > 0 || m_declinedDownloads > 0 || m_failedReplaces > 0 ||
                             m_replacesLater > 0 || !m_replacesOnDeck.isEmpty() ||
                             m_movesLater > 0)
-            ? m_minFailedRev - 1
+            ? std::min(m_minFailedRev - 1, m_serverRev)
             : m_serverRev;
     if (m_pullDeclined) {
         newRev = m_lastRev; // CP153: tags not loaded → the same changes come again
@@ -3813,6 +3872,9 @@ void BoxSync::finish() {
     }
     if (m_declinedDownloads > 0) {
         fromBox << tr("%n new song(s) not downloaded, offered again next sync", "", m_declinedDownloads);
+    }
+    if (m_ignoredNow > 0) {
+        fromBox << tr("%n song(s) never to be imported (menu Box > Ignored songs)", "", m_ignoredNow);
     }
     // CP239: files moved on the box.
     if (m_moved > 0) {
@@ -3967,6 +4029,7 @@ void BoxSync::finish() {
     const bool nothingChanged = m_pushQueue.isEmpty() && m_pushNoRelpath == 0 &&
             !m_pullDeclined && !metadataExportOn() && m_updatedTracks == 0 && m_downloaded == 0 &&
             m_failedDownloads == 0 && m_skippedExisting == 0 && m_declinedDownloads == 0 &&
+            m_ignoredNow == 0 &&
             m_uploaded == 0 && m_uploadDuplicates == 0 && m_uploadExisting == 0 &&
             m_failedUploads == 0 && m_declinedUploads == 0 && m_sideFilesUpdated.isEmpty() &&
             m_sideFilesParked.isEmpty() && m_failedSideFiles == 0 && !m_backupFailed &&
@@ -4047,10 +4110,37 @@ void BoxSync::ensureDialog() {
     m_pSongsList->setLineWrapMode(QPlainTextEdit::NoWrap);
     m_pSongsList->setMinimumHeight(220);
     m_pSongsList->setVisible(false);
+    // CP250 (Andy): the new songs with their place in the music folder, "Never import".
+    m_pNewSongs = new QWidget(pDialog);
+    m_pNewSongsTable = makeSongTable(m_pNewSongs);
+    auto* pIgnoreButton = new QPushButton(tr("Never import"), m_pNewSongs);
+    pIgnoreButton->setAutoDefault(false);
+    pIgnoreButton->setToolTip(
+            tr("Puts the selected songs on the ignore list: not loaded, not offered again.\n"
+               "They stay on the box. To take one off the list: menu Box > Ignored songs"));
+    pIgnoreButton->setEnabled(false);
+    auto* pIgnoreAction = new QAction(tr("Never import"), m_pNewSongsTable);
+    m_pNewSongsTable->addAction(pIgnoreAction);
+    connect(pIgnoreAction, &QAction::triggered, this, &BoxSync::ignoreSelectedSongs);
+    connect(pIgnoreButton, &QPushButton::clicked, this, &BoxSync::ignoreSelectedSongs);
+    connect(m_pNewSongsTable,
+            &QTreeWidget::itemSelectionChanged,
+            pIgnoreButton,
+            [pIgnoreButton, pTable = m_pNewSongsTable.data()] {
+                pIgnoreButton->setEnabled(!pTable->selectedItems().isEmpty());
+            });
+    auto* pIgnoreRow = new QHBoxLayout;
+    pIgnoreRow->addWidget(pIgnoreButton);
+    pIgnoreRow->addWidget(new QLabel(
+            tr("the selected new songs (Ctrl or Shift + click for several)"), m_pNewSongs));
+    pIgnoreRow->addStretch();
+    auto* pNewSongsLayout = new QVBoxLayout(m_pNewSongs);
+    pNewSongsLayout->setContentsMargins(0, 0, 0, 0);
+    pNewSongsLayout->addWidget(m_pNewSongsTable);
+    pNewSongsLayout->addLayout(pIgnoreRow);
+    m_pNewSongs->setVisible(false);
     connect(m_pSongsButton, &QPushButton::clicked, this, [this]() {
-        const bool show = !m_pSongsList->isVisible();
-        m_pSongsList->setVisible(show);
-        m_pSongsButton->setText(show ? tr("Hide songs") : tr("Show songs"));
+        setSongsShown(!m_pSongsList->isVisible() && !m_pNewSongs->isVisible());
         m_pDialog->adjustSize();
     });
     connect(m_pBackgroundButton, &QPushButton::clicked, this, &BoxSync::onSecondaryButton);
@@ -4074,6 +4164,7 @@ void BoxSync::ensureDialog() {
     pSongsRow->addWidget(m_pSongsButton);
     pSongsRow->addStretch();
     pLayout->addLayout(pSongsRow);
+    pLayout->addWidget(m_pNewSongs);
     pLayout->addWidget(m_pSongsList);
     pLayout->addWidget(m_pControllerCheck);
     pLayout->addWidget(m_pProgress);
@@ -4081,6 +4172,123 @@ void BoxSync::ensureDialog() {
     pLayout->addWidget(m_pSummaryDetailLabel);
     pLayout->addLayout(pButtons);
     m_pDialog = pDialog;
+}
+
+void BoxSync::setSongsShown(bool show) {
+    m_pNewSongs->setVisible(
+            show && m_state == State::AwaitingPullChoice && !m_downloads.isEmpty());
+    m_pSongsList->setVisible(show && !m_pSongsList->document()->isEmpty());
+    m_pSongsButton->setText(show ? tr("Hide songs") : tr("Show songs"));
+}
+
+void BoxSync::updateNewSongs() {
+    qint64 totalBytes = 0;
+    m_pNewSongsTable->clear();
+    for (const auto& dl : std::as_const(m_downloads)) {
+        totalBytes += std::max<qint64>(dl.size, 0);
+        addSongRow(m_pNewSongsTable, dl.name, dl.relpath, dl.size);
+    }
+    m_pPullFilesCheck->setText(tr("New songs on the box: %n file(s), %1 GB", "", m_downloads.size())
+                                       .arg(totalBytes / 1073741824.0, 0, 'f', 2));
+    m_pPullFilesCheck->setEnabled(!m_downloads.isEmpty());
+}
+
+void BoxSync::ignoreSelectedSongs() {
+    if (m_state != State::AwaitingPullChoice) {
+        return;
+    }
+    const QStringList selected = selectedRelpaths(m_pNewSongsTable);
+    if (selected.isEmpty()) {
+        return;
+    }
+    m_downloads.removeIf([this, &selected](const Download& dl) {
+        if (!selected.contains(dl.relpath)) {
+            return false;
+        }
+        m_ignored.add(boxsync::IgnoredFile{dl.relpath, dl.name, dl.size, dl.fileRev});
+        ++m_ignoredNow;
+        return true;
+    });
+    kLogger.info() << "never import:" << selected;
+    saveState(m_lastRev); // whatever he answers to the question
+    updateNewSongs();
+    fillIgnoredSongs();
+    if (m_pullTagSongs == 0 && m_downloads.isEmpty() && m_moves.isEmpty() &&
+            !m_controllerOffer) {
+        startReplaceCheck(); // nothing left to ask about
+        return;
+    }
+    m_pNewSongs->setVisible(!m_downloads.isEmpty());
+    updateUi();
+}
+
+bool BoxSync::isRunning() const {
+    return m_state != State::Idle && m_state != State::Done &&
+            m_state != State::Unreachable && m_state != State::Failed;
+}
+
+void BoxSync::showIgnoredSongs() {
+    if (!m_pIgnoredDialog) {
+        auto* pDialog = new QDialog(m_pParentWindow);
+        pDialog->setWindowTitle(tr("Ignored songs"));
+        auto* pLabel = new QLabel(
+                tr("Songs on the box that are never loaded to this computer. "
+                   "\"Offer again\" takes the selected ones off the list, the next sync asks "
+                   "about them."),
+                pDialog);
+        pLabel->setWordWrap(true);
+        m_pIgnoredTable = makeSongTable(pDialog);
+        auto* pAgain = new QPushButton(tr("Offer again"), pDialog);
+        pAgain->setEnabled(false);
+        auto* pClose = new QPushButton(tr("Close list"), pDialog);
+        connect(pAgain, &QPushButton::clicked, this, &BoxSync::offerSelectedAgain);
+        connect(pClose, &QPushButton::clicked, pDialog, &QDialog::hide);
+        connect(m_pIgnoredTable,
+                &QTreeWidget::itemSelectionChanged,
+                pAgain,
+                [pAgain, pTable = m_pIgnoredTable.data()] {
+                    pAgain->setEnabled(!pTable->selectedItems().isEmpty());
+                });
+        auto* pButtons = new QHBoxLayout;
+        pButtons->addWidget(pAgain);
+        pButtons->addStretch();
+        pButtons->addWidget(pClose);
+        auto* pLayout = new QVBoxLayout(pDialog);
+        pLayout->addWidget(pLabel);
+        pLayout->addWidget(m_pIgnoredTable);
+        pLayout->addLayout(pButtons);
+        m_pIgnoredDialog = pDialog;
+    }
+    if (!isRunning()) {
+        loadState();
+    }
+    fillIgnoredSongs();
+    m_pIgnoredDialog->show();
+    m_pIgnoredDialog->raise();
+}
+
+void BoxSync::fillIgnoredSongs() {
+    if (!m_pIgnoredTable) {
+        return;
+    }
+    m_pIgnoredTable->clear();
+    const auto files = m_ignored.files();
+    for (const auto& file : files) {
+        addSongRow(m_pIgnoredTable, file.name, file.relpath, file.size);
+    }
+}
+
+void BoxSync::offerSelectedAgain() {
+    if (!isRunning()) {
+        loadState(); // the end of a sync has saved a newer one
+    }
+    const QStringList selected = selectedRelpaths(m_pIgnoredTable);
+    for (const QString& relpath : selected) {
+        m_ignored.offerAgain(relpath);
+    }
+    kLogger.info() << "offer again:" << selected;
+    saveState(m_lastRev);
+    fillIgnoredSongs();
 }
 
 void BoxSync::showDialog() {
@@ -4207,6 +4415,9 @@ void BoxSync::updateUi() {
         if (!pullRows && !movesRow && !askReplace && !askPlaces) {
             m_pSongsList->setVisible(false);
         }
+        if (m_state != State::AwaitingPullChoice) {
+            m_pNewSongs->setVisible(false);
+        }
         m_pControllerCheck->setVisible(m_state == State::AwaitingPullChoice && m_controllerOffer);
         if (m_state != State::Done && m_state != State::Failed) {
             m_pSummaryDetailLabel->setVisible(false);
@@ -4296,6 +4507,8 @@ void BoxSync::attachToMenuBar(QMenuBar* pMenuBar) {
     pSync->setShortcut(QKeySequence(tr("Ctrl+B")));
     pSync->setShortcutContext(Qt::ApplicationShortcut);
     connect(pSync, &QAction::triggered, this, &BoxSync::start);
+    QAction* pIgnored = m_pMenu->addAction(tr("Ignored songs…"));
+    connect(pIgnored, &QAction::triggered, this, &BoxSync::showIgnoredSongs);
     pMenuBar->addMenu(m_pMenu);
     refreshUnsyncedCount(); // calls updateUi()
 }

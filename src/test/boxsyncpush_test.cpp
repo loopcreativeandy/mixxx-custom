@@ -10,6 +10,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
 #include <QNetworkReply>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -19,6 +21,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTreeWidget>
 #include <functional>
 #include <utility>
 
@@ -3160,4 +3163,313 @@ TEST_F(BoxSyncDriveStemTest, StemMovedOnTheBoxStaysOnTheDrive) {
     EXPECT_FALSE(box.paths().contains(QStringLiteral("/api/file/70")));
     EXPECT_TRUE(QFile::exists(m_onDrive));
     EXPECT_EQ(QStringLiteral("Box!"), m_pStem->getComment());
+}
+
+namespace {
+
+/// The box has three new songs. Only what is newer than "since" is told, like the real one.
+class BoxSyncIgnoreTest : public BoxSyncPushFlowTest {
+  protected:
+    void SetUp() override {
+        BoxSyncPushFlowTest::SetUp();
+        QFile source(m_pathA);
+        ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+        m_mp3 = source.readAll();
+        m_songs = {song(1, 5, QStringLiteral("2026/a.mp3")), // is here
+                song(2, 6, QStringLiteral("2026/keep.mp3")),
+                song(3, 7, QStringLiteral("stems/NUO/no.stem.m4a")),
+                song(4, 8, QStringLiteral("2026/no.mp3"))};
+    }
+
+    QJsonObject song(int id, int rev, const QString& relpath) const {
+        return QJsonObject{{"id", id},
+                {"rev", rev},
+                {"artist", "Artist"},
+                {"title", QStringLiteral("Title %1").arg(id)},
+                {"files",
+                        QJsonArray{QJsonObject{{"id", 70 + id},
+                                {"rev", rev},
+                                {"relpath", relpath},
+                                {"missing", 0},
+                                {"size", m_mp3.size()}}}}};
+    }
+
+    QPair<int, QJsonObject> answer(const Request& r) {
+        if (r.path == QStringLiteral("/api/changes")) {
+            const int since = QUrlQuery(r.query).queryItemValue(QStringLiteral("since")).toInt();
+            m_since << since;
+            QJsonArray songs;
+            int rev = 0;
+            for (const QJsonObject& song : std::as_const(m_songs)) {
+                const int songRev = song.value(QStringLiteral("rev")).toInt();
+                rev = std::max(rev, songRev);
+                if (songRev > since) {
+                    songs.append(song);
+                }
+            }
+            return {200, QJsonObject{{"rev", rev}, {"songs", songs}, {"more", false}}};
+        }
+        if (r.path.startsWith(QStringLiteral("/api/file/"))) {
+            return {200, QJsonObject{{"__raw", QString::fromLatin1(m_mp3.toBase64())}}};
+        }
+        if (r.path == QStringLiteral("/api/playlists") && !m_playlist.isEmpty()) {
+            return {200, QJsonObject{{"playlists", QJsonArray{m_playlist}}}};
+        }
+        return defaultAnswer(r);
+    }
+
+    static QTreeWidget* visibleTable() {
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pTop : topLevels) {
+            const auto tables = pTop->findChildren<QTreeWidget*>();
+            for (QTreeWidget* pTable : tables) {
+                if (pTable->isVisible()) {
+                    return pTable;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    /// "Artist - Title | place" of every row.
+    static QStringList rows(const QTreeWidget* pTable) {
+        QStringList rows;
+        for (int i = 0; pTable && i < pTable->topLevelItemCount(); ++i) {
+            rows << pTable->topLevelItem(i)->text(0) + QStringLiteral(" | ") +
+                            pTable->topLevelItem(i)->text(1);
+        }
+        return rows;
+    }
+
+    static void select(QTreeWidget* pTable, const QStringList& relpaths) {
+        for (int i = 0; i < pTable->topLevelItemCount(); ++i) {
+            QTreeWidgetItem* pRow = pTable->topLevelItem(i);
+            pRow->setSelected(relpaths.contains(pRow->text(1)));
+        }
+    }
+
+    /// Ctrl+B until it asks (true) or is through (false).
+    static bool startAndAsks(BoxSync* pSync) {
+        pSync->start();
+        EXPECT_TRUE(QTest::qWaitFor(
+                [] {
+                    return visibleButton(QStringLiteral("Load")) ||
+                            visibleButton(QStringLiteral("OK")) ||
+                            visibleButton(QStringLiteral("Close"));
+                },
+                10000));
+        return visibleButton(QStringLiteral("Load")) != nullptr;
+    }
+
+    /// The new songs in the question, by "Show songs".
+    static QStringList newSongs() {
+        QPushButton* pShow = visibleButton(QStringLiteral("Show songs"));
+        if (pShow) {
+            pShow->click();
+        }
+        return rows(visibleTable());
+    }
+
+    static bool press(const QString& button) {
+        QPushButton* pButton = visibleButton(button);
+        if (!pButton || !pButton->isEnabled()) {
+            return false;
+        }
+        pButton->click();
+        return true;
+    }
+
+    /// Ignores the two "no" songs, loads the rest.
+    void ignoreTwo() {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        ASSERT_TRUE(startAndAsks(&sync));
+        newSongs();
+        ASSERT_TRUE(visibleTable());
+        select(visibleTable(),
+                {QStringLiteral("stems/NUO/no.stem.m4a"), QStringLiteral("2026/no.mp3")});
+        ASSERT_TRUE(press(QStringLiteral("Never import")));
+        ASSERT_TRUE(press(QStringLiteral("Load")));
+        ASSERT_TRUE(waitForEnd());
+        TearDown();
+    }
+
+    bool isHere(const QString& relpath) const {
+        return QFile::exists(m_root.filePath(relpath));
+    }
+
+    QByteArray m_mp3;
+    QList<QJsonObject> m_songs;
+    QJsonObject m_playlist;
+    QList<int> m_since;
+};
+
+} // namespace
+
+// ANDY'S WISH (2026-12-30): "I want to know where that song lives. Like is it a stem file or
+// where like relative to my library?" and "an ignore list that I can say those songs I don't
+// want to import and I will never want to import them."
+TEST_F(BoxSyncIgnoreTest, NewSongsShowTheirPlaceAndCanBeIgnoredForGood) {
+    FakeBox box([this](const Request& r) { return answer(r); });
+    writeConfig(box);
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        ASSERT_TRUE(startAndAsks(&sync));
+        EXPECT_EQ(QStringList({QStringLiteral("Artist - Title 2 | 2026/keep.mp3"),
+                          QStringLiteral("Artist - Title 3 | stems/NUO/no.stem.m4a"),
+                          QStringLiteral("Artist - Title 4 | 2026/no.mp3")}),
+                newSongs());
+        EXPECT_FALSE(press(QStringLiteral("Never import"))); // nothing selected
+        ASSERT_TRUE(visibleTable());
+        select(visibleTable(),
+                {QStringLiteral("stems/NUO/no.stem.m4a"), QStringLiteral("2026/no.mp3")});
+        EXPECT_TRUE(press(QStringLiteral("Never import")));
+        EXPECT_EQ(QStringList(QStringLiteral("Artist - Title 2 | 2026/keep.mp3")),
+                rows(visibleTable()));
+        ASSERT_TRUE(press(QStringLiteral("Load")));
+        ASSERT_TRUE(waitForEnd());
+        EXPECT_TRUE(dialogText().contains(QStringLiteral("2 song(s) never to be imported")))
+                << dialogText().toStdString();
+        TearDown();
+    }
+    EXPECT_TRUE(isHere(QStringLiteral("2026/keep.mp3")));
+    EXPECT_FALSE(isHere(QStringLiteral("2026/no.mp3")));
+    EXPECT_FALSE(isHere(QStringLiteral("stems/NUO/no.stem.m4a")));
+    EXPECT_EQ(8, savedLastRev()); // the two don't hold the next syncs back
+
+    // Later one gets other tags and the other is moved on the box: still never.
+    m_songs[2] = song(3, 9, QStringLiteral("stems/NUO/no.stem.m4a"));
+    m_songs[3] = song(4, 10, QStringLiteral("2027/no.mp3"));
+    QJsonObject file = m_songs[3].value(QStringLiteral("files")).toArray().at(0).toObject();
+    file.insert(QStringLiteral("old_paths"), QJsonArray{QStringLiteral("2026/no.mp3")});
+    m_songs[3].insert(QStringLiteral("files"), QJsonArray{file});
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        EXPECT_FALSE(startAndAsks(&sync));
+        TearDown();
+        sync.showIgnoredSongs();
+        EXPECT_EQ(QStringList({QStringLiteral("Artist - Title 3 | stems/NUO/no.stem.m4a"),
+                          QStringLiteral("Artist - Title 4 | 2027/no.mp3")}),
+                rows(visibleTable()));
+    }
+}
+
+// "Not now" after "Never import": the list is kept, the other song is offered again. With all
+// new songs ignored there is nothing left to ask.
+TEST_F(BoxSyncIgnoreTest, IgnoredStaysIgnoredAfterNotNowAndTheLastOneEndsTheQuestion) {
+    FakeBox box([this](const Request& r) { return answer(r); });
+    writeConfig(box);
+    m_songs.removeFirst();
+    {
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        ASSERT_TRUE(startAndAsks(&sync));
+        newSongs();
+        ASSERT_TRUE(visibleTable());
+        select(visibleTable(), {QStringLiteral("2026/no.mp3")});
+        ASSERT_TRUE(press(QStringLiteral("Never import")));
+        ASSERT_TRUE(press(QStringLiteral("Not now")));
+        ASSERT_TRUE(waitForEnd());
+        TearDown();
+    }
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    ASSERT_TRUE(startAndAsks(&sync));
+    EXPECT_EQ(QStringList({QStringLiteral("Artist - Title 2 | 2026/keep.mp3"),
+                      QStringLiteral("Artist - Title 3 | stems/NUO/no.stem.m4a")}),
+            newSongs());
+    ASSERT_TRUE(visibleTable());
+    visibleTable()->selectAll();
+    ASSERT_TRUE(press(QStringLiteral("Never import")));
+    ASSERT_TRUE(waitForEnd());
+    EXPECT_FALSE(isHere(QStringLiteral("2026/keep.mp3")));
+    EXPECT_EQ(8, savedLastRev());
+}
+
+// Menu Box > Ignored songs > "Offer again".
+TEST_F(BoxSyncIgnoreTest, OfferAgainBringsOnlyThatSongBack) {
+    FakeBox box([this](const Request& r) { return answer(r); });
+    writeConfig(box);
+    ignoreTwo();
+    {
+        QMenuBar menuBar;
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        sync.attachToMenuBar(&menuBar);
+        QAction* pIgnored = nullptr;
+        const auto actions = menuBar.actions().at(0)->menu()->actions();
+        for (QAction* pAction : actions) {
+            if (pAction->text().startsWith(QStringLiteral("Ignored songs"))) {
+                pIgnored = pAction;
+            }
+        }
+        ASSERT_TRUE(pIgnored);
+        pIgnored->trigger();
+        ASSERT_TRUE(visibleTable());
+        select(visibleTable(), {QStringLiteral("stems/NUO/no.stem.m4a")});
+        ASSERT_TRUE(press(QStringLiteral("Offer again")));
+        EXPECT_EQ(QStringList(QStringLiteral("Artist - Title 4 | 2026/no.mp3")),
+                rows(visibleTable()));
+        TearDown();
+    }
+    EXPECT_EQ(8, savedLastRev());
+    for (const QString& button : {QStringLiteral("Not now"), QStringLiteral("Load")}) {
+        m_since.clear();
+        BoxSync sync(trackCollectionManager(), config(), nullptr);
+        ASSERT_TRUE(startAndAsks(&sync)) << button.toStdString();
+        EXPECT_EQ(QList<int>({6}), m_since);
+        // Not the other one, and the songs loaded long ago are no changes.
+        EXPECT_EQ(QStringList(QStringLiteral("Artist - Title 3 | stems/NUO/no.stem.m4a")),
+                newSongs());
+        const auto topLevels = QApplication::topLevelWidgets();
+        for (QWidget* pTop : topLevels) {
+            const auto boxes = pTop->findChildren<QCheckBox*>();
+            for (QCheckBox* pBox : boxes) {
+                if (pBox->isVisible() && pBox->text().startsWith(QStringLiteral("Tags changed"))) {
+                    EXPECT_TRUE(pBox->text().contains(QStringLiteral(" 0 song(s)")))
+                            << pBox->text().toStdString();
+                }
+            }
+        }
+        ASSERT_TRUE(press(button));
+        ASSERT_TRUE(waitForEnd());
+        EXPECT_EQ(8, savedLastRev());
+        TearDown();
+    }
+    EXPECT_TRUE(isHere(QStringLiteral("stems/NUO/no.stem.m4a")));
+    m_since.clear();
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    EXPECT_FALSE(startAndAsks(&sync));
+    EXPECT_EQ(QList<int>({8}), m_since); // back to normal
+}
+
+// Deleted on the box meanwhile: forgotten, not asked for at every sync.
+TEST_F(BoxSyncIgnoreTest, OfferAgainOfASongTheBoxNoLongerHas) {
+    FakeBox box([this](const Request& r) { return answer(r); });
+    writeConfig(box);
+    ignoreTwo();
+    BoxSync sync(trackCollectionManager(), config(), nullptr);
+    sync.showIgnoredSongs();
+    ASSERT_TRUE(visibleTable());
+    select(visibleTable(), {QStringLiteral("stems/NUO/no.stem.m4a")});
+    ASSERT_TRUE(press(QStringLiteral("Offer again")));
+    TearDown();
+    m_songs.removeAt(2);
+    for (const int since : {6, 8}) {
+        m_since.clear();
+        EXPECT_FALSE(startAndAsks(&sync));
+        EXPECT_EQ(QList<int>({since}), m_since);
+        TearDown();
+    }
+}
+
+// A playlist from Clawy waits for songs that are still to come, not for ignored ones.
+TEST_F(BoxSyncIgnoreTest, ClawyPlaylistDoesNotWaitForIgnoredSongs) {
+    FakeBox box([this](const Request& r) { return answer(r); });
+    writeConfig(box);
+    m_playlist = QJsonObject{{"id", 7},
+            {"name", "Warmup"},
+            {"rev", 5},
+            {"tracks", QJsonArray{"2026/a.mp3", "2026/no.mp3"}}};
+    ignoreTwo();
+    PlaylistDAO& dao = internalCollection()->getPlaylistDAO();
+    const int id = dao.getPlaylistIdFromName(QStringLiteral("Incoming/🦞 Warmup"));
+    ASSERT_GE(id, 0);
+    EXPECT_EQ(1, dao.getTrackIdsInPlaylistOrder(id).size());
 }
