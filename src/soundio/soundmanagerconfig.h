@@ -5,10 +5,14 @@
 #endif
 
 #include <QFileInfo>
+#include <QHash>
+#include <QList>
 #include <QMultiHash>
+#include <QSet>
 #include <QString>
 
 #include "audio/types.h"
+#include "soundio/sounddevice.h"
 #include "soundio/soundmanagerutil.h"
 
 class SoundManager;
@@ -78,6 +82,13 @@ class SoundManagerConfig {
     void setDeckCount(unsigned int deckCount);
     void setCorrectDeckCount(int configuredDeckCount);
     QSet<SoundDeviceId> getDevices() const;
+    /// andy-custom CP252: PortAudio gives the devices new numbers when they are looked up
+    /// again. Finds the configured ones by name and takes over their new numbers.
+    /// Returns the ones that aren't there, they stay configured. If there were several with
+    /// the same name (namesBefore) and now there are fewer, all of them count as missing:
+    /// nobody can say which one is left.
+    QSet<SoundDeviceId> followDevices(const QList<SoundDevicePointer>& devices,
+            const QHash<QString, int>& namesBefore = {});
 
     unsigned int getAudioBufferSizeIndex() const;
     unsigned int getFramesPerBuffer() const;

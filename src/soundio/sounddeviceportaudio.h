@@ -3,6 +3,7 @@
 #include <portaudio.h>
 
 #include <QString>
+#include <atomic>
 #include <condition_variable>
 #include <memory>
 
@@ -31,6 +32,10 @@ class SoundDevicePortAudio : public SoundDevice {
     void readProcess(SINT framesPerBuffer) override;
     void writeProcess(SINT framesPerBuffer) override;
     QString getError() const override;
+    std::optional<quint64> callbackCount() const override;
+    bool isInsideCallback() const override;
+    bool hasEnded() const override;
+    void abandon() override;
 
     // This callback function gets called every time the sound device runs out of
     // samples (ie. when it needs more sound to play)
@@ -53,9 +58,7 @@ class SoundDevicePortAudio : public SoundDevice {
     void finishedCallback();
 
     mixxx::audio::SampleRate getDefaultSampleRate() const override {
-        return m_deviceInfo ? mixxx::audio::SampleRate::fromDouble(
-                                      m_deviceInfo->defaultSampleRate)
-                            : SoundManagerConfig::kMixxxDefaultSampleRate;
+        return mixxx::audio::SampleRate::fromDouble(m_deviceInfo.defaultSampleRate);
     }
 
   private:
@@ -67,9 +70,9 @@ class SoundDevicePortAudio : public SoundDevice {
 
     // PortAudio stream for this device.
     std::atomic<PaStream*> m_pStream;
-    // Struct containing information about this device. Don't free() it, it
-    // belongs to PortAudio.
-    const PaDeviceInfo* m_deviceInfo;
+    // Information about this device. A copy (andy-custom CP252): the one of PortAudio is
+    // gone after Pa_Terminate(), its name is not used here.
+    const PaDeviceInfo m_deviceInfo;
     const PaHostApiTypeId m_deviceTypeId;
     // Description of the output stream going to the soundcard.
     PaStreamParameters m_outputParams;
@@ -105,4 +108,9 @@ class SoundDevicePortAudio : public SoundDevice {
     std::mutex m_finishedMutex;
     std::condition_variable m_finishedCV;
     bool m_bFinished;
+
+    // Goes up when a callback starts and when it ends, so odd = one is running
+    std::atomic<quint64> m_callbackEdges;
+    std::atomic<bool> m_usesCallback;
+    std::atomic<bool> m_abandoned;
 };

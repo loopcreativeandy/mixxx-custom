@@ -2,6 +2,7 @@
 
 #include <QRegularExpression>
 #include <QtGlobal>
+#include <algorithm>
 
 #include "audio/types.h"
 #include "soundio/sounddevice.h"
@@ -555,4 +556,74 @@ QSet<SoundDeviceId> SoundManagerConfig::getDevices() const {
         devices.insert(it.key());
     }
     return devices;
+}
+
+QSet<SoundDeviceId> SoundManagerConfig::followDevices(
+        const QList<SoundDevicePointer>& devices,
+        const QHash<QString, int>& namesBefore) {
+    QHash<SoundDeviceId, SoundDeviceId> newIds;
+    QSet<SoundDeviceId> missing;
+    QSet<SoundDeviceId> taken;
+    const QSet<SoundDeviceId> configuredIds = getDevices();
+    QList<SoundDeviceId> configured(configuredIds.cbegin(), configuredIds.cend());
+    // Several with the same name: they come back in the same order
+    std::sort(configured.begin(), configured.end(), [](const auto& a, const auto& b) {
+        return a.portAudioIndex < b.portAudioIndex;
+    });
+    for (const auto& id : std::as_const(configured)) {
+        int channelsOut = 0;
+        int channelsIn = 0;
+        const auto outputs = m_outputs.values(id);
+        for (const auto& out : outputs) {
+            const ChannelGroup group = out.getChannelGroup();
+            channelsOut = math_max(channelsOut,
+                    group.getChannelBase() + static_cast<int>(group.getChannelCount()));
+        }
+        const auto inputs = m_inputs.values(id);
+        for (const auto& in : inputs) {
+            const ChannelGroup group = in.getChannelGroup();
+            channelsIn = math_max(channelsIn,
+                    group.getChannelBase() + static_cast<int>(group.getChannelCount()));
+        }
+        int sameName = 0;
+        const SoundDevice* pFound = nullptr;
+        for (const auto& pDevice : devices) {
+            const SoundDeviceId candidate = pDevice->getDeviceId();
+            if (candidate.name != id.name) {
+                continue;
+            }
+            ++sameName;
+            if (taken.contains(candidate) ||
+                    static_cast<int>(pDevice->getNumOutputChannels()) < channelsOut ||
+                    static_cast<int>(pDevice->getNumInputChannels()) < channelsIn) {
+                continue;
+            }
+            if (candidate == id) {
+                pFound = pDevice.data();
+            } else if (!pFound ||
+                    (pFound->getDeviceId() != id &&
+                            candidate.alsaHwDevice == id.alsaHwDevice &&
+                            pFound->getDeviceId().alsaHwDevice != id.alsaHwDevice)) {
+                pFound = pDevice.data();
+            }
+        }
+        if (!pFound || sameName < namesBefore.value(id.name, 1)) {
+            missing.insert(id);
+            continue;
+        }
+        newIds.insert(id, pFound->getDeviceId());
+        taken.insert(pFound->getDeviceId());
+    }
+
+    QMultiHash<SoundDeviceId, AudioOutput> outputs;
+    for (auto it = m_outputs.constBegin(); it != m_outputs.constEnd(); ++it) {
+        outputs.insert(newIds.value(it.key(), it.key()), it.value());
+    }
+    m_outputs = outputs;
+    QMultiHash<SoundDeviceId, AudioInput> inputs;
+    for (auto it = m_inputs.constBegin(); it != m_inputs.constEnd(); ++it) {
+        inputs.insert(newIds.value(it.key(), it.key()), it.value());
+    }
+    m_inputs = inputs;
+    return missing;
 }

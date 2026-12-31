@@ -95,6 +95,21 @@ DlgPrefSound::DlgPrefSound(QWidget* pParent,
             &SoundManager::devicesUpdated,
             this,
             &DlgPrefSound::refreshDevices);
+    // andy-custom CP252: opened again by itself, maybe with new device numbers. Not while
+    // something is changed here, that choice would be lost (setConfig() finds it by name).
+    connect(m_pSoundManager.get(),
+            &SoundManager::soundBack,
+            this,
+            [this] {
+                if (m_settingsModified) {
+                    return;
+                }
+                m_bSkipConfigClear = true;
+                refreshDevices();
+                loadSettings();
+                m_bSkipConfigClear = false;
+                m_settingsModified = false;
+            });
 
     apiComboBox->clear();
     apiComboBox->addItem(SoundManagerConfig::kEmptyComboBox,

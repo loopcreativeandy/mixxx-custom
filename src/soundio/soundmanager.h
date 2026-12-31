@@ -1,10 +1,14 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QObject>
 #include <QSharedPointer>
 #include <QString>
+#include <QTimer>
+#include <atomic>
+#include <memory>
 
 #include "audio/types.h"
 #include "control/pollingcontrolproxy.h"
@@ -12,6 +16,7 @@
 #include "preferences/usersettings.h"
 #include "soundio/sounddevice.h"
 #include "soundio/soundmanagerconfig.h"
+#include "soundio/soundstallcounter.h"
 #include "util/cmdlineargs.h"
 #include "util/types.h"
 
@@ -107,15 +112,60 @@ class SoundManager : public QObject {
 
     void processUnderflowHappened(SINT framesPerBuffer);
 
+    // andy-custom CP252 (soundreconnect.cpp): a sound device that dies while Mixxx runs is
+    // opened again as soon as it is back. Always the same device, the sound never goes
+    // anywhere else and the saved settings stay as they are.
+    bool isSoundLost() const {
+        return m_soundLost;
+    }
+    /// Something was plugged into or out of the computer: look now, not at the next try.
+    void hardwareChanged();
+
   signals:
+    /// The main sound device is gone. Until soundBack() Mixxx runs on without any sound.
+    void soundLost(const QString& deviceName);
+    /// The system doesn't let go of the dead device
+    void soundStuck(const QString& deviceName);
+    /// missingDevices: other configured devices that are still not there
+    void soundBack(const QStringList& missingDevices);
     void devicesUpdated(); // emitted when pointers to SoundDevices go stale
     void devicesSetup(); // emitted when the sound devices have been set up
     void outputRegistered(const AudioOutput& output, AudioSource* src);
     void inputRegistered(const AudioInput& input, AudioDestination* dest);
 
-  private:
+  protected:
+    // andy-custom CP252, protected for the tests
+    struct WatchedDevice {
+        SoundDevicePointer pDevice;
+        SoundStallCounter counter;
+        /// Without this one there is no sound: it has the main output or runs the engine
+        bool isMain;
+    };
+    /// Fills m_devices with what is plugged in
+    virtual void queryHardware();
+    void watchTick(qint64 millisSinceLastTick);
+    void tryReconnect();
+    QTimer m_watchTimer;
+    QTimer m_retryTimer;
+    QList<SoundDevicePointer> m_devices;
+    SoundManagerConfig m_config;
+    // The list of PortAudio, kept because it is empty when PortAudio couldn't start
+    QList<QString> m_hostApis;
+
     // Closes all the devices and empties the list of devices we have.
     void clearDeviceList(bool sleepAfterClosing);
+
+  private:
+    void startWatching(const SoundDevicePointer& pClockRef);
+    void stopWatching();
+    bool hasWatchedMain() const;
+    void onSoundLost();
+    void onSoundBack();
+    void tellSoundLost();
+    void scheduleRetry();
+    bool isStuck(const SoundDevicePointer& pDevice) const;
+    void closeInBackground(const SoundDevicePointer& pDevice);
+    void openSilentEngine();
 
     // Closes all the open sound devices. Because multiple soundcards might be
     // open, this method simply runs through the list of all known soundcards
@@ -132,11 +182,9 @@ class SoundManager : public QObject {
     UserSettingsPointer m_pConfig;
     bool m_paInitialized;
     mixxx::audio::SampleRate m_jackSampleRate;
-    QList<SoundDevicePointer> m_devices;
     QList<mixxx::audio::SampleRate> m_samplerates;
     QList<CSAMPLE*> m_inputBuffers;
 
-    SoundManagerConfig m_config;
     SoundDevicePointer m_pErrorDevice;
     QHash<AudioOutput, AudioSource*> m_registeredSources;
     QMultiHash<AudioInput, AudioDestination*> m_registeredDestinations;
@@ -149,4 +197,23 @@ class SoundManager : public QObject {
     int m_underflowUpdateCount;
     PollingControlProxy m_audioLatencyOverloadCount;
     PollingControlProxy m_audioLatencyOverload;
+
+    // andy-custom CP252
+    QList<WatchedDevice> m_watched;
+    QElapsedTimer m_sinceLastTick;
+    SoundDevicePointer m_pMainDevice;
+    bool m_soundLost;
+    bool m_soundLostTold;
+    int m_lostTicks;
+    int m_attempts;
+    int m_attemptsWithMain;
+    QElapsedTimer m_lostSince;
+    SoundDeviceId m_lostDeviceId;
+    QString m_lostDeviceName;
+    /// How many devices had the same name when the sound was lost
+    QHash<QString, int> m_deviceNamesBefore;
+    QStringList m_missingDevices;
+    /// Dead streams that are being closed in the background. As long as there are any,
+    /// PortAudio must not be shut down.
+    std::shared_ptr<std::atomic<int>> m_pPendingCloses;
 };

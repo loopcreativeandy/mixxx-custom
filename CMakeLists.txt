@@ -1587,6 +1587,7 @@ add_library(
   src/soundio/soundmanager.cpp
   src/soundio/soundmanagerconfig.cpp
   src/soundio/soundmanagerutil.cpp
+  src/soundio/soundreconnect.cpp
   src/sources/audiosource.cpp
   src/sources/audiosourcestereoproxy.cpp
   src/sources/metadatasource.cpp
@@ -1680,6 +1681,7 @@ add_library(
   src/util/runtimeloggingcategory.cpp
   src/util/safelywritablefile.cpp
   src/util/sample.cpp
+  src/util/runninginstance.cpp
   src/util/sandbox.cpp
   src/util/screensaver.cpp
   src/util/screensavermanager.cpp
@@ -2909,6 +2911,8 @@ if(BUILD_TESTING)
     src/test/tooltipmode_test.cpp
     src/test/drivestems_test.cpp
     src/test/externaldrive_test.cpp
+    src/test/soundreconnect_test.cpp
+    src/test/runninginstance_test.cpp
     src/test/crowdratinghalves_test.cpp
     src/test/crowdratingsession_test.cpp
     src/test/trackeditlog_test.cpp

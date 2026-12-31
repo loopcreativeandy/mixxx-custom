@@ -49,6 +49,10 @@ bool WindowsEventHandler::nativeEventFilter(
         }
     }
 
+    if (msg && msg->message == WM_DEVICECHANGE && msg->wParam == DBT_DEVNODES_CHANGED) {
+        m_hardwareChanged();
+    }
+
     // Returning false indicates that the event itself has not been finally processed here,
     // so other recipients will also receive this message subsequently
     return false;

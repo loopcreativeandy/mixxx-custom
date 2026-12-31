@@ -29,11 +29,13 @@
 #include "library/externaldrive.h"
 #include "library/library.h"
 #include "nativeeventhandlerwin.h"
+#include "soundio/soundmanager.h"
 #endif
 #include "sources/soundsourceproxy.h"
 #include "util/cmdlineargs.h"
 #include "util/console.h"
 #include "util/logging.h"
+#include "util/runninginstance.h"
 #include "util/sandbox.h"
 #include "util/versionstore.h"
 
@@ -79,12 +81,19 @@ int runMixxx(MixxxApplication* pApp, const CmdlineArgs& args) {
         pApp->installEventFilter(&mainWindow);
 
 #if defined(__WINDOWS__)
-        WindowsEventHandler winEventHandler([&pCoreServices] {
-            // andy-custom CP235: the external drive with the stems
-            if (const auto pLibrary = pCoreServices->getLibrary()) {
-                pLibrary->externalDrive()->volumesChanged();
-            }
-        });
+        WindowsEventHandler winEventHandler(
+                [&pCoreServices] {
+                    // andy-custom CP235: the external drive with the stems
+                    if (const auto pLibrary = pCoreServices->getLibrary()) {
+                        pLibrary->externalDrive()->volumesChanged();
+                    }
+                },
+                [&pCoreServices] {
+                    // andy-custom CP252: a lost sound device may be back
+                    if (const auto pSoundManager = pCoreServices->getSoundManager()) {
+                        pSoundManager->hardwareChanged();
+                    }
+                });
         pApp->installNativeEventFilter(&winEventHandler);
 #endif
 
@@ -296,6 +305,12 @@ int main(int argc, char * argv[]) {
 
     // When the last window is closed, terminate the Qt event loop.
     QObject::connect(&app, &MixxxApplication::lastWindowClosed, &app, &MixxxApplication::quit);
+
+    // andy-custom CP252: before the log files are rotated
+    mixxx::RunningInstance runningInstance(args.getSettingsPath());
+    if (!mixxx::askIfAlreadyRunning(&runningInstance)) {
+        return 0;
+    }
 
     int exitCode = runMixxx(&app, args);
 

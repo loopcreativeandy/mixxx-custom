@@ -83,6 +83,23 @@ int paV19CallbackClkRef(const void *inputBuffer, void *outputBuffer,
 const QRegularExpression kAlsaHwDeviceRegex("(.*) \\((plug)?(hw:(\\d)+(,(\\d)+))?\\)");
 
 const QString kAppGroup = QStringLiteral("[App]");
+
+/// andy-custom CP252: for callbackCount() and isInsideCallback()
+class CallbackEdges {
+  public:
+    explicit CallbackEdges(std::atomic<quint64>* pEdges)
+            : m_pEdges(pEdges) {
+        m_pEdges->fetch_add(1, std::memory_order_relaxed);
+    }
+    ~CallbackEdges() {
+        m_pEdges->fetch_add(1, std::memory_order_relaxed);
+    }
+    CallbackEdges(const CallbackEdges&) = delete;
+    CallbackEdges& operator=(const CallbackEdges&) = delete;
+
+  private:
+    std::atomic<quint64>* const m_pEdges;
+};
 } // anonymous namespace
 
 void paFinishedCallback(void* soundDevice);
@@ -94,7 +111,7 @@ SoundDevicePortAudio::SoundDevicePortAudio(UserSettingsPointer config,
         unsigned int devIndex)
         : SoundDevice(config, sm),
           m_pStream(nullptr),
-          m_deviceInfo(deviceInfo),
+          m_deviceInfo(*deviceInfo),
           m_deviceTypeId(deviceTypeId),
           m_outputFifo(nullptr),
           m_inputFifo(nullptr),
@@ -113,7 +130,11 @@ SoundDevicePortAudio::SoundDevicePortAudio(UserSettingsPointer config,
           m_syncBuffers(2),
           m_invalidTimeInfoCount(0),
           m_lastCallbackEntrytoDacSecs(0),
-          m_callbackResult(paAbort) {
+          m_callbackResult(paAbort),
+          m_bFinished(false),
+          m_callbackEdges(0),
+          m_usesCallback(false),
+          m_abandoned(false) {
     // Setting parent class members:
     m_hostAPI = Pa_GetHostApiInfo(deviceInfo->hostApi)->name;
     m_sampleRate = mixxx::audio::SampleRate::fromDouble(deviceInfo->defaultSampleRate);
@@ -137,8 +158,8 @@ SoundDevicePortAudio::SoundDevicePortAudio(UserSettingsPointer config,
     }
     m_deviceId.portAudioIndex = devIndex;
     m_strDisplayName = QString::fromUtf8(deviceInfo->name);
-    m_numInputChannels = mixxx::audio::ChannelCount(m_deviceInfo->maxInputChannels);
-    m_numOutputChannels = mixxx::audio::ChannelCount(m_deviceInfo->maxOutputChannels);
+    m_numInputChannels = mixxx::audio::ChannelCount(m_deviceInfo.maxInputChannels);
+    m_numOutputChannels = mixxx::audio::ChannelCount(m_deviceInfo.maxOutputChannels);
 
     m_inputParams.device = 0;
     m_inputParams.channelCount = 0;
@@ -215,11 +236,11 @@ SoundDeviceStatus SoundDevicePortAudio::open(bool isClkRefDevice, int syncBuffer
     if (m_deviceTypeId == paALSA) {
         // Only engage workaround if the device has enough input and output
         // channels.
-        if (m_deviceInfo->maxInputChannels >= 2 &&
+        if (m_deviceInfo.maxInputChannels >= 2 &&
                 m_inputParams.channelCount == 1) {
             m_inputParams.channelCount = 2;
         }
-        if (m_deviceInfo->maxOutputChannels >= 2 &&
+        if (m_deviceInfo.maxOutputChannels >= 2 &&
                 m_outputParams.channelCount == 1) {
             m_outputParams.channelCount = 2;
         }
@@ -352,6 +373,8 @@ SoundDeviceStatus SoundDevicePortAudio::open(bool isClkRefDevice, int syncBuffer
         }
     }
 
+    m_usesCallback.store(pCallback != nullptr, std::memory_order_relaxed);
+
     PaStream *pStream;
     // Try open device using iChannelMax
     err = Pa_OpenStream(&pStream,
@@ -438,6 +461,28 @@ SoundDeviceStatus SoundDevicePortAudio::open(bool isClkRefDevice, int syncBuffer
 
 bool SoundDevicePortAudio::isOpen() const {
     return m_pStream.load() != nullptr;
+}
+
+std::optional<quint64> SoundDevicePortAudio::callbackCount() const {
+    if (!isOpen() || !m_usesCallback.load(std::memory_order_relaxed)) {
+        return std::nullopt;
+    }
+    return m_callbackEdges.load(std::memory_order_relaxed);
+}
+
+bool SoundDevicePortAudio::isInsideCallback() const {
+    return (m_callbackEdges.load(std::memory_order_relaxed) & 1) != 0;
+}
+
+bool SoundDevicePortAudio::hasEnded() const {
+    // Not Pa_IsStreamStopped(): with ALSA that stays false until somebody calls
+    // Pa_StopStream(), also when the thread of the stream is gone.
+    PaStream* pStream = m_pStream.load(std::memory_order_acquire);
+    return pStream && Pa_IsStreamActive(pStream) == 0;
+}
+
+void SoundDevicePortAudio::abandon() {
+    m_abandoned.store(true, std::memory_order_release);
 }
 
 void paFinishedCallback(void* soundDevice) {
@@ -782,6 +827,13 @@ int SoundDevicePortAudio::callbackProcessDrift(
         const PaStreamCallbackTimeInfo *timeInfo,
         PaStreamCallbackFlags statusFlags) {
     Q_UNUSED(timeInfo);
+    if (m_abandoned.load(std::memory_order_acquire)) {
+        if (out) {
+            SampleUtil::clear(out, framesPerBuffer * m_outputParams.channelCount);
+        }
+        return paAbort;
+    }
+    const CallbackEdges edges(&m_callbackEdges);
     AudioJitterTrace::Scope jitterScope(
             m_jitterTrace.get(), statusFlags, framesPerBuffer);
     Trace trace("SoundDevicePortAudio::callbackProcessDrift %1",
@@ -917,6 +969,13 @@ int SoundDevicePortAudio::callbackProcess(const SINT framesPerBuffer,
         const PaStreamCallbackTimeInfo *timeInfo,
         PaStreamCallbackFlags statusFlags) {
     Q_UNUSED(timeInfo);
+    if (m_abandoned.load(std::memory_order_acquire)) {
+        if (out) {
+            SampleUtil::clear(out, framesPerBuffer * m_outputParams.channelCount);
+        }
+        return paAbort;
+    }
+    const CallbackEdges edges(&m_callbackEdges);
     AudioJitterTrace::Scope jitterScope(
             m_jitterTrace.get(), statusFlags, framesPerBuffer);
     Trace trace("SoundDevicePortAudio::callbackProcess %1", m_deviceId.debugName());
@@ -970,6 +1029,13 @@ int SoundDevicePortAudio::callbackProcessClkRef(
         const SINT framesPerBuffer, CSAMPLE *out, const CSAMPLE *in,
         const PaStreamCallbackTimeInfo *timeInfo,
         PaStreamCallbackFlags statusFlags) {
+    if (m_abandoned.load(std::memory_order_acquire)) {
+        if (out) {
+            SampleUtil::clear(out, framesPerBuffer * m_outputParams.channelCount);
+        }
+        return paAbort;
+    }
+    const CallbackEdges edges(&m_callbackEdges);
     // This must be the very first call, else timeInfo becomes invalid
     updateCallbackEntryToDacTime(framesPerBuffer, timeInfo);
 

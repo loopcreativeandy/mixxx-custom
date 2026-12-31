@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QString>
+#include <optional>
 
 #include "audio/types.h"
 #include "preferences/usersettings.h"
@@ -37,6 +38,24 @@ class SoundDevice {
     virtual void readProcess(SINT framesPerBuffer) = 0;
     virtual void writeProcess(SINT framesPerBuffer) = 0;
     virtual QString getError() const = 0;
+
+    // andy-custom CP252: asked from outside the audio callback, to notice a dead device.
+    /// How often the sound API has called us, empty if it doesn't for this device
+    virtual std::optional<quint64> callbackCount() const {
+        return std::nullopt;
+    }
+    /// A callback is running right now
+    virtual bool isInsideCallback() const {
+        return false;
+    }
+    /// The stream is open but the sound API has stopped it, close() doesn't block then
+    virtual bool hasEnded() const {
+        return false;
+    }
+    /// From now on a late callback does nothing, not even touch the sound manager
+    virtual void abandon() {
+    }
+
     virtual mixxx::audio::SampleRate getDefaultSampleRate() const = 0;
     mixxx::audio::ChannelCount getNumOutputChannels() const;
     mixxx::audio::ChannelCount getNumInputChannels() const;

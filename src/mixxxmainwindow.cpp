@@ -507,6 +507,8 @@ void MixxxMainWindow::initialize() {
         checkDirectRendering();
     }
 
+    connectSoundMessages();
+
     // Sound hardware setup
     // Try to open configured devices. If that fails, display dialogs
     // that allow to either retry, reconfigure devices or exit.
@@ -826,6 +828,55 @@ void MixxxMainWindow::alwaysHideMenuBarDlg() {
             msg.clickedButton() == pHideBtn ? 1 : 0);
 }
 #endif
+
+void MixxxMainWindow::connectSoundMessages() {
+    const auto* pSoundManager = m_pCoreServices->getSoundManager().get();
+    const auto showBox = [this](const QString& text, const QString& info) {
+        if (!m_pSoundLostBox) {
+            // Not modal and without the focus: he may be playing
+            m_pSoundLostBox = new QMessageBox(this);
+            m_pSoundLostBox->setAttribute(Qt::WA_DeleteOnClose);
+            m_pSoundLostBox->setAttribute(Qt::WA_ShowWithoutActivating);
+            m_pSoundLostBox->setModal(false);
+            m_pSoundLostBox->setIcon(QMessageBox::Warning);
+            m_pSoundLostBox->setWindowTitle(tr("Sound disconnected"));
+            m_pSoundLostBox->setStandardButtons(QMessageBox::Close);
+        }
+        m_pSoundLostBox->setText(text);
+        m_pSoundLostBox->setInformativeText(info);
+        m_pSoundLostBox->show();
+    };
+    connect(pSoundManager,
+            &SoundManager::soundLost,
+            this,
+            [showBox](const QString& deviceName) {
+                showBox(tr("The sound device \"%1\" is disconnected.").arg(deviceName),
+                        tr("Mixxx keeps trying to connect to it again. The sound doesn't go "
+                           "to any other device. Plug it back in into the same port. This "
+                           "message closes by itself when the sound is back."));
+            });
+    connect(pSoundManager,
+            &SoundManager::soundStuck,
+            this,
+            [showBox](const QString& deviceName) {
+                showBox(tr("The sound device \"%1\" doesn't answer any more.").arg(deviceName),
+                        tr("Mixxx keeps trying. Unplug it and plug it back in into the same "
+                           "port. If that doesn't help, restart Mixxx."));
+            });
+    connect(pSoundManager,
+            &SoundManager::soundBack,
+            this,
+            [this, showBox](const QStringList& missingDevices) {
+                if (!missingDevices.isEmpty()) {
+                    showBox(tr("The main sound is back, but this device is still missing: %1")
+                                    .arg(missingDevices.join(QStringLiteral(", "))),
+                            tr("When it is plugged in again: Preferences > Sound Hardware > "
+                               "Query Devices, then Apply."));
+                } else if (m_pSoundLostBox) {
+                    m_pSoundLostBox->close();
+                }
+            });
+}
 
 QDialog::DialogCode MixxxMainWindow::soundDeviceErrorDlg(
         const QString &title, const QString &text, bool* retryClicked) {

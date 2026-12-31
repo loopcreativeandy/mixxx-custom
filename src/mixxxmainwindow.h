@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QString>
 #include <memory>
 
@@ -10,6 +11,7 @@
 #include "util/parented_ptr.h"
 
 class ControlObject;
+class QMessageBox;
 class CrowdRatingSession;
 class LoopUndo;
 class AndyToast;
@@ -128,6 +130,10 @@ class MixxxMainWindow : public QMainWindow {
 #ifndef __APPLE__
     void alwaysHideMenuBarDlg();
 #endif
+
+    /// andy-custom CP252: says that the sound is gone and closes by itself when it is back
+    void connectSoundMessages();
+    QPointer<QMessageBox> m_pSoundLostBox;
 
     QDialog::DialogCode soundDeviceErrorDlg(
             const QString &title, const QString &text, bool* retryClicked);

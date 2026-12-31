@@ -48,15 +48,27 @@ constexpr unsigned int kSleepSecondsAfterClosingDevice = 5;
 
 SoundManager::SoundManager(UserSettingsPointer pConfig,
         EngineMixer* pEngineMixer)
-        : m_pEngineMixer(pEngineMixer),
+        : m_config(this),
+          m_pEngineMixer(pEngineMixer),
           m_pConfig(pConfig),
           m_paInitialized(false),
-          m_config(this),
           m_pErrorDevice(nullptr),
           m_underflowHappened(0),
           m_underflowUpdateCount(0),
           m_audioLatencyOverloadCount(kAppGroup, QStringLiteral("audio_latency_overload_count")),
-          m_audioLatencyOverload(kAppGroup, QStringLiteral("audio_latency_overload")) {
+          m_audioLatencyOverload(kAppGroup, QStringLiteral("audio_latency_overload")),
+          m_soundLost(false),
+          m_soundLostTold(false),
+          m_lostTicks(0),
+          m_attempts(0),
+          m_attemptsWithMain(0),
+          m_pPendingCloses(std::make_shared<std::atomic<int>>(0)) {
+    m_watchTimer.setInterval(SoundStallCounter::kTickMillis);
+    connect(&m_watchTimer, &QTimer::timeout, this, [this] {
+        watchTick(m_sinceLastTick.restart());
+    });
+    m_retryTimer.setSingleShot(true);
+    connect(&m_retryTimer, &QTimer::timeout, this, &SoundManager::tryReconnect);
     // TODO(xxx) some of these ControlObject are not needed by soundmanager, or are unused here.
     // It is possible to take them out?
     m_pControlObjectSoundStatusCO = new ControlObject(
@@ -90,11 +102,6 @@ SoundManager::~SoundManager() {
     // Clean up devices.
     const bool sleepAfterClosing = false;
     clearDeviceList(sleepAfterClosing);
-
-    if (m_paInitialized) {
-        Pa_Terminate();
-        m_paInitialized = false;
-    }
     // vinyl control proxies and input buffers are freed in closeDevices, called
     // by clearDeviceList -- bkgood
 
@@ -133,30 +140,28 @@ QList<SoundDevicePointer> SoundManager::getDeviceList(
 }
 
 QList<QString> SoundManager::getHostAPIList() const {
-    QList<QString> apiList;
-
-    for (PaHostApiIndex i = 0; i < Pa_GetHostApiCount(); i++) {
-        const PaHostApiInfo* api = Pa_GetHostApiInfo(i);
-        if (api && QString(api->name) != "skeleton implementation") {
-            apiList.push_back(api->name);
-        }
-    }
-
-    return apiList;
+    return m_hostApis;
 }
 
 void SoundManager::closeDevices(bool sleepAfterClosing) {
     //qDebug() << "SoundManager::closeDevices()";
 
     bool closed = false;
+    QList<SoundDevicePointer> stuckDevices;
     for (const auto& pDevice : std::as_const(m_devices)) {
-        if (pDevice->isOpen()) {
+        if (isStuck(pDevice)) {
+            // andy-custom CP252: close() could block forever
+            closeInBackground(pDevice);
+            stuckDevices.append(pDevice);
+        } else if (pDevice->isOpen()) {
             // NOTE(rryan): As of 2009 (?) it has been safe to close() a SoundDevice
             // while callbacks are active.
             pDevice->close();
             closed = true;
         }
     }
+
+    stopWatching();
 
     if (closed && sleepAfterClosing) {
 #ifdef __LINUX__
@@ -197,6 +202,11 @@ void SoundManager::closeDevices(bool sleepAfterClosing) {
     }
     m_inputBuffers.clear();
 
+    // They belong to the background now and are never opened again
+    for (const auto& pDevice : std::as_const(stuckDevices)) {
+        m_devices.removeOne(pDevice);
+    }
+
     // Indicate to the rest of Mixxx that sound is disconnected.
     m_pControlObjectSoundStatusCO->set(SOUNDMANAGER_DISCONNECTED);
 }
@@ -210,8 +220,11 @@ void SoundManager::clearDeviceList(bool sleepAfterClosing) {
     // Empty out the list of devices we currently have.
     m_devices.clear();
     m_pErrorDevice.clear();
+    m_pMainDevice.clear();
 
-    if (m_paInitialized) {
+    // While a dead stream is still being closed, Pa_Terminate() would close it once more
+    // and block. The next query uses the old list then (andy-custom CP252).
+    if (m_paInitialized && m_pPendingCloses->load() == 0) {
         Pa_Terminate();
         m_paInitialized = false;
     }
@@ -236,17 +249,24 @@ QList<mixxx::audio::SampleRate> SoundManager::getSampleRates() const {
 
 void SoundManager::queryDevices() {
     //qDebug() << "SoundManager::queryDevices()";
-    queryDevicesPortaudio();
-    queryDevicesMixxx();
+    queryHardware();
 
     // now tell the prefs that we updated the device list -- bkgood
     emit devicesUpdated();
+}
+
+void SoundManager::queryHardware() {
+    queryDevicesPortaudio();
+    queryDevicesMixxx();
 }
 
 void SoundManager::clearAndQueryDevices() {
     const bool sleepAfterClosing = true;
     clearDeviceList(sleepAfterClosing);
     queryDevices();
+    if (m_soundLost && !m_retryTimer.isActive()) {
+        scheduleRetry();
+    }
 }
 
 void SoundManager::queryDevicesPortaudio() {
@@ -278,10 +298,12 @@ void SoundManager::queryDevicesPortaudio() {
     // unique identifier for the API. So, build a QHash to do that and pass
     // it to the SoundDevicePortAudio constructor.
     QHash<PaHostApiIndex, PaHostApiTypeId> paApiIndexToTypeId;
+    m_hostApis.clear();
     for (PaHostApiIndex i = 0; i < Pa_GetHostApiCount(); i++) {
         const PaHostApiInfo* api = Pa_GetHostApiInfo(i);
         if (api && QString(api->name) != "skeleton implementation") {
             paApiIndexToTypeId.insert(i, api->type);
+            m_hostApis.append(QString(api->name));
         }
     }
 
@@ -356,6 +378,7 @@ SoundDeviceStatus SoundManager::setupDevices() {
     SoundDevicePointer pNewMainClockRef;
 
     m_audioLatencyOverloadCount.set(0);
+    m_pMainDevice.clear();
 
     // load with all configured devices.
     // all found devices are removed below
@@ -419,6 +442,10 @@ SoundDeviceStatus SoundManager::setupDevices() {
             if (pBuffer == nullptr) {
                 qDebug() << "AudioSource returned null for" << out.getString();
                 continue;
+            }
+
+            if (out.getType() == AudioPathType::Main) {
+                m_pMainDevice = pDevice;
             }
 
             AudioOutputBuffer aob(out, pBuffer);
@@ -502,6 +529,8 @@ SoundDeviceStatus SoundManager::setupDevices() {
             outputDevicesOpened > 0 ?
                     SOUNDMANAGER_CONNECTED : SOUNDMANAGER_DISCONNECTED);
 
+    startWatching(pNewMainClockRef);
+
     // returns OK if we were able to open all the devices the user wanted
     if (devicesNotFound.isEmpty()) {
         emit devicesSetup();
@@ -564,6 +593,13 @@ void SoundManager::closeActiveConfig() {
 SoundDeviceStatus SoundManager::setConfig(const SoundManagerConfig& config) {
     SoundDeviceStatus status = SoundDeviceStatus::Ok;
     m_config = config;
+    if (m_soundLost) {
+        // andy-custom CP252: the device list changes with every try, so the settings page
+        // may still have the numbers of an older one
+        clearDeviceList(false);
+        queryDevices();
+        m_config.followDevices(getDeviceList(m_config.getAPI(), true, true));
+    }
     checkConfig();
 
     closeActiveConfig();
@@ -571,6 +607,14 @@ SoundDeviceStatus SoundManager::setConfig(const SoundManagerConfig& config) {
     status = setupDevices();
     if (status == SoundDeviceStatus::Ok) {
         m_config.writeToDisk();
+    }
+    if (m_soundLost) {
+        if (status == SoundDeviceStatus::Ok || hasWatchedMain()) {
+            m_missingDevices.clear();
+            onSoundBack();
+        } else {
+            scheduleRetry();
+        }
     }
     return status;
 }
